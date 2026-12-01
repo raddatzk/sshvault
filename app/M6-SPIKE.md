@@ -5,7 +5,7 @@ Questions from DESIGN.md, "Open questions for M6". Bundle ID `me.raddatz.sshvaul
 | Question | Result | Evidence |
 |---|---|---|
 | SwiftUI app (window + menu bar extra) built without Xcode? | **Yes.** SwiftPM executable target, bundle assembled by `app/build.sh`. | `swift build` with CLT |
-| Signing with the team's certificate from a script? | **Yes** (Apple Development identity so far). Hardened runtime, inside-out. | `codesign -dv`: `TeamIdentifier=MDQY93XVHF` |
+| Signing with the team's certificate from a script? | **Yes**, Apple Development and Developer ID Application (created in the portal with a CSR from Keychain Access; Xcode refused with "only the Account Holder", although the account is an individual one). Hardened runtime, inside-out, secure timestamp for Developer ID. `spctl`: "Unnotarized Developer ID" until notarized. | `codesign -dv`, `spctl -a -vv -t exec` |
 | Keychain access group without a provisioning profile? | **No**, as expected: `-34018` (required entitlement not present). This is the protection we want: no process without our entitlement can use the item. | `--spike keychain` |
 | Keychain access group with a development profile? | **Yes.** App signed with Apple Development, `embedded.provisionprofile` ("macOS App Development", App ID `me.raddatz.sshvault`, `keychain-access-groups` = `MDQY93XVHF.*`) and the entitlements from `build.sh`: item stored and read back in `MDQY93XVHF.me.raddatz.sshvault`. | `PROFILE=… app/build.sh`, `--spike keychain` |
 | Helper can identify its caller by code signature? | **Yes.** From the app: `me.raddatz.sshvault`, team `MDQY93XVHF`, requirement matches. From zsh: `com.apple.zsh`, no team, does not match. | `sshvault-se caller --team MDQY93XVHF` |

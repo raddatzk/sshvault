@@ -87,13 +87,17 @@ EOF
   ENT=(--entitlements "$ENTFILE")
 fi
 
+# Notarization requires a secure timestamp; development builds skip the network round trip.
+TS=--timestamp=none
+[[ "$IDENTITY" == Developer\ ID* ]] && TS=--timestamp
+
 echo "== sign with \"$IDENTITY\"${PROFILE:+ (profile + keychain entitlements on the app)}"
 # Inside out: helpers first, then the app. Hardened runtime everywhere, no get-task-allow.
 for h in sshvault sshvault-se; do
-  codesign --force --options runtime --timestamp=none --sign "$IDENTITY" \
+  codesign --force --options runtime "$TS" --sign "$IDENTITY" \
     --identifier "$BUNDLE_ID.$h" "$OUT/Contents/Helpers/$h"
 done
-codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "${ENT[@]}" "$OUT"
+codesign --force --options runtime "$TS" --sign "$IDENTITY" "${ENT[@]}" "$OUT"
 codesign --verify --deep --strict "$OUT"
 echo "== ok: $OUT"
 codesign -dv "$OUT" 2>&1 | grep -E '^(Identifier|TeamIdentifier|Authority=Apple Development|Authority=Developer ID)' || true
