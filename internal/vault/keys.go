@@ -21,9 +21,17 @@ type Keys struct {
 	OnUnlock func(*Unlocked)
 	// Warn receives problems with individual entries; the remaining keys stay available.
 	Warn func(error)
-	mu   sync.Mutex
-	u    *Unlocked
+
+	// unlocking serializes unlocks (one Touch ID dialog at a time); mu only guards u and epoch
+	// and is never held during a dialog or a callback, so Unlocked() answers at once.
+	unlocking sync.Mutex
+	mu        sync.Mutex
+	u         *Unlocked
+	epoch     uint64 // incremented by Lock; an unlock from an older epoch is discarded
 }
+
+// ErrLockedDuringUnlock: the screen was locked while the unlock dialog was open.
+var ErrLockedDuringUnlock = errors.New("sshvault: locked while unlocking; try again")
 
 func NewKeys(v *Vault, reason string) *Keys { return &Keys{v: v, reason: reason} }
 
@@ -73,10 +81,14 @@ func (k *Keys) Lookup(pub ssh.PublicKey) (agent.Entry, error) {
 }
 
 func (k *Keys) Signer(e agent.Entry) (ssh.Signer, func(), error) {
+	u, err := k.ensureUnlocked(k.reason)
+	if err != nil {
+		return nil, nil, err
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if err := k.unlockLocked(k.reason); err != nil {
-		return nil, nil, err
+	if k.u != u {
+		return nil, nil, ErrLockedDuringUnlock // locked between unlocking and signing
 	}
 	signer, info, release, err := k.u.signerWithInfo(e.ID)
 	if staleUnlock(err) {
@@ -112,24 +124,47 @@ func (k *Keys) Unlocked() bool {
 // Unlock unlocks with the text of the approval dialog (approve.Vault): a single
 // Touch ID dialog for approval and the Secure Enclave.
 func (k *Keys) Unlock(reason string) error {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return k.unlockLocked(reason)
+	_, err := k.ensureUnlocked(reason)
+	return err
 }
 
-func (k *Keys) unlockLocked(reason string) error {
-	if k.u != nil {
-		return nil
+func (k *Keys) current() (*Unlocked, uint64) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.u, k.epoch
+}
+
+// ensureUnlocked returns the unlocked vault, unlocking it if needed. OnUnlock runs after all
+// locks are released (it may query the state, the agent publishes it).
+func (k *Keys) ensureUnlocked(reason string) (*Unlocked, error) {
+	if u, _ := k.current(); u != nil {
+		return u, nil
+	}
+	k.unlocking.Lock()
+	u, epoch := k.current()
+	if u != nil {
+		k.unlocking.Unlock()
+		return u, nil
 	}
 	u, err := k.v.Unlock(reason)
 	if err != nil {
-		return err
+		k.unlocking.Unlock()
+		return nil, err
+	}
+	k.mu.Lock()
+	if k.epoch != epoch {
+		k.mu.Unlock()
+		k.unlocking.Unlock()
+		u.Close()
+		return nil, ErrLockedDuringUnlock
 	}
 	k.u = u
+	k.mu.Unlock()
+	k.unlocking.Unlock()
 	if k.OnUnlock != nil {
 		k.OnUnlock(u)
 	}
-	return nil
+	return u, nil
 }
 
 func staleUnlock(err error) bool {
@@ -149,6 +184,7 @@ func (k *Keys) dropUnlocked(u *Unlocked) {
 func (k *Keys) Lock() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	k.epoch++
 	if k.u != nil {
 		k.u.Close()
 		k.u = nil

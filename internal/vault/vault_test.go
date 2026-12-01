@@ -28,6 +28,9 @@ type fakeEnclave struct {
 	unwraps    int
 	deny       error
 	lastReason string
+	// started/release hold Unwrap open like a Touch ID dialog (tests of concurrent locking).
+	started chan struct{}
+	release chan struct{}
 }
 
 func newFakeEnclave() *fakeEnclave {
@@ -51,6 +54,10 @@ func (f *fakeEnclave) Wrap(pub, plaintext []byte) ([]byte, error) {
 }
 
 func (f *fakeEnclave) Unwrap(blob []byte, reason string) ([]byte, error) {
+	if f.started != nil {
+		close(f.started)
+		<-f.release
+	}
 	f.unwraps++
 	f.lastReason = reason
 	if f.deny != nil {
