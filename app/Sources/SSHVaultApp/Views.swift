@@ -89,15 +89,29 @@ struct ActivityView: View {
     }
 }
 
-struct AgentSummary: View {
+/// Agent state at the bottom of the sidebar.
+struct AgentStatusFooter: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: model.agent.symbol).foregroundStyle(model.agent.tint)
-            Text(model.agent.title).font(.callout)
+        HStack(spacing: 10) {
+            Image(systemName: model.agent.symbol)
+                .font(.title2)
+                .foregroundStyle(model.agent.tint)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(model.agent.title).font(.callout.weight(.medium))
+                Text(model.agent.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
         .help(model.agent.detail)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -129,10 +143,22 @@ extension AgentLink {
         }
     }
 
+    /// One short line under the title.
+    var subtitle: String {
+        switch self {
+        case .connecting: return "Looking for the agent"
+        case .notRunning: return "Nothing gets signed"
+        case .running(let s) where s.safeMode: return "Asks for every signature"
+        case .running(let s) where s.approvals > 0:
+            return s.approvals == 1 ? "1 active approval" : "\(s.approvals) active approvals"
+        case .running(let s): return s.unlocked ? "Until the screen locks" : "Asks for Touch ID"
+        }
+    }
+
     var detail: String {
         switch self {
         case .connecting: return "Connecting to the agent"
-        case .notRunning: return "No agent on \(AppModel.controlSocket)"
+        case .notRunning: return "Start it with 'brew services start sshvault' (an agent older than v0.2 is not shown here)"
         case .running(let s):
             var parts = ["Agent \(s.version), pid \(s.pid)"]
             if s.safeMode { parts.append("lock watcher not running: nothing is remembered") }

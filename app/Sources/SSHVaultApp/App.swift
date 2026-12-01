@@ -71,7 +71,8 @@ struct ContentView: View {
             List(Area.allCases, selection: $selection) { area in
                 Label(area.rawValue, systemImage: area.symbol).tag(area)
             }
-            .navigationSplitViewColumnWidth(min: 160, ideal: 180)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 200)
+            .safeAreaInset(edge: .bottom, spacing: 0) { AgentStatusFooter() }
         } detail: {
             Group {
                 switch selection {
@@ -84,7 +85,6 @@ struct ContentView: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .status) { AgentSummary() }
                 ToolbarItem {
                     Button("Lock now", systemImage: "lock") { model.lockNow() }
                         .disabled(model.agent.state == nil)
