@@ -182,7 +182,7 @@ sshvault.app/Contents/
 
 ### Build, signing, release
 
-- Built with the Command Line Tools: SwiftPM executable targets, a script assembles the bundle (Info.plist, icon via `iconutil`, entitlements, embedded profile) and signs inside-out with `codesign --options runtime --sign "Developer ID Application: …"`.
+- Built with the Command Line Tools: SwiftPM executable targets (SwiftPM records the deployment target as SDK version; the script sets the real one with `vtool -set-build-version`, otherwise AppKit draws the old window style), a script assembles the bundle (Info.plist, icon via `iconutil`, entitlements, embedded profile) and signs inside-out with `codesign --options runtime --sign "Developer ID Application: …"`.
 - Notarization with `xcrun notarytool submit --keychain-profile sshvault-notary --wait`, then `xcrun stapler staple`. The user creates the keychain profile once (`xcrun notarytool store-credentials`); scripts never handle passwords.
 - `scripts/release.sh` grows a cask path: build, sign, notarize, staple, zip, upload the zip as a GitHub release asset, render `Casks/sshvault.rb` (url, sha256, `app`, `binary` for the CLI, `zap` for local files) and commit it in the tap.
 
@@ -200,9 +200,9 @@ sshvault.app/Contents/
 ### Open questions for M6
 
 - [ ] Can a command line helper inside the bundle use a restricted entitlement (keychain-access-groups), or must it be a nested helper app with its own profile?
-- [ ] Does the Touch ID dialog show the app's name and icon when the helper runs inside the bundle?
+- [x] Does the Touch ID dialog show the app's name and icon when the helper runs inside the bundle? – **No** (M6.0): a command line tool in `Contents/Helpers` shows its own name ("„sshvault-se“ möchte …") and the exec icon; only the app process shows "sshvault" with the app icon. Touch ID for the app identity must therefore run in a process with the app's bundle identity: the app itself, or `sshvault-se` as a nested helper `.app` / XPC service. Decided in M6.1; details in [app/M6-SPIKE.md](app/M6-SPIKE.md).
 - [ ] Do `notarytool` and `stapler` work with the Command Line Tools alone (no accepted Xcode licence)?
-- [ ] Team ID, bundle identifier (e.g. `<reverse-domain>.sshvault`) and app icon.
+- [ ] Team ID, bundle identifier and app icon. – Team ID `MDQY93XVHF`, bundle ID `me.raddatz.sshvault`; icon open.
 - [ ] Window layout: sidebar with the areas above (like System Settings) or tabs? Light and dark mode, keyboard shortcuts.
 - [ ] How does the app pass passphrases (import, export, recovery) to the CLI safely: a pipe with a defined protocol, never argv or environment?
 

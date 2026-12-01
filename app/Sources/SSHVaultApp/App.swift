@@ -1,10 +1,13 @@
 import SwiftUI
+import UserNotifications
 
 // sshvault.app (DESIGN.md, M6). For now: the window structure from the mockup and the M6.0
 // spike checks. Real content for keys, hosts etc. follows in M6.2.
 
 @main
 struct SSHVaultApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     init() {
         // Headless spike checks for the terminal: sshvault.app/Contents/MacOS/sshvault --spike NAME
         if let i = CommandLine.arguments.firstIndex(of: "--spike"), i + 1 < CommandLine.arguments.count {
@@ -20,6 +23,19 @@ struct SSHVaultApp: App {
         MenuBarExtra("sshvault", systemImage: "lock.shield") {
             MenuContent()
         }
+    }
+}
+
+// Without a delegate, macOS delivers notifications of the frontmost app silently to
+// Notification Center (no banner). The app is often frontmost when it notifies.
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
     }
 }
 

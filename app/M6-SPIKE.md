@@ -10,8 +10,9 @@ Questions from DESIGN.md, "Open questions for M6". Bundle ID `me.raddatz.sshvaul
 | Keychain access group with a development profile? | **open** – needs the profile from the portal | |
 | Helper can identify its caller by code signature? | **Yes.** From the app: `me.raddatz.sshvault`, team `MDQY93XVHF`, requirement matches. From zsh: `com.apple.zsh`, no team, does not match. | `sshvault-se caller --team MDQY93XVHF` |
 | Can a command line helper inside the bundle use the keychain entitlement? | **open** – needs the profile | |
-| Touch ID dialog shows the app's name and icon (app vs. helper)? | **open** – needs a person at the sensor | Spike area in the app |
-| `UNUserNotificationCenter` from the bundle? | **open** – needs a click | Spike area in the app |
+| Touch ID dialog shows the app's name and icon (app vs. helper)? | **Only from the app process.** From the app: "„sshvault“ möchte …" with the app icon (generic until there is one). From `Contents/Helpers/sshvault-se`: "„sshvault-se“ möchte …" with the exec icon – a plain command line tool inside the bundle does not inherit the app identity. **Consequence:** the Touch ID dialog must come from the app (or a nested helper `.app` / XPC service), not from `sshvault-se`. | Spike area, both buttons |
+| `UNUserNotificationCenter` from the bundle? | **Yes.** Permission prompt and notification show "sshvault". Without a `UNUserNotificationCenterDelegate` returning `.banner` in `willPresent`, notifications of the frontmost app go only to Notification Center (no banner); the app now sets one. | Spike area |
+| Current window design (Liquid Glass) with SwiftPM? | **Yes, with a fix**: SwiftPM records the deployment target as the SDK version (`sdk 14.0`), so AppKit uses compatibility mode (old flat sidebar, unclean titlebar corner). `build.sh` sets the real SDK version with `vtool -set-build-version` before signing. | `vtool -show-build` |
 | `SMAppService` login item? | **open**: status `notFound` from `build/`; probably needs the app in `/Applications` or `~/Applications` | `--spike login-status` |
 | `notarytool` / `stapler` with CLT only? | **Partly**: `xcrun notarytool --version` runs (1.1.4) although the Xcode licence is not accepted; submission needs a Developer ID certificate and a stored credential profile | |
 

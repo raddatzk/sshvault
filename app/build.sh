@@ -26,7 +26,11 @@ swift build -c release --package-path "$REPO/app" 2>&1 | grep -E 'error|Build co
 echo "== assemble $OUT"
 rm -rf "${OUT:?}"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Helpers"
-/bin/cp -f "$REPO/app/.build/release/SSHVaultApp" "$OUT/Contents/MacOS/sshvault"
+# SwiftPM records the deployment target as the SDK version (sdk 14.0). AppKit then runs the
+# app in compatibility mode with the old window style (flat sidebar, square titlebar corner).
+# Record the SDK actually used, so the app gets the current system design.
+vtool -set-build-version macos 14.0 "$(xcrun --show-sdk-version)" -replace \
+  -output "$OUT/Contents/MacOS/sshvault" "$REPO/app/.build/release/SSHVaultApp" 2>/dev/null
 /bin/cp -f "$REPO/bin/sshvault" "$OUT/Contents/Helpers/sshvault"
 /bin/cp -f "$REPO/bin/sshvault-se" "$OUT/Contents/Helpers/sshvault-se"
 cat > "$OUT/Contents/Info.plist" <<EOF
