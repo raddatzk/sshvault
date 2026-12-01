@@ -35,6 +35,12 @@ struct AgentState: Codable, Equatable {
     var approvals: Int
 }
 
+struct SSHConfigState: Codable, Equatable {
+    var file: String
+    var exists: Bool
+    var included: Bool
+}
+
 struct VaultStatus: Codable {
     var vault: String
     var device: Device
@@ -43,7 +49,23 @@ struct VaultStatus: Codable {
     var recovery: Bool
     var devices: [Device]
     var pairingRequests: Int
+    var sshConfig: SSHConfigState?
     var agent: AgentState?
+}
+
+/// sshvault config --json; durations in seconds.
+struct Settings: Codable, Equatable {
+    struct Rule: Codable, Equatable, Identifiable {
+        var id = UUID()
+        var patterns: [String]
+        var approveFor: Int
+        enum CodingKeys: String, CodingKey { case patterns, approveFor }
+    }
+    var approveFor: Int
+    var notify: Bool
+    var notifyUnlock: Bool
+    var hosts: [Rule]
+    var keys: [Rule]
 }
 
 struct LogLine: Codable, Hashable {
@@ -90,7 +112,11 @@ final class AppModel {
     var status: VaultStatus?
     var log: [LogEntry] = [] // newest first
     var agent: AgentLink = .connecting
-    var error: String?
+    var error: String?            // loading failed
+    var actionError: String?      // a change failed; shown as an alert
+    var busy: String?             // running change, e.g. "Generating key…" (Touch ID may be showing)
+    var area: Area? = .keys       // sidebar selection
+    var keySheet: KeySheet?       // open sheet of the Keys area (also from the menu commands)
     var loading = false
 
     private var eventsTask: Task<Void, Never>?
@@ -129,6 +155,82 @@ final class AppModel {
         }
     }
 
+    // MARK: - Changes (each unlocks the vault: Touch ID)
+
+    /// Runs a changing CLI command, shows its progress and errors, and reloads afterwards.
+    @discardableResult
+    func change(_ title: String, _ args: [String], stdin: Data? = nil) async -> Data? {
+        busy = title
+        defer { busy = nil }
+        do {
+            let out = try await Self.run(args, stdin: stdin)
+            await refresh()
+            return out
+        } catch {
+            actionError = error.localizedDescription
+            return nil
+        }
+    }
+
+    func generate(name: String, type: String, hosts: [String], alias: String) async -> String? {
+        var args = ["keygen", name, "--type", type]
+        if !hosts.isEmpty { args += ["--hosts", hosts.joined(separator: ",")] }
+        if !alias.isEmpty { args += ["--alias", alias] }
+        guard let out = await change("Generating \(name)…", args) else { return nil }
+        return String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Imports a key file. passphrase nil: the file is expected to be unencrypted; if it is not,
+    /// the result is .needsPassphrase.
+    enum ImportResult { case done, needsPassphrase, failed }
+
+    func importKey(path: String, name: String, hosts: [String], alias: String, passphrase: String?) async -> ImportResult {
+        var args = ["import", "--passphrase-stdin"]
+        if !name.isEmpty { args += ["--name", name] }
+        if !hosts.isEmpty { args += ["--hosts", hosts.joined(separator: ",")] }
+        if !alias.isEmpty { args += ["--alias", alias] }
+        args.append(path)
+        busy = "Importing…"
+        defer { busy = nil }
+        do {
+            _ = try await Self.run(args, stdin: passphrase.map { Data(($0 + "\n").utf8) } ?? Data())
+            await refresh()
+            return .done
+        } catch let e as CLIError where passphrase == nil && e.message.contains("no passphrase on stdin") {
+            return .needsPassphrase
+        } catch {
+            actionError = error.localizedDescription
+            return .failed
+        }
+    }
+
+    func export(name: String, to path: String, passphrase: String) async -> Bool {
+        await change("Exporting \(name)…", ["export", name, "--out", path, "--passphrase-stdin"],
+                     stdin: Data((passphrase + "\n").utf8)) != nil
+    }
+
+    func remove(name: String) async {
+        await change("Removing \(name)…", ["rm", name])
+    }
+
+    func setHosts(name: String, hosts: [String], alias: String) async -> Bool {
+        var args = ["hosts", name, "--hosts", hosts.joined(separator: ",")]
+        args += alias.isEmpty ? ["--no-alias"] : ["--alias", alias]
+        return await change("Saving hosts of \(name)…", args) != nil
+    }
+
+    func loadSettings() async -> Settings? {
+        do { return try await Self.runJSON(["config", "--json"]) }
+        catch { actionError = error.localizedDescription; return nil }
+    }
+
+    func saveSettings(_ settings: Settings) async -> Bool {
+        let enc = JSONEncoder()
+        enc.keyEncodingStrategy = .convertToSnakeCase
+        guard let data = try? enc.encode(settings) else { return false }
+        return await change("Saving settings…", ["config", "--set-json"], stdin: data) != nil
+    }
+
     /// Drops approvals and the vault key in the agent (like a screen lock).
     func lockNow() {
         Task.detached {
@@ -160,25 +262,41 @@ final class AppModel {
         return try decoder.decode(T.self, from: data)
     }
 
-    nonisolated static func run(_ args: [String]) async throws -> Data {
-        try await Task.detached {
-            let p = Process()
-            p.executableURL = cli
-            p.arguments = args
-            let out = Pipe(), err = Pipe()
-            p.standardOutput = out
-            p.standardError = err
-            p.standardInput = FileHandle.nullDevice
-            try p.run()
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            let errData = err.fileHandleForReading.readDataToEndOfFile()
-            p.waitUntilExit()
-            guard p.terminationStatus == 0 else {
-                let msg = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                throw CLIError(message: msg.isEmpty ? "sshvault \(args.first ?? "") failed (\(p.terminationStatus))" : msg)
-            }
-            return data
-        }.value
+    /// Runs the bundled CLI. stdin: data for the pipe (passphrases, JSON); never argv or the
+    /// environment. Without stdin the CLI reads from /dev/null.
+    nonisolated static func run(_ args: [String], stdin: Data? = nil) async throws -> Data {
+        try await Task.detached { try runSync(args, stdin: stdin) }.value
+    }
+
+    nonisolated private static func runSync(_ args: [String], stdin: Data?) throws -> Data {
+        let p = Process()
+        p.executableURL = cli
+        p.arguments = args
+        let out = Pipe(), err = Pipe()
+        p.standardOutput = out
+        p.standardError = err
+        let inPipe = stdin.map { _ in Pipe() }
+        p.standardInput = inPipe ?? FileHandle.nullDevice
+        try p.run()
+        if let inPipe, let stdin {
+            try? inPipe.fileHandleForWriting.write(contentsOf: stdin)
+            try? inPipe.fileHandleForWriting.close()
+        }
+        // Read stderr concurrently so that neither pipe can fill up and block the CLI.
+        var errData = Data()
+        let errDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            errData = err.fileHandleForReading.readDataToEndOfFile()
+            errDone.signal()
+        }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        errDone.wait()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else {
+            let msg = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw CLIError(message: msg.isEmpty ? "sshvault \(args.first ?? "") failed (\(p.terminationStatus))" : msg)
+        }
+        return data
     }
 }
 

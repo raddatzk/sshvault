@@ -23,6 +23,14 @@ struct SSHVaultApp: App {
                 .environment(model)
                 .task { model.start() }
         }
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Generate Key…") { model.area = .keys; model.keySheet = .generate }
+                    .keyboardShortcut("n")
+                Button("Import Key…") { model.area = .keys; model.keySheet = .importKey }
+                    .keyboardShortcut("i")
+            }
+        }
         MenuBarExtra {
             MenuContent().environment(model)
         } label: {
@@ -64,25 +72,42 @@ enum Area: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
-    @State private var selection: Area? = .keys
 
     var body: some View {
         NavigationSplitView {
-            List(Area.allCases, selection: $selection) { area in
+            List(Area.allCases, selection: Bindable(model).area) { area in
                 Label(area.rawValue, systemImage: area.symbol).tag(area)
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200)
             .safeAreaInset(edge: .bottom, spacing: 0) { AgentStatusFooter() }
         } detail: {
             Group {
-                switch selection {
+                switch model.area {
                 case .keys, .none: KeysView()
+                case .hosts: HostsView()
                 case .activity: ActivityView()
+                case .settings: SettingsView()
                 case .spike: SpikeView()
                 case .some(let area):
                     ContentUnavailableView(area.rawValue, systemImage: area.symbol,
-                                           description: Text("Comes with M6.2"))
+                                           description: Text("Comes with M6.3"))
                 }
+            }
+            .overlay(alignment: .bottom) {
+                if let busy = model.busy, model.keySheet == nil {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(busy).font(.callout)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.bottom, 16)
+                }
+            }
+            .alert("sshvault", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
+                Button("OK") { model.actionError = nil }
+            } message: {
+                Text(model.actionError ?? "")
             }
             .toolbar {
                 ToolbarItem {

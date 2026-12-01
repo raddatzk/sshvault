@@ -1,11 +1,37 @@
 import AppKit
 import SwiftUI
 
-// M6.1 prototype views: read-only. Editing (generate, import, hosts, settings) follows in M6.2.
+// Main window areas (M6.2). Reading goes through the CLI's --json output, every change through
+// a CLI command (Model.change), so the app never does more than the CLI.
+
+enum KeySheet: Identifiable {
+    case generate, importKey, export(Key), hosts(Key)
+    var id: String {
+        switch self {
+        case .generate: return "generate"
+        case .importKey: return "import"
+        case .export(let k): return "export-" + k.id
+        case .hosts(let k): return "hosts-" + k.id
+        }
+    }
+}
+
+struct KeySheetView: View {
+    let sheet: KeySheet
+    var body: some View {
+        switch sheet {
+        case .generate: GenerateSheet()
+        case .importKey: ImportSheet()
+        case .export(let k): ExportSheet(key: k)
+        case .hosts(let k): EditHostsSheet(key: k)
+        }
+    }
+}
 
 struct KeysView: View {
     @Environment(AppModel.self) private var model
     @State private var selection: Key.ID?
+    @State private var removing: Key?
 
     var body: some View {
         HSplitView {
@@ -18,59 +44,197 @@ struct KeysView: View {
                 }
                 TableColumn("Fingerprint") { Text($0.fingerprint).font(.system(.body, design: .monospaced)) }
             }
+            .contextMenu(forSelectionType: Key.ID.self) { ids in
+                if let key = model.keys.first(where: { ids.contains($0.id) }) {
+                    keyActions(key)
+                }
+            }
             .frame(minWidth: 380)
             if let key = model.keys.first(where: { $0.id == selection }) {
-                KeyDetail(key: key).frame(minWidth: 260, idealWidth: 300)
+                KeyDetail(key: key, sheet: Bindable(model).keySheet, removing: $removing).frame(minWidth: 280, idealWidth: 320)
             }
         }
         .overlay {
             if model.keys.isEmpty && !model.loading {
-                ContentUnavailableView("No keys", systemImage: "key",
-                                       description: Text(model.error ?? "Generate or import a key with the sshvault command."))
+                ContentUnavailableView {
+                    Label("No keys", systemImage: "key")
+                } description: {
+                    Text(model.error ?? "Generate a new key or import an existing one.")
+                } actions: {
+                    if model.error == nil {
+                        Button("Generate Key…") { model.keySheet = .generate }
+                        Button("Import Key…") { model.keySheet = .importKey }
+                    }
+                }
             }
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button("Generate Key…") { model.keySheet = .generate }
+                    Button("Import Key…") { model.keySheet = .importKey }
+                } label: {
+                    Label("Add Key", systemImage: "plus")
+                }
+                .help("Generate or import a key")
+            }
+        }
+        .sheet(item: Bindable(model).keySheet) { KeySheetView(sheet: $0) }
+        .confirmationDialog("Remove “\(removing?.name ?? "")” from the vault?", isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { key in
+            Button("Remove", role: .destructive) { Task { await model.remove(name: key.name) } }
+        } message: { _ in
+            Text("It is removed on all Macs. Services that only know this key will no longer accept you. This cannot be undone; export the key first if you may need it.")
         }
         .navigationTitle("Keys")
         .navigationSubtitle("\(model.keys.count) in the vault")
+    }
+
+    @ViewBuilder
+    private func keyActions(_ key: Key) -> some View {
+        Button("Edit Hosts…") { model.keySheet = .hosts(key) }
+        Button("Copy Public Key") { copy(key.publicKey) }
+        Button("Export…") { model.keySheet = .export(key) }
+        Divider()
+        Button("Remove…", role: .destructive) { removing = key }
     }
 }
 
 struct KeyDetail: View {
     let key: Key
+    @Binding var sheet: KeySheet?
+    @Binding var removing: Key?
 
     var body: some View {
         Form {
             Section(key.name) {
                 LabeledContent("Type", value: key.type)
                 LabeledContent("Fingerprint") { Text(key.fingerprint).textSelection(.enabled).font(.system(.caption, design: .monospaced)) }
-                LabeledContent("Hosts", value: hostsText(key))
-                if let alias = key.alias { LabeledContent("Alias", value: alias) }
-                if !key.comment.isEmpty && key.comment != key.name { LabeledContent("Comment", value: key.comment) }
                 LabeledContent("Created", value: formatTime(key.created))
+                if !key.comment.isEmpty && key.comment != key.name { LabeledContent("Comment", value: key.comment) }
+            }
+            Section {
+                LabeledContent("Hosts", value: key.hosts.isEmpty ? "any host" : key.hosts.joined(separator: ", "))
+                if let alias = key.alias { LabeledContent("Alias", value: alias) }
+                Button("Edit Hosts…") { sheet = .hosts(key) }
+            } header: {
+                Text("Hosts")
             }
             Section("Public key") {
                 Text(key.publicKey).font(.system(.caption, design: .monospaced)).textSelection(.enabled).lineLimit(4)
-                Button("Copy public key") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(key.publicKey, forType: .string)
-                }
+                Button("Copy Public Key") { copy(key.publicKey) }
                 Text("Read without unlocking the vault. For authorized_keys on a server use the verified key: sshvault pubkey \(key.name)")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Button("Export…") { sheet = .export(key) }
+                Button("Remove from Vault…", role: .destructive) { removing = key }
             }
         }
         .formStyle(.grouped)
     }
 }
 
-struct ActivityView: View {
+// MARK: - Hosts
+
+struct HostRow: Identifiable, Hashable {
+    let host: String
+    let key: Key
+    var id: String { host + "\u{0}" + key.id }
+}
+
+struct HostsView: View {
     @Environment(AppModel.self) private var model
+    @State private var sheet: KeySheet?
+
+    private var rows: [HostRow] {
+        model.keys.flatMap { key in key.hosts.map { HostRow(host: $0, key: key) } }
+            .sorted { ($0.host, $0.key.name) < ($1.host, $1.key.name) }
+    }
 
     var body: some View {
-        Table(model.log) {
+        VStack(spacing: 0) {
+            if let cfg = model.status?.sshConfig, !cfg.included {
+                SSHConfigBanner(state: cfg)
+            }
+            Table(rows) {
+                TableColumn("Host") { Text($0.host) }
+                TableColumn("Key") { Text($0.key.name) }
+                TableColumn("Connect with") { row in
+                    Text(connectHint(row)).font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
+                }
+                TableColumn("") { row in
+                    Button("Edit…") { sheet = .hosts(row.key) }.buttonStyle(.link)
+                }.width(60)
+            }
+            let anyKeys = model.keys.filter { $0.hosts.isEmpty }
+            if !anyKeys.isEmpty {
+                Text("Offered to any host: " + anyKeys.map(\.name).joined(separator: ", "))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+            }
+        }
+        .overlay {
+            if rows.isEmpty && !model.loading {
+                ContentUnavailableView("No host assignments", systemImage: "server.rack",
+                                       description: Text("Assign hosts to a key under Keys → Edit Hosts. A key without hosts is offered to any host."))
+            }
+        }
+        .sheet(item: $sheet) { KeySheetView(sheet: $0) }
+        .navigationTitle("Hosts")
+    }
+
+    private func connectHint(_ row: HostRow) -> String {
+        if let alias = row.key.alias { return "ssh \(alias)" }
+        if row.host.contains("*") || row.host.hasPrefix("SHA256:") { return "" }
+        return "ssh \(row.host)"
+    }
+}
+
+struct SSHConfigBanner: View {
+    let state: SSHConfigState
+    private let line = "Include ~/.ssh/sshvault/config"
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.title3)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("~/.ssh/config does not include the sshvault config").font(.callout.weight(.medium))
+                Text("Without it, ssh does not pick the right key per host and aliases do not work. Add this line at the top of ~/.ssh/config:")
+                    .font(.callout).foregroundStyle(.secondary)
+                Text(line).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+            }
+            Spacer()
+            Button("Copy Line") { copy(line) }
+        }
+        .padding(12)
+        .background(.orange.opacity(0.08))
+    }
+}
+
+// MARK: - Activity
+
+struct ActivityView: View {
+    @Environment(AppModel.self) private var model
+    @State private var search = ""
+    @State private var result = "all"
+
+    private var filtered: [LogEntry] {
+        model.log.filter { e in
+            (result == "all" || e.line.result == result || (result == "exported" && e.line.result.hasPrefix("exported")))
+                && (search.isEmpty || [e.line.key, e.line.host ?? "", e.line.program, e.line.app ?? "", e.line.user ?? ""]
+                    .contains { $0.localizedCaseInsensitiveContains(search) })
+        }
+    }
+
+    var body: some View {
+        Table(filtered) {
             TableColumn("Time") { Text(formatTime($0.line.time)) }.width(min: 120, ideal: 140)
             TableColumn("Result") { entry in
                 Label(entry.line.result, systemImage: resultSymbol(entry.line.result))
                     .foregroundStyle(entry.line.result == "signed" ? Color.primary : Color.orange)
-            }.width(min: 80, ideal: 100)
+            }.width(min: 80, ideal: 110)
             TableColumn("Key") { Text($0.line.key) }
             TableColumn("Host") { Text(hostText($0.line)) }
             TableColumn("Program") { entry in
@@ -79,13 +243,135 @@ struct ActivityView: View {
             }
             TableColumn("Note") { Text($0.line.error ?? "").foregroundStyle(.secondary).help($0.line.error ?? "") }
         }
+        .searchable(text: $search, placement: .toolbar, prompt: "Key, host or program")
+        .toolbar {
+            ToolbarItem {
+                Picker("Result", selection: $result) {
+                    Text("All").tag("all")
+                    Text("Signed").tag("signed")
+                    Text("Denied").tag("denied")
+                    Text("Exported").tag("exported")
+                }
+                .pickerStyle(.menu)
+            }
+        }
         .overlay {
-            if model.log.isEmpty && !model.loading {
-                ContentUnavailableView("No activity yet", systemImage: "list.bullet.rectangle",
-                                       description: Text("Signatures, refusals and exports appear here."))
+            if filtered.isEmpty && !model.loading {
+                ContentUnavailableView(model.log.isEmpty ? "No activity yet" : "No matches", systemImage: "list.bullet.rectangle",
+                                       description: Text(model.log.isEmpty ? "Signatures, refusals and exports appear here." : "Change the search or the result filter."))
             }
         }
         .navigationTitle("Activity")
+    }
+}
+
+// MARK: - Settings
+
+private let durations: [(Int, String)] = [(0, "Ask every time"), (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"),
+                                         (300, "5 minutes"), (600, "10 minutes"), (900, "15 minutes")]
+
+private struct DurationPicker: View {
+    let title: String
+    @Binding var seconds: Int
+    var body: some View {
+        Picker(title, selection: $seconds) {
+            ForEach(durations, id: \.0) { Text($0.1).tag($0.0) }
+            if !durations.contains(where: { $0.0 == seconds }) { Text("\(seconds) seconds").tag(seconds) }
+        }
+    }
+}
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var saved: Settings?
+    @State private var edited: Settings?
+
+    var body: some View {
+        Group {
+            if let binding = Binding($edited) {
+                form(binding)
+            } else {
+                ProgressView()
+            }
+        }
+        .task { await load() }
+        .navigationTitle("Settings")
+    }
+
+    private func load() async {
+        if let s = await model.loadSettings() { saved = s; edited = s }
+    }
+
+    @ViewBuilder
+    private func form(_ s: Binding<Settings>) -> some View {
+        Form {
+            Section {
+                DurationPicker(title: "Remember an approval for", seconds: s.approveFor)
+                Text("Applies per program, host and key. A screen lock or sleep drops all approvals.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } header: { Text("Approvals") }
+            Section("Notifications") {
+                Toggle("After every signature", isOn: s.notify)
+                Toggle("When the vault is unlocked and locked again", isOn: s.notifyUnlock)
+            }
+            RulesSection(title: "Host rules", placeholder: "github.com *.example.com", rules: s.hosts,
+                         footer: "For matching hosts, from known_hosts. The first matching rule applies.")
+            RulesSection(title: "Key rules", placeholder: "prod staging-*", rules: s.keys,
+                         footer: "For keys by name. If a host and a key rule match, the shorter duration applies.")
+            if let agent = model.agent.state {
+                Section("Agent") {
+                    LabeledContent("Version", value: agent.version)
+                    LabeledContent("Running since", value: formatTime(agent.since))
+                    LabeledContent("Socket", value: (agent.socket as NSString).abbreviatingWithTildeInPath)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .toolbar {
+            ToolbarItem {
+                Button("Revert") { edited = saved }.disabled(edited == saved)
+            }
+            ToolbarItem {
+                Button("Save") {
+                    guard let e = edited else { return }
+                    Task { if await model.saveSettings(e) { await load() } }
+                }
+                .keyboardShortcut("s")
+                .disabled(edited == saved || model.busy != nil)
+            }
+        }
+    }
+}
+
+private struct RulesSection: View {
+    let title: String
+    let placeholder: String
+    @Binding var rules: [Settings.Rule]
+    let footer: String
+
+    var body: some View {
+        Section {
+            ForEach($rules) { $rule in
+                HStack {
+                    TextField("Patterns", text: Binding(
+                        get: { rule.patterns.joined(separator: " ") },
+                        set: { rule.patterns = $0.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init) }),
+                              prompt: Text(placeholder))
+                        .labelsHidden()
+                    DurationPicker(title: "", seconds: $rule.approveFor).labelsHidden().frame(width: 150)
+                    Button(role: .destructive) { rules.removeAll { $0.id == rule.id } } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Remove rule")
+                }
+            }
+            Button("Add Rule") { rules.append(.init(patterns: [], approveFor: 0)) }
+        } header: {
+            Text(title)
+        } footer: {
+            Text(footer).font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 
