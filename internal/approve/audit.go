@@ -99,3 +99,26 @@ func NotifyMacOS(title, text string) {
 		"-e", "end run",
 		title, text).Run()
 }
+
+// RecordExport logs a private-key export from the CLI to sign.log, so that an export you did
+// not trigger stands out just like an unexpected signature.
+func RecordExport(file, keyName, keyFP string, encrypted bool) error {
+	result := "exported"
+	if !encrypted {
+		result = "exported-unencrypted"
+	}
+	raw, err := json.Marshal(auditLine{
+		Time: time.Now().Format(time.RFC3339), Result: result, Key: printable(keyName), KeyFP: keyFP,
+		Program: "sshvault export", Chain: "sshvault export",
+	})
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.Write(append(raw, '\n'))
+	return err
+}

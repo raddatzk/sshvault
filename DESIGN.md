@@ -12,6 +12,7 @@ sshvault (working title) is a custom SSH agent for macOS: the keys are stored en
 - Approval per use with Touch ID. The dialog shows which process wants which key. Optionally an approval stays valid for a few minutes.
 - A new device is ready to use within a few minutes, without copying private keys.
 - Existing OpenSSH keys can be imported (ed25519, ECDSA, RSA). New ones are generated directly in the vault by `sshvault keygen` (ed25519 or ECDSA P-256). They never exist as a file; with `ssh-keygen` followed by an import, plaintext remnants would remain on the SSD, in snapshots and in backups.
+- Keys can be exported again (`sshvault export NAME --out FILE`), so they are never locked into sshvault. A passphrase is optional and the user's decision; the Touch ID dialog states whether the export is unencrypted, and every export goes to `sign.log` and a notification. `sshvault pubkey NAME` prints a public key from the verified manifest (it unlocks), because the unauthenticated list could carry a swapped public key that would end up in `authorized_keys`.
 - Losing a device does not lock you out: there is a recovery path.
 
 ### Non-Goals

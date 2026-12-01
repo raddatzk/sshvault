@@ -34,6 +34,10 @@ const usageText = `sshvault – SSH agent with an iCloud vault
       create a new key directly in the vault (never as a file); prints the public key
   sshvault import PATH [--name NAME]
       move an existing private OpenSSH key (ed25519, ECDSA, RSA) into the vault
+  sshvault pubkey NAME
+      print the verified public key (authorized_keys line); unlocks the vault
+  sshvault export NAME --out FILE [--no-passphrase]
+      write the private key in OpenSSH format to a new file; passphrase optional (your choice)
   sshvault list
       show the keys in the vault (without unlocking)
   sshvault rm NAME|ID
@@ -84,6 +88,8 @@ func main() {
 		"init":     cmdInit,
 		"import":   cmdImport,
 		"keygen":   cmdKeygen,
+		"export":   cmdExport,
+		"pubkey":   cmdPubkey,
 		"list":     cmdList,
 		"rm":       cmdRemove,
 		"verify":   cmdVerify,

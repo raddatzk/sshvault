@@ -26,6 +26,19 @@ sshvault import ~/.ssh/id_ed25519 --name server
 
 A key generated with `keygen` never exists as a file. Delete imported original files under `~/.ssh` once everything runs through sshvault.
 
+Later, for `authorized_keys` on a server, print a key's public part with `sshvault pubkey server`. It unlocks the vault (Touch ID) on purpose: the list readable without unlocking is unauthenticated, and a swapped public key in `authorized_keys` would let someone else in.
+
+## Exporting a private key
+
+For moving a key elsewhere (a Linux machine, CI, or leaving sshvault):
+
+```bash
+sshvault export github --out github_key            # asks for a passphrase, empty = unencrypted
+sshvault export github --out github_key --no-passphrase
+```
+
+Whether the file gets a passphrase is your decision. The file is written with mode 0600, never to stdout, and must not exist yet. The Touch ID dialog says whether the export is unencrypted, and every export is logged to `sign.log` (`exported` / `exported-unencrypted`) and shown as a notification. Keep in mind: once exported, the key exists as a file outside the vault, and SSDs, snapshots and backups may keep copies even after deleting it. For backups, use the recovery passphrase instead. `sshvault import` reads an exported file back into a vault.
+
 Set up the agent and switch SSH over:
 
 ```bash

@@ -9,7 +9,7 @@ Custom SSH agent for macOS (Apple Silicon): keys encrypted in iCloud Drive, appr
 ## Layout
 
 - `se/` – Swift helper `sshvault-se` (Secure Enclave, Touch ID). Swift package, macOS only.
-- `cmd/sshvault/` – CLI: `init`, `keygen`, `import`, `list`, `rm`, `verify`, `agent`, `status`, `pair [approve]`, `rebind`, `recovery setup`, `recover`, `device rm`, `rotate`. Paths can be redirected via `SSHVAULT_HOME` (local) and `SSHVAULT_VAULT` (vault), the device name via `SSHVAULT_DEVICE_NAME`.
+- `cmd/sshvault/` – CLI: `init`, `keygen`, `import`, `pubkey`, `export`, `list`, `rm`, `verify`, `agent`, `status`, `pair [approve]`, `rebind`, `recovery setup`, `recover`, `device rm`, `rotate`. Paths can be redirected via `SSHVAULT_HOME` (local) and `SSHVAULT_VAULT` (vault), the device name via `SSHVAULT_DEVICE_NAME`.
 - `internal/agent/` – agent protocol (List/Sign only), one session per connection. Interfaces `Keys` (lookup without unlocking, signer only after the approval) and `Approver`.
 - `internal/server/` – Unix socket, permissions, peer UID/PID.
 - `internal/vault/` – vault: format, crypto, manifest with HMAC, local state (binding, counter), OpenSSH import, `Keys` for the agent. `devices.go`: pairing (pairing code, fingerprint, Inspect/Bind), removing devices, rotation. `recovery.go`: recovery passphrase with Argon2id.

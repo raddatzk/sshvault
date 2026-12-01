@@ -336,3 +336,19 @@ func TestDegradedAccessor(t *testing.T) {
 		t.Fatal("Degraded")
 	}
 }
+
+func TestRecordExport(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sign.log")
+	if err := RecordExport(file, "github", "SHA256:abc", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordExport(file, "prod", "SHA256:def", true); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(file)
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], `"result":"exported-unencrypted"`) ||
+		!strings.Contains(lines[0], `"key":"github"`) || !strings.Contains(lines[1], `"result":"exported"`) {
+		t.Fatalf("log: %v", lines)
+	}
+}
