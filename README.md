@@ -122,6 +122,7 @@ You get one dialog, *“sshvault-se” wants to unlock the SSH vault and use the
   ```
   approve-for 1m          # default, at most 15m
   notify yes              # notification after every signature
+  notify-unlock yes       # notification when the vault is unlocked and locked again
   host github.com
     approve-for 5m
   key prod

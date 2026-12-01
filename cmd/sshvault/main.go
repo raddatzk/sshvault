@@ -338,16 +338,32 @@ func cmdAgent(args []string) error {
 		l.Close()
 		return err
 	}
+	// Short notices when the agent unlocks the vault and when a lock closes it (notify-unlock).
+	// Not in safe mode: there the vault is locked after every signature, so every login would
+	// produce an "unlocked" notice.
+	notices := &approve.VaultNotices{Enabled: cfg.NotifyUnlock, Notify: approve.NotifyMacOS}
+	writeConfig := keys.OnUnlock
+	keys.OnUnlock = func(u *vault.Unlocked) {
+		writeConfig(u)
+		if !approver.Degraded() {
+			notices.Unlocked()
+		}
+	}
 	watcher := &approve.LockWatcher{
-		Start:       env.helper.Watch,
-		OnLock:      func() { keys.Lock(); approver.Clear() },
+		Start: env.helper.Watch,
+		OnLock: func() {
+			wasUnlocked := keys.Unlocked()
+			keys.Lock()
+			approver.Clear()
+			notices.Locked(wasUnlocked)
+		},
 		SetDegraded: approver.SetDegraded,
 		Log:         log,
 		Backoff:     5 * time.Second,
 	}
 	go watcher.Run(ctx)
 
-	log.Info("ready", "socket", *socket, "vault", v.Dir, "keys", len(entries), "approve-for", cfg.ApproveFor, "notify", cfg.Notify)
+	log.Info("ready", "socket", *socket, "vault", v.Dir, "keys", len(entries), "approve-for", cfg.ApproveFor, "notify", cfg.Notify, "notify-unlock", cfg.NotifyUnlock)
 	srv := &server.Server{Agent: ag, Log: log}
 	err = srv.Serve(l)
 	log.Info("stopped")

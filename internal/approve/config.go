@@ -17,6 +17,7 @@ import (
 //
 //	approve-for 1m          # default
 //	notify yes
+//	notify-unlock yes
 //
 //	host github.com *.github.com
 //	  approve-for 5m
@@ -29,8 +30,11 @@ import (
 type Config struct {
 	ApproveFor time.Duration
 	Notify     bool
-	hosts      []rule
-	keys       []rule
+	// NotifyUnlock shows a notification when the agent unlocks the vault and when a screen
+	// lock closes it again (notify-unlock, default yes).
+	NotifyUnlock bool
+	hosts        []rule
+	keys         []rule
 }
 
 type rule struct {
@@ -44,7 +48,9 @@ const (
 	MaxApproveFor     = 15 * time.Minute
 )
 
-func DefaultConfig() *Config { return &Config{ApproveFor: DefaultApproveFor, Notify: true} }
+func DefaultConfig() *Config {
+	return &Config{ApproveFor: DefaultApproveFor, Notify: true, NotifyUnlock: true}
+}
 
 // LoadConfig reads the file; if it is missing, the defaults apply.
 func LoadConfig(file string) (*Config, error) {
@@ -116,6 +122,14 @@ func ParseConfig(r io.Reader) (*Config, error) {
 				return nil, fmt.Errorf("line %d: notify yes|no", n)
 			}
 			c.Notify = args[0] == "yes"
+		case "notify-unlock":
+			if block != nil {
+				return nil, fmt.Errorf("line %d: notify-unlock only globally, not in host/key", n)
+			}
+			if len(args) != 1 || (args[0] != "yes" && args[0] != "no") {
+				return nil, fmt.Errorf("line %d: notify-unlock yes|no", n)
+			}
+			c.NotifyUnlock = args[0] == "yes"
 		default:
 			return nil, fmt.Errorf("line %d: unknown keyword %q", n, fields[0])
 		}
