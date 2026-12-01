@@ -2,10 +2,12 @@
 # Both are signed ad hoc with Hardened Runtime, without entitlements (M0): without
 # get-task-allow, no other process of the user can read the agent's memory.
 
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+
 .PHONY: build test test-hw install clean
 
 build:
-	go build -o bin/sshvault ./cmd/sshvault
+	go build -ldflags "-X main.version=$(VERSION)" -o bin/sshvault ./cmd/sshvault
 	codesign --force --sign - --options runtime --identifier sshvault bin/sshvault
 	swift build -c release --package-path se
 	mkdir -p bin

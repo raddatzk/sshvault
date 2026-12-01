@@ -8,6 +8,17 @@ SSH keys encrypted in iCloud Drive, every use approved with Touch ID. Background
 - Command Line Tools: `xcode-select --install`
 - Go: `brew install go`
 
+## Install with Homebrew
+
+Once a release is published in a tap (see "Publishing a release" below):
+
+```bash
+brew install <owner>/tap/sshvault
+brew services start sshvault          # after init/pair/recover, starts the agent at login
+```
+
+`brew info sshvault` shows the remaining setup steps (socket symlink, `Include` line). The formula builds from source, so Go is installed as a build dependency; the Command Line Tools are needed as for any Homebrew build. Without Homebrew, use `scripts/install.sh` as described below.
+
 ## First Mac: new vault
 
 ```bash
@@ -142,6 +153,21 @@ Alternatively, hosts that have not been switched over yet can keep using Secreti
 Host old-server
   IdentityAgent /Users/<you>/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh
 ```
+
+## Publishing a release
+
+1. Push sshvault to GitHub (e.g. `github.com/<owner>/sshvault`), tag and push a release:
+   ```bash
+   git tag -s v0.1.0 -m "sshvault 0.1.0" && git push origin main v0.1.0
+   ```
+2. Create a tap repository named `homebrew-tap` (`github.com/<owner>/homebrew-tap`) and clone it next to sshvault.
+3. Render the formula from `packaging/homebrew/sshvault.rb.tmpl` with the checksum of GitHub's tag archive:
+   ```bash
+   scripts/release.sh v0.1.0 ../homebrew-tap
+   ```
+4. Commit and push `Formula/sshvault.rb` in the tap. Users then install with `brew install <owner>/tap/sshvault`.
+
+The formula builds both binaries, signs them ad hoc with hardened runtime, puts them side by side in `libexec` (the helper is only looked up next to `sshvault`), and defines `brew services` for the agent. It does not touch `$HOME`; its caveats list the socket symlink and the `Include` line.
 
 ## Uninstalling
 

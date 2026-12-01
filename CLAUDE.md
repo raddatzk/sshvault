@@ -15,6 +15,7 @@ Custom SSH agent for macOS (Apple Silicon): keys encrypted in iCloud Drive, appr
 - `internal/vault/` – vault: format, crypto, manifest with HMAC, local state (binding, counter), OpenSSH import, `Keys` for the agent. `devices.go`: pairing (pairing code, fingerprint, Inspect/Bind), removing devices, rotation. `recovery.go`: recovery passphrase with Argon2id.
 - `internal/enclave/` – calls `sshvault-se` over stdin/stdout (the vault's `Enclave` interface).
 - `scripts/install.sh` – installs to `~/Library/Application Support/sshvault/bin`, symlinks `~/.local/bin/sshvault` and `~/.ssh/sshvault.sock`, LaunchAgent `sshvault.agent` (only when bound). Testable with a redirected `HOME` (keep it short, socket limit) and `SSHVAULT_INSTALL_NO_LAUNCHD=1`.
+- `packaging/homebrew/sshvault.rb.tmpl` – Homebrew formula template (build, sign, `service` block, caveats, test); `scripts/release.sh TAG [TAP_DIR]` renders it for a pushed tag. Change install steps in both the formula and `scripts/install.sh`.
 - `internal/sshconfig/` – generates `~/.ssh/sshvault/config` and `.pub` files from the hosts/aliases of verified entries (DESIGN.md, "Hosts and aliases"). Tests run the real `ssh -G` against it.
 - `internal/approve/` – approval: parent chain, host name from known_hosts, config (`approve-for` per host/key), cache, Touch ID, lock watcher, signature log and notifications.
 

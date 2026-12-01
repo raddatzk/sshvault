@@ -52,6 +52,8 @@ const usageText = `sshvault – SSH agent with an iCloud vault
       start the agent
   sshvault status
       show vault, binding, devices, recovery (without unlocking)
+  sshvault version
+      print the version
 
 Devices and recovery:
   sshvault pair [--policy P]            on the NEW Mac: request pairing, show the pairing code
@@ -84,6 +86,9 @@ Hook into ~/.ssh/config (SSH_AUTH_SOCK stays unchanged):
     IdentityAgent ~/.ssh/sshvault.sock
 `
 
+// version is set at build time (-ldflags "-X main.version=…"); "dev" for local builds.
+var version = "dev"
+
 func main() {
 	if len(os.Args) < 2 {
 		usage()
@@ -100,6 +105,7 @@ func main() {
 		"rm":         cmdRemove,
 		"verify":     cmdVerify,
 		"agent":      cmdAgent,
+		"version":    func([]string) error { fmt.Println("sshvault", version); return nil },
 		"status":     cmdStatus,
 		"pair":       cmdPair,
 		"rebind":     cmdRebind,
