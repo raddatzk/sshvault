@@ -18,10 +18,12 @@ let ownTeam: String? = {
     return team
 }()
 
-/// Checks a process against the caller requirement of our team.
-func isTrusted(pid: pid_t, team: String) -> Bool {
+/// Checks the process behind an audit token against the caller requirement of our team. The
+/// token carries the PID version, which changes on exec: a token taken before a process turned
+/// itself into our CLI (exec) no longer matches and fails.
+func isTrusted(auditToken: Data, team: String) -> Bool {
     var guest: SecCode?
-    let attrs = [kSecGuestAttributePid: NSNumber(value: pid)] as CFDictionary
+    let attrs = [kSecGuestAttributeAudit: auditToken] as CFDictionary
     guard SecCodeCopyGuestWithAttributes(nil, attrs, [], &guest) == errSecSuccess, let guest else { return false }
     var req: SecRequirement?
     guard SecRequirementCreateWithString(Trust.callerRequirement(team: team) as CFString, [], &req) == errSecSuccess,
@@ -29,15 +31,50 @@ func isTrusted(pid: pid_t, team: String) -> Bool {
     return SecCodeCheckValidity(guest, [], req) == errSecSuccess
 }
 
-/// A team-signed helper serves only the app and its CLI (the parent process). Without this, any
-/// process of the user could start the helper and show a Touch ID dialog with text of its choice,
-/// or use the device key. The parent is checked by PID; if it exits, the PID becomes launchd's
-/// and the check fails, and the parent is checked again afterwards to catch a change in between.
+/// Audit token of the peer of a Unix socket (LOCAL_PEERTOKEN, taken when the pair was created).
+func peerToken(_ fd: Int32) -> Data? {
+    var token = audit_token_t()
+    var len = socklen_t(MemoryLayout<audit_token_t>.size)
+    guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &len) == 0 else { return nil }
+    return withUnsafeBytes(of: &token) { Data($0) }
+}
+
+/// A team-signed helper serves only the app and its CLI. Review after M6: checking the parent
+/// PID was not enough, a process could start the helper and then exec our CLI. Now the request
+/// itself arrives over fd 3, a socketpair our CLI created after it started; the peer's audit
+/// token (with PID version) must belong to the app or CLI of our team. The command, its input
+/// and the answer all travel over that socket, so nobody else can choose the dialog text or
+/// read the result.
 func requireTrustedCaller() {
     guard let team = ownTeam else { return }
-    let parent = getppid()
-    guard parent > 1, isTrusted(pid: parent, team: team), getppid() == parent else {
-        fail(SEError.invalidInput("sshvault-se only serves sshvault itself (caller not signed by team \(team))"))
+    guard let fd = request.channel, let token = peerToken(fd), isTrusted(auditToken: token, team: team) else {
+        fail(SEError.invalidInput("sshvault-se only serves sshvault itself (no request channel from a binary of team \(team))"))
+    }
+}
+
+/// The request: from fd 3 when sshvault opened that channel, else from argv and stdin.
+struct Request {
+    let args: [String]
+    let stdin: Data?
+    let channel: Int32?
+
+    static func read() -> Request {
+        var st = stat()
+        guard fstat(3, &st) == 0, (st.st_mode & S_IFMT) == S_IFSOCK else {
+            return Request(args: Array(CommandLine.arguments.dropFirst()), stdin: nil, channel: nil)
+        }
+        // One JSON line, at most 1 MiB.
+        var buf = Data()
+        var byte: UInt8 = 0
+        while buf.count < 1 << 20, Darwin.read(3, &byte, 1) == 1, byte != UInt8(ascii: "\n") {
+            buf.append(byte)
+        }
+        struct Wire: Decodable { let args: [String]; let stdin: String? }
+        guard let wire = try? JSONDecoder().decode(Wire.self, from: buf) else {
+            FileHandle.standardError.write(Data("Error: unreadable request on fd 3\n".utf8))
+            exit(2)
+        }
+        return Request(args: wire.args, stdin: wire.stdin.map { Data($0.utf8) }, channel: 3)
     }
 }
 

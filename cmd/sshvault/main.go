@@ -438,7 +438,7 @@ func cmdAgent(args []string) error {
 	go watcher.Run(ctx)
 
 	ctl := &control.Server{Backend: backend, Hub: hub, Log: log, Verify: func(p agent.Peer) error {
-		ok, err := env.helper.VerifyPID(p.PID)
+		ok, err := env.helper.VerifyToken(p.Token)
 		if err != nil {
 			return err
 		}

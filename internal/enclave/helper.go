@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -122,6 +123,10 @@ type response struct {
 // ErrCanceled: Touch ID dialog canceled or declined.
 var ErrCanceled = errors.New("sshvault: approval canceled")
 
+// run sends one request to the helper over a socketpair (fd 3 in the helper): the command, its
+// arguments and its input go over the socket, and so does the answer. A team-signed helper checks
+// the audit token of the socket's peer, i.e. this process as it is now (M6.4, review after M6):
+// a process that starts the helper and then execs our CLI cannot pass that check.
 func (h *Helper) run(stdin []byte, args ...string) (*response, error) {
 	ctx := context.Background()
 	if h.Timeout > 0 {
@@ -129,18 +134,44 @@ func (h *Helper) run(stdin []byte, args ...string) (*response, error) {
 		ctx, cancel = context.WithTimeout(ctx, h.Timeout)
 		defer cancel()
 	}
-	cmd := exec.CommandContext(ctx, h.Path, args...)
-	cmd.Stdin = bytes.NewReader(stdin)
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		return nil, fmt.Errorf("sshvault-se: socketpair: %w", err)
+	}
+	ours := os.NewFile(uintptr(fds[0]), "sshvault-se request")
+	theirs := os.NewFile(uintptr(fds[1]), "sshvault-se channel")
+	defer ours.Close()
+	syscall.CloseOnExec(fds[0])
+
+	cmd := exec.CommandContext(ctx, h.Path)
+	cmd.ExtraFiles = []*os.File{theirs} // fd 3 in the helper
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	runErr := cmd.Run()
-	defer clear(stdout.Bytes())
+	if err := cmd.Start(); err != nil {
+		theirs.Close()
+		return nil, err
+	}
+	theirs.Close()
+
+	req, _ := json.Marshal(struct {
+		Args  []string `json:"args"`
+		Stdin string   `json:"stdin,omitempty"`
+	}{args, string(stdin)})
+	req = append(req, '\n')
+	_, werr := ours.Write(req)
+	clear(req)
+	answer, _ := io.ReadAll(io.LimitReader(ours, 1<<20))
+	defer clear(answer)
+	runErr := cmd.Wait()
 	if ctx.Err() == context.DeadlineExceeded {
 		return nil, fmt.Errorf("%w (no answer after %v)", ErrCanceled, h.Timeout)
 	}
+	if werr != nil && runErr == nil {
+		runErr = werr
+	}
 
 	var r response
-	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &r); err != nil {
+	if err := json.Unmarshal(bytes.TrimSpace(answer), &r); err != nil {
 		if runErr != nil {
 			return nil, fmt.Errorf("sshvault-se %s: %v: %s", args[0], runErr, strings.TrimSpace(stderr.String()))
 		}
@@ -229,10 +260,11 @@ func (h *Helper) DeleteKey() error {
 	return err
 }
 
-// VerifyPID reports whether a process is the sshvault app or CLI of the helper's team. An
-// ad-hoc helper has no team and trusts every process (only the UID check applies then).
-func (h *Helper) VerifyPID(pid int) (bool, error) {
-	r, err := h.run(nil, "verify-pid", "--pid", fmt.Sprint(pid))
+// VerifyToken reports whether the process with this audit token (LOCAL_PEERTOKEN of a socket
+// peer) is the sshvault app or CLI of the helper's team. An ad-hoc helper has no team and
+// trusts every process (only the UID check applies then).
+func (h *Helper) VerifyToken(token []byte) (bool, error) {
+	r, err := h.run(nil, "verify-token", "--token", base64.StdEncoding.EncodeToString(token))
 	if err != nil {
 		return false, err
 	}

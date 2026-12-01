@@ -14,10 +14,22 @@ import SECore
 
 // MARK: - Output
 
+/// Answers go back over the request channel (fd 3) when there is one, else to stdout.
 func emit(_ object: [String: Any]) {
-    let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
-    FileHandle.standardOutput.write(data)
-    FileHandle.standardOutput.write(Data("\n".utf8))
+    var data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
+    data.append(Data("\n".utf8))
+    if let fd = request.channel {
+        data.withUnsafeBytes { buf in
+            var off = 0
+            while off < buf.count {
+                let n = write(fd, buf.baseAddress! + off, buf.count - off)
+                if n <= 0 { break }
+                off += n
+            }
+        }
+    } else {
+        FileHandle.standardOutput.write(data)
+    }
 }
 
 func errorInfo(_ error: Error) -> [String: Any] {
@@ -55,10 +67,11 @@ func usage(_ message: String? = nil) -> Never {
       keychain                               is the keychain usable (signed app with the entitlement)?
       migrate --key PATH --store S           move the device key file into the keychain
       delete-key --key PATH [--store S]      remove the device key (sshvault reset)
-      verify-pid --pid PID                   is the process the sshvault app or CLI of our team?
+      verify-token --token B64               is the process with this audit token the sshvault app or CLI?
 
       --store keychain:ACCOUNT keeps the key blob in the keychain instead of the file PATH.
-      A team-signed helper serves only the sshvault app and CLI of the same team.
+      A team-signed helper takes requests only over fd 3, a socket whose peer is the sshvault app
+      or CLI of the same team (checked by audit token): {"args":[…],"stdin":"…"}, answer on fd 3.
       watch                                  report lock/sleep as JSON lines until stdin closes
       selftest --dir DIR [--policy P] [--reason TEXT] [--preauth]
                                              on the first run, wrap key + 32 bytes,
@@ -74,7 +87,12 @@ func usage(_ message: String? = nil) -> Never {
 
 // MARK: - Arguments
 
-var args = Array(CommandLine.arguments.dropFirst())
+// M6.4 (review after M6): sshvault starts the helper with one end of a socketpair as fd 3 and
+// sends the request over it: {"args":[…],"stdin":"…"}; the answer goes back the same way. The
+// helper checks the audit token of that socket's peer (Hardening.swift). Without fd 3 the request
+// comes from argv/stdin (ad-hoc builds, `watch`, `info`).
+let request = Request.read()
+var args = request.args
 guard let command = args.first else { usage() }
 args.removeFirst()
 
@@ -107,8 +125,8 @@ func read(_ path: String) -> Data {
 }
 
 func readStdinBase64() -> Data {
-    let text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
+    let raw = request.stdin ?? FileHandle.standardInput.readDataToEndOfFile()
+    let text = String(decoding: raw, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     guard let data = Data(base64Encoded: text) else { usage("stdin does not contain Base64") }
     return data
 }
@@ -261,11 +279,13 @@ case "delete-key":
         emit(["ok": true])
     } catch { fail(error) }
 
-case "verify-pid":
+case "verify-token":
+    // The control socket's peer (agent): its audit token, taken by the agent with LOCAL_PEERTOKEN.
     requireTrustedCaller()
-    guard let raw = options["--pid"], let pid = pid_t(raw), pid > 0 else { usage("--pid PID") }
+    guard let raw = options["--token"], let token = Data(base64Encoded: raw), token.count == MemoryLayout<audit_token_t>.size
+    else { usage("--token BASE64 (audit token)") }
     if let team = ownTeam {
-        emit(["ok": true, "trusted": isTrusted(pid: pid, team: team)])
+        emit(["ok": true, "trusted": isTrusted(auditToken: token, team: team)])
     } else {
         emit(["ok": true, "trusted": true, "unchecked": true]) // ad-hoc build: no team to check against
     }
