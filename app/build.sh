@@ -32,10 +32,13 @@ if [[ -z "$PROFILE" ]]; then
   [[ -f "$PROFILE" ]] || PROFILE=""
 fi
 HELPER_APP="Contents/Helpers/sshvault-se.app"
-VERSION="${VERSION:-$(git -C "$REPO" describe --tags --always --dirty 2>/dev/null | sed 's/^v//')}"
+# VERSION as the Go binary prints it (v0.2.0, v0.2.0-3-gabc-dirty); the bundle's version keys
+# take the numeric part, the full one goes to SSHVaultVersion (the app compares it with the agent).
+VERSION="${VERSION:-$(git -C "$REPO" describe --tags --always --dirty 2>/dev/null || echo dev)}"
+SHORT="$(print -r -- "${VERSION#v}" | grep -oE '^[0-9]+(\.[0-9]+){0,2}' || echo 0.0.0)"
 
 echo "== build"
-make -C "$REPO" build >/dev/null
+make -C "$REPO" build VERSION="$VERSION" >/dev/null
 swift build -c release --package-path "$REPO/app" 2>&1 | grep -E 'error|Build complete' || true
 
 echo "== assemble $OUT"
@@ -67,8 +70,9 @@ cat > "$OUT/$HELPER_APP/Contents/Info.plist" <<EOF
   <key>CFBundleDisplayName</key><string>sshvault</string>
   <key>CFBundleExecutable</key><string>sshvault-se</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>${VERSION:-0.0.0}</string>
-  <key>CFBundleVersion</key><string>${VERSION:-0.0.0}</string>
+  <key>CFBundleShortVersionString</key><string>$SHORT</string>
+  <key>CFBundleVersion</key><string>$SHORT</string>
+  <key>SSHVaultVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
 </dict>
@@ -85,8 +89,9 @@ cat > "$OUT/Contents/Info.plist" <<EOF
   <key>CFBundleDisplayName</key><string>sshvault</string>
   <key>CFBundleExecutable</key><string>sshvault</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>${VERSION:-0.0.0}</string>
-  <key>CFBundleVersion</key><string>${VERSION:-0.0.0}</string>
+  <key>CFBundleShortVersionString</key><string>$SHORT</string>
+  <key>CFBundleVersion</key><string>$SHORT</string>
+  <key>SSHVaultVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key><array><string>en</string><string>de</string></array>
@@ -94,6 +99,29 @@ cat > "$OUT/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+
+# The agent as a LaunchAgent inside the bundle; the app registers it with SMAppService
+# ("Run the agent at login"). Paths in the bundle cannot be per user, hence --log with ~/.
+mkdir -p "$OUT/Contents/Library/LaunchAgents"
+cat > "$OUT/Contents/Library/LaunchAgents/$BUNDLE_ID.agent.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$BUNDLE_ID.agent</string>
+  <key>BundleProgram</key><string>Contents/Helpers/sshvault</string>
+  <key>ProgramArguments</key>
+  <array><string>sshvault</string><string>agent</string><string>--log</string><string>~/Library/Logs/sshvault/agent.log</string></array>
+  <key>AssociatedBundleIdentifiers</key><array><string>$BUNDLE_ID</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+  <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>
+EOF
+plutil -lint -s "$OUT/Contents/Library/LaunchAgents/$BUNDLE_ID.agent.plist"
 
 ENT=()
 if [[ -n "$PROFILE" ]]; then

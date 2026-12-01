@@ -285,6 +285,7 @@ func cmdAgent(args []string) error {
 	fs := newFlags("agent")
 	socket := fs.String("socket", "", "path of the agent socket (default: $SSHVAULT_HOME/agent.sock)")
 	controlPath := fs.String("control", "", "path of the control socket for the app (default: $SSHVAULT_HOME/control.sock)")
+	logPath := fs.String("log", "", "append the log to this file instead of stderr (~/ allowed; rotated at 10 MB)")
 	verbose := fs.Bool("v", false, "also log List and extensions")
 	if err := noArgs(fs, args); err != nil {
 		return err
@@ -293,7 +294,16 @@ func cmdAgent(args []string) error {
 	if *verbose {
 		level = slog.LevelDebug
 	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	var logOut io.Writer = os.Stderr
+	if *logPath != "" {
+		f, err := openLog(expandHome(*logPath), 10<<20)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		logOut = f
+	}
+	log := slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: level}))
 	// x/crypto/ssh/agent also writes rejected requests to the standard log;
 	// the session already logs them itself.
 	stdlog.SetOutput(io.Discard)

@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 // Main window areas (M6.2). Reading goes through the CLI's --json output, every change through
@@ -59,7 +60,11 @@ struct KeysView: View {
                 ContentUnavailableView {
                     Label("No keys", systemImage: "key")
                 } description: {
-                    Text(model.error ?? "Generate a new key or import an existing one.")
+                    if let error = model.error {
+                        Text(error)
+                    } else {
+                        Text("Generate a new key or import an existing one.")
+                    }
                 } actions: {
                     if model.error == nil {
                         Button("Generate Key…") { model.keySheet = .generate }
@@ -318,13 +323,7 @@ struct SettingsView: View {
                          footer: "For matching hosts, from known_hosts. The first matching rule applies.")
             RulesSection(title: "Key rules", placeholder: "prod staging-*", rules: s.keys,
                          footer: "For keys by name. If a host and a key rule match, the shorter duration applies.")
-            if let agent = model.agent.state {
-                Section("Agent") {
-                    LabeledContent("Version", value: agent.version)
-                    LabeledContent("Running since", value: formatTime(agent.since))
-                    LabeledContent("Socket", value: (agent.socket as NSString).abbreviatingWithTildeInPath)
-                }
-            }
+            AgentSection()
         }
         .formStyle(.grouped)
         .toolbar {
@@ -375,29 +374,88 @@ private struct RulesSection: View {
     }
 }
 
+/// Settings → Agent: start at login, state, restart, log.
+struct AgentSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Section {
+            Toggle("Run the agent at login", isOn: Binding(
+                get: { model.agentAtLogin.isOn }, set: { model.setAgentAtLogin($0) }))
+            if model.agentAtLogin == .requiresApproval {
+                HStack {
+                    Text("Allow sshvault under Login Items in System Settings.").foregroundStyle(.orange)
+                    Spacer()
+                    Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
+                }
+            }
+            Toggle("Open sshvault at login (menu bar)", isOn: Binding(
+                get: { model.appAtLogin.isOn }, set: { model.setAppAtLogin($0) }))
+            if let path = model.foreignAgentPath {
+                Label("Another sshvault agent is running (\((path as NSString).abbreviatingWithTildeInPath)). Stop it before using this one: brew services stop sshvault, or scripts/install.sh uninstall.",
+                      systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange).font(.callout)
+            } else if model.agentOutdated, let st = model.agent.state {
+                HStack {
+                    Label("The running agent is \(st.version), this app \(AgentService.bundledVersion).", systemImage: "arrow.triangle.2.circlepath")
+                        .foregroundStyle(.orange)
+                    Spacer()
+                    Button("Restart Agent") { model.restartAgent() }
+                }
+            }
+            if let st = model.agent.state {
+                LabeledContent("Version", value: st.version)
+                LabeledContent("Running since", value: formatTime(st.since))
+                LabeledContent("Socket", value: (st.socket as NSString).abbreviatingWithTildeInPath)
+            }
+            HStack {
+                Button("Show Log") { NSWorkspace.shared.open(AgentService.logFile) }
+                    .disabled(!FileManager.default.fileExists(atPath: AgentService.logFile.path))
+                if model.agentAtLogin == .enabled {
+                    Button("Restart Agent") { model.restartAgent() }
+                }
+            }
+        } header: {
+            Text("Agent")
+        } footer: {
+            Text("The agent signs SSH logins with the keys in the vault. It runs in the background, also while this window is closed.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .onAppear { model.refreshServices() }
+    }
+}
+
 /// Agent state at the bottom of the sidebar.
 struct AgentStatusFooter: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: model.agent.symbol)
-                .font(.title2)
-                .foregroundStyle(model.agent.tint)
-                .frame(width: 28)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(model.agent.title).font(.callout.weight(.medium))
-                Text(model.agent.subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: model.agent.symbol)
+                    .font(.title2)
+                    .foregroundStyle(model.agent.tint)
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.agent.title).font(.callout.weight(.medium))
+                    Text(model.agent.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            .help(model.agent.detail)
+            .accessibilityElement(children: .combine)
+            if case .notRunning = model.agent, !model.agentAtLogin.isOn {
+                Button("Start Agent") { model.setAgentAtLogin(true) }
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity)
+                    .help("Run the agent now and at every login")
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .help(model.agent.detail)
-        .accessibilityElement(children: .combine)
     }
 }
 

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Observation
+import ServiceManagement
 
 // The app's view of sshvault (DESIGN.md, M6 "Architecture"): data from the bundled CLI with
 // --json, live state from the agent's control socket. The app never reads vault files itself.
@@ -116,6 +117,8 @@ final class AppModel {
     var actionError: String?      // a change failed; shown as an alert
     var busy: String?             // running change, e.g. "Generating key…" (Touch ID may be showing)
     var area: Area? = .keys       // sidebar selection
+    var agentAtLogin: SMAppService.Status = .notRegistered
+    var appAtLogin: SMAppService.Status = .notRegistered
     var keySheet: KeySheet?       // open sheet of the Keys area (also from the menu commands)
     var loading = false
 
@@ -134,6 +137,7 @@ final class AppModel {
     }
 
     func start() {
+        refreshServices()
         guard eventsTask == nil else { return }
         Task { await refresh() }
         eventsTask = Task { [weak self] in await self?.followEvents() }
@@ -229,6 +233,55 @@ final class AppModel {
         enc.keyEncodingStrategy = .convertToSnakeCase
         guard let data = try? enc.encode(settings) else { return false }
         return await change(String(localized: "Saving settings…"), ["config", "--set-json"], stdin: data) != nil
+    }
+
+    // MARK: - Agent and app at login (SMAppService)
+
+    func refreshServices() {
+        agentAtLogin = AgentService.service.status
+        appAtLogin = SMAppService.mainApp.status
+    }
+
+    func setAgentAtLogin(_ on: Bool) {
+        do {
+            if on {
+                try AgentService.service.register()
+                AgentService.linkSocket()
+            } else {
+                try AgentService.service.unregister()
+            }
+        } catch {
+            actionError = error.localizedDescription
+        }
+        refreshServices()
+        if agentAtLogin == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+    }
+
+    func setAppAtLogin(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            actionError = error.localizedDescription
+        }
+        refreshServices()
+    }
+
+    func restartAgent() {
+        do { try AgentService.restart() } catch { actionError = error.localizedDescription }
+    }
+
+    /// A running agent that this app did not start (scripts/install.sh, brew services): its
+    /// executable path, so the user can stop it. nil if none or if it is ours.
+    var foreignAgentPath: String? {
+        guard let st = agent.state, let path = AgentService.executablePath(pid: st.pid) else { return nil }
+        let ours = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/sshvault").resolvingSymlinksInPath().path
+        return URL(fileURLWithPath: path).resolvingSymlinksInPath().path == ours ? nil : path
+    }
+
+    /// The running agent is from another version than this app (after an update): restart it.
+    var agentOutdated: Bool {
+        guard let st = agent.state, foreignAgentPath == nil else { return false }
+        return st.version != AgentService.bundledVersion
     }
 
     /// Drops approvals and the vault key in the agent (like a screen lock).
