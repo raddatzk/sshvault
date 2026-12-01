@@ -53,8 +53,8 @@ var commands = []command{
 		Examples: []string{"sshvault recover"}},
 	{Name: "status", Group: groupStart,
 		Summary:  "show vault, binding, devices and recovery",
-		Details:  "Reads the vault without unlocking (no Touch ID), so the shown data is not verified. Also available as 'sshvault device list'.",
-		Examples: []string{"sshvault status"}},
+		Details:  "Reads the vault without unlocking (no Touch ID), so the shown data is not verified. Also shows whether the agent is running, locked or unlocked. Also available as 'sshvault device list'.",
+		Examples: []string{"sshvault status", "sshvault status --json"}},
 
 	{Name: "keygen", Args: "NAME", Group: groupKeys,
 		Summary: "generate a new key directly in the vault",
@@ -71,7 +71,7 @@ var commands = []command{
 	{Name: "list", Group: groupKeys,
 		Summary:  "list the keys in the vault",
 		Details:  "Shows name, type, fingerprint, hosts and comment without unlocking (no Touch ID, not verified).",
-		Examples: []string{"sshvault list"}},
+		Examples: []string{"sshvault list", "sshvault list --json"}},
 	{Name: "pubkey", Args: "NAME", Group: groupKeys,
 		Summary:  "print a key's verified public key",
 		Details:  "Prints the public key as an authorized_keys line. Unlocks the vault on purpose: only a verified key should end up in authorized_keys on a server.",
@@ -119,6 +119,14 @@ var commands = []command{
 		Summary:  "run the SSH agent",
 		Details:  "Normally started by the LaunchAgent (scripts/install.sh) or 'brew services start sshvault'. Settings in ~/Library/Application Support/sshvault/config: approve-for, notify (after every signature), notify-unlock (when the vault is unlocked and locked again), host and key rules.",
 		Examples: []string{"sshvault agent -v"}},
+	{Name: "lock", Group: groupAgent,
+		Summary:  "lock the running agent now",
+		Details:  "Drops all remembered approvals and the vault key in the running agent, as a screen lock does. The next signature asks for Touch ID again.",
+		Examples: []string{"sshvault lock"}},
+	{Name: "log", Group: groupAgent,
+		Summary:  "show the signature log",
+		Details:  "Shows the last entries of sign.log: signatures, refusals and exports with key, host and program. Read locally, no Touch ID.",
+		Examples: []string{"sshvault log", "sshvault log -n 0 --json"}},
 	{Name: "version", Group: groupAgent,
 		Summary:  "print the version",
 		Examples: []string{"sshvault version"}},
@@ -329,7 +337,7 @@ func placeholder(flagName string) string {
 		return "H,H"
 	case "pub", "out":
 		return "FILE"
-	case "socket":
+	case "socket", "control":
 		return "PATH"
 	case "comment":
 		return "TEXT"

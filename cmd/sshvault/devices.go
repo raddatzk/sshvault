@@ -66,6 +66,7 @@ func boundVault() (*env, *vault.Vault, error) {
 
 func cmdStatus(args []string) error {
 	fs := newFlags("status")
+	asJSON := fs.Bool("json", false, "machine-readable output")
 	if err := noArgs(fs, args); err != nil {
 		return err
 	}
@@ -73,18 +74,33 @@ func cmdStatus(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Vault:      %s\n", e.vaultDir)
-	fmt.Printf("Device:     %s (%s)\n", v.Device.Name, v.Device.ID)
-	if fp, err := v.BoundFingerprint(); err != nil {
+	fp, err := v.BoundFingerprint()
+	if err != nil {
 		return err
-	} else if fp == "" {
-		fmt.Println("Binding:    none (sshvault init, pair or recover)")
-	} else {
-		fmt.Printf("Binding:    vault fingerprint %s\n", fp)
 	}
 	st, err := v.Status()
 	if err != nil {
 		return err
+	}
+	reqs, _ := v.PairingRequests()
+	ag, agErr := agentState(e)
+	if *asJSON {
+		out := statusJSON{
+			Vault: e.vaultDir, Device: deviceJSON{ID: v.Device.ID, Name: v.Device.Name, This: true},
+			Binding: fp, Keys: st.Entries, Recovery: st.Recovery, Devices: []deviceJSON{},
+			PairingRequests: len(reqs), Agent: ag,
+		}
+		for _, d := range st.Devices {
+			out.Devices = append(out.Devices, deviceJSON{ID: d.ID, Name: d.Name, Added: d.Added, This: d.ID == v.Device.ID})
+		}
+		return printJSON(out)
+	}
+	fmt.Printf("Vault:      %s\n", e.vaultDir)
+	fmt.Printf("Device:     %s (%s)\n", v.Device.Name, v.Device.ID)
+	if fp == "" {
+		fmt.Println("Binding:    none (sshvault init, pair or recover)")
+	} else {
+		fmt.Printf("Binding:    vault fingerprint %s\n", fp)
 	}
 	fmt.Printf("Keys:       %d\n", st.Entries)
 	recovery := "not set up (sshvault recovery setup)"
@@ -92,6 +108,11 @@ func cmdStatus(args []string) error {
 		recovery = "set up"
 	}
 	fmt.Printf("Recovery:   %s\n", recovery)
+	if agErr != nil {
+		fmt.Printf("Agent:      unknown (%v)\n", agErr)
+	} else {
+		fmt.Printf("Agent:      %s\n", describeAgent(ag))
+	}
 	fmt.Println("Devices:")
 	for _, d := range st.Devices {
 		mark := ""
@@ -100,7 +121,7 @@ func cmdStatus(args []string) error {
 		}
 		fmt.Printf("  %-24s %s  since %s%s\n", d.Name, d.ID, d.Added, mark)
 	}
-	if reqs, _ := v.PairingRequests(); len(reqs) > 0 {
+	if len(reqs) > 0 {
 		fmt.Printf("Open pairing requests: %d (sshvault pair approve)\n", len(reqs))
 	}
 	fmt.Println("(read without unlocking, not verified)")

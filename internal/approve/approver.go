@@ -31,15 +31,49 @@ type Vault interface {
 type Approver struct {
 	Prompter   Prompter
 	Vault      Vault
-	Config     *Config
+	Config     *Config // initial configuration; SetConfig replaces it at runtime
 	KnownHosts []string
 	Chain      func(pid int) []Proc // default: ProcessChain
 	Now        func() time.Time
 	Log        *slog.Logger
 
-	mu       sync.Mutex // one dialog at a time; concurrent requests wait and use the cache
+	// dialog serializes approvals: one dialog at a time, concurrent requests wait and then use
+	// the cache. mu only guards the state below and is never held during a dialog, so status
+	// queries (control socket) and Clear never wait for Touch ID.
+	dialog   sync.Mutex
+	mu       sync.Mutex
 	cache    map[string]time.Time
 	degraded bool
+	epoch    uint64 // incremented by Clear and safe mode; an approval from an older epoch is not stored
+}
+
+// CurrentConfig returns the configuration in effect.
+func (a *Approver) CurrentConfig() *Config {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.Config
+}
+
+// SetConfig replaces the configuration (reload-config); it applies to the next request.
+// Remembered approvals keep their expiry.
+func (a *Approver) SetConfig(c *Config) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.Config = c
+}
+
+// Approvals counts the remembered approvals that have not expired.
+func (a *Approver) Approvals() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := a.now()
+	n := 0
+	for _, until := range a.cache {
+		if now.Before(until) {
+			n++
+		}
+	}
+	return n
 }
 
 // Details describes a request for dialog, cache and log.
@@ -80,13 +114,17 @@ func (a *Approver) Describe(req agent.Request) Details {
 
 func (a *Approver) Approve(req agent.Request) error {
 	d := a.Describe(req)
-	ttl := a.Config.ApproveForRequest(d.HostNames, d.HostFP, req.Comment)
 	key := strings.Join([]string{req.Fingerprint, d.HostFP, req.User, d.Process.ProgramPath, d.Process.AppPath}, "\x00")
 
+	a.dialog.Lock()
+	defer a.dialog.Unlock()
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	now := a.now()
-	if until, ok := a.cache[key]; ok && now.Before(until) && !a.degraded {
+	ttl := a.Config.ApproveForRequest(d.HostNames, d.HostFP, req.Comment)
+	until, cached := a.cache[key]
+	cached = cached && a.now().Before(until) && !a.degraded
+	epoch := a.epoch
+	a.mu.Unlock()
+	if cached {
 		a.Log.Info("approved (cached)", "text", d.Text, "until", until.Format(time.TimeOnly))
 		return nil
 	}
@@ -104,12 +142,15 @@ func (a *Approver) Approve(req agent.Request) error {
 		a.Log.Info("not approved", "text", d.Text, "err", err)
 		return err
 	}
-	if ttl > 0 && !a.degraded {
+	a.mu.Lock()
+	// Not remembered if the screen was locked (or safe mode began) while the dialog was open.
+	if ttl > 0 && !a.degraded && a.epoch == epoch {
 		if a.cache == nil {
 			a.cache = map[string]time.Time{}
 		}
 		a.cache[key] = a.now().Add(ttl)
 	}
+	a.mu.Unlock()
 	a.Log.Info("approved", "text", d.Text, "chain", d.Process.String(), "valid_for", ttl)
 	return nil
 }
@@ -119,6 +160,7 @@ func (a *Approver) Clear() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.cache = nil
+	a.epoch++
 }
 
 // SetDegraded turns off the cache while screen lock and sleep are not being watched.
@@ -128,6 +170,7 @@ func (a *Approver) SetDegraded(on bool) {
 	a.degraded = on
 	if on {
 		a.cache = nil
+		a.epoch++
 	}
 }
 

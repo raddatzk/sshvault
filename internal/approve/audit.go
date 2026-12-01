@@ -1,7 +1,10 @@
 package approve
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -18,11 +21,13 @@ type Audit struct {
 	Approver *Approver
 	File     string                   // ~/Library/Application Support/sshvault/sign.log
 	Notify   func(title, text string) // nil = no notifications
+	Publish  func(LogLine)            // nil = none; live events for the control socket
 	Log      *slog.Logger
 	mu       sync.Mutex
 }
 
-type auditLine struct {
+// LogLine is one line of sign.log (JSON lines).
+type LogLine struct {
 	Time    string `json:"time"`
 	Result  string `json:"result"`
 	Key     string `json:"key"`
@@ -39,7 +44,7 @@ type auditLine struct {
 
 func (au *Audit) Record(ev agent.Event) {
 	d := au.Approver.Describe(ev.Request)
-	line := auditLine{
+	line := LogLine{
 		Time:    time.Now().Format(time.RFC3339),
 		Result:  "signed",
 		Key:     printable(ev.Request.Comment),
@@ -59,8 +64,11 @@ func (au *Audit) Record(ev agent.Event) {
 		line.Error = ev.Err.Error()
 	}
 	au.write(line)
+	if au.Publish != nil {
+		au.Publish(line)
+	}
 
-	if ev.Err == nil && au.Notify != nil && au.Approver.Config.Notify {
+	if ev.Err == nil && au.Notify != nil && au.Approver.CurrentConfig().Notify {
 		target := line.Host
 		if target == "" {
 			target = "unknown host"
@@ -73,7 +81,7 @@ func (au *Audit) Record(ev agent.Event) {
 	}
 }
 
-func (au *Audit) write(line auditLine) {
+func (au *Audit) write(line LogLine) {
 	raw, err := json.Marshal(line)
 	if err != nil {
 		return
@@ -107,7 +115,7 @@ func RecordExport(file, keyName, keyFP string, encrypted bool) error {
 	if !encrypted {
 		result = "exported-unencrypted"
 	}
-	raw, err := json.Marshal(auditLine{
+	raw, err := json.Marshal(LogLine{
 		Time: time.Now().Format(time.RFC3339), Result: result, Key: printable(keyName), KeyFP: keyFP,
 		Program: "sshvault export", Chain: "sshvault export",
 	})
@@ -121,4 +129,28 @@ func RecordExport(file, keyName, keyFP string, encrypted bool) error {
 	defer f.Close()
 	_, err = f.Write(append(raw, '\n'))
 	return err
+}
+
+// ReadLog returns the last n entries of sign.log (all for n <= 0), oldest first. A missing
+// file reads as empty; lines that are not valid JSON are skipped.
+func ReadLog(file string, n int) ([]LogLine, error) {
+	raw, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var lines []LogLine
+	for _, l := range bytes.Split(raw, []byte("\n")) {
+		var line LogLine
+		if len(bytes.TrimSpace(l)) == 0 || json.Unmarshal(l, &line) != nil {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	if n > 0 && len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return lines, nil
 }
