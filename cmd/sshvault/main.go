@@ -30,8 +30,10 @@ const usageText = `sshvault – SSH-Agent mit iCloud-Tresor
 
   sshvault init [--policy biometry|presence|none] [--replace]
       Geräteschlüssel in der Secure Enclave erzeugen (falls nötig) und neuen Tresor anlegen
+  sshvault keygen NAME [--type ed25519|ecdsa] [--comment TEXT] [--pub FILE]
+      neuen Schlüssel direkt im Tresor erzeugen (nie als Datei); gibt den öffentlichen aus
   sshvault import PATH [--name NAME]
-      privaten OpenSSH-Schlüssel (ed25519, ECDSA, RSA) in den Tresor übernehmen
+      bestehenden privaten OpenSSH-Schlüssel (ed25519, ECDSA, RSA) in den Tresor übernehmen
   sshvault list
       Schlüssel im Tresor anzeigen (ohne Entsperren)
   sshvault rm NAME|ID
@@ -68,9 +70,10 @@ Freigaben: ~/Library/Application Support/sshvault/config (Standard: approve-for 
     approve-for 0
 Signatur-Log: ~/Library/Application Support/sshvault/sign.log
 
+Installieren: scripts/install.sh (Programme, LaunchAgent, Symlink ~/.ssh/sshvault.sock)
 Einbinden in ~/.ssh/config (SSH_AUTH_SOCK bleibt unverändert):
   Host *
-    IdentityAgent "~/Library/Application Support/sshvault/agent.sock"
+    IdentityAgent ~/.ssh/sshvault.sock
 `
 
 func main() {
@@ -80,6 +83,7 @@ func main() {
 	cmds := map[string]func([]string) error{
 		"init":     cmdInit,
 		"import":   cmdImport,
+		"keygen":   cmdKeygen,
 		"list":     cmdList,
 		"rm":       cmdRemove,
 		"verify":   cmdVerify,

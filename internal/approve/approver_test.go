@@ -229,7 +229,9 @@ func TestLockedVaultUnlocksWithApprovalText(t *testing.T) {
 	if len(f.vault.reasons) != 1 || f.prompt.count() != 0 {
 		t.Fatalf("Entsperren %d, Dialoge %d; erwartet 1 und 0", len(f.vault.reasons), f.prompt.count())
 	}
-	if !strings.Contains(f.vault.reasons[0], "„github“ für git@github.com") {
+	// Option 1 (Review M4): Das Entsperren sagt ausdrücklich, dass der ganze Tresor aufgeht.
+	if !strings.HasPrefix(f.vault.reasons[0], "den SSH-Tresor entsperren und ") ||
+		!strings.Contains(f.vault.reasons[0], "„github“ für git@github.com") {
 		t.Errorf("Entsperr-Text: %q", f.vault.reasons[0])
 	}
 	f.vault.unlocked = false

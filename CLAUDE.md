@@ -2,16 +2,17 @@
 
 Eigener SSH-Agent für macOS (Apple Silicon): Schlüssel verschlüsselt in iCloud Drive, Freigabe per Touch ID.
 
-**Architektur, Kryptografie, Bedrohungsmodell und Meilensteine stehen in [DESIGN.md](DESIGN.md). Vor jeder Änderung lesen; Abweichungen vom Design dort nachtragen.**
+**Architektur, Kryptografie, Bedrohungsmodell und Meilensteine stehen in [DESIGN.md](DESIGN.md). Vor jeder Änderung lesen; Abweichungen vom Design dort nachtragen.** Bedienung, Installation und Umstieg: [ANLEITUNG.md](ANLEITUNG.md).
 
 ## Aufbau
 
 - `se/` – Swift-Helfer `sshvault-se` (Secure Enclave, Touch ID). Swift Package, nur macOS.
-- `cmd/sshvault/` – CLI: `init`, `import`, `list`, `rm`, `verify`, `agent`, `status`, `pair [approve]`, `rebind`, `recovery setup`, `recover`, `device rm`, `rotate`. Pfade über `SSHVAULT_HOME` (lokal) und `SSHVAULT_VAULT` (Tresor) umbiegbar, Gerätename über `SSHVAULT_DEVICE_NAME`.
+- `cmd/sshvault/` – CLI: `init`, `keygen`, `import`, `list`, `rm`, `verify`, `agent`, `status`, `pair [approve]`, `rebind`, `recovery setup`, `recover`, `device rm`, `rotate`. Pfade über `SSHVAULT_HOME` (lokal) und `SSHVAULT_VAULT` (Tresor) umbiegbar, Gerätename über `SSHVAULT_DEVICE_NAME`.
 - `internal/agent/` – Agent-Protokoll (nur List/Sign), eine Session pro Verbindung. Interfaces `Keys` (Lookup ohne Entsperren, Signer erst nach der Freigabe) und `Approver`.
 - `internal/server/` – Unix-Socket, Rechte, Peer-UID/-PID.
 - `internal/vault/` – Tresor: Format, Krypto, Manifest mit HMAC, lokaler Zustand (Bindung, Zähler), OpenSSH-Import, `Keys` für den Agent. `devices.go`: Kopplung (Prüfcode, Fingerprint, Inspect/Bind), Geräte entfernen, Rotation. `recovery.go`: Recovery-Passphrase mit Argon2id.
 - `internal/enclave/` – Aufruf von `sshvault-se` über stdin/stdout (`Enclave`-Interface des Tresors).
+- `scripts/install.sh` – Installation nach `~/Library/Application Support/sshvault/bin`, Symlinks `~/.local/bin/sshvault` und `~/.ssh/sshvault.sock`, LaunchAgent `sshvault.agent` (nur wenn gebunden). Testbar mit umgebogenem `HOME` (kurz halten, Socket-Limit) und `SSHVAULT_INSTALL_NO_LAUNCHD=1`.
 - `internal/approve/` – Freigabe: Elternkette, Hostname aus known_hosts, Config (`approve-for` pro Host/Schlüssel), Cache, Touch ID, Sperr-Watcher, Signatur-Log und Mitteilungen.
 
 ## Regeln
@@ -27,7 +28,8 @@ Eigener SSH-Agent für macOS (Apple Silicon): Schlüssel verschlüsselt in iClou
 ## Befehle
 
 ```bash
-make build      # bin/sshvault und bin/sshvault-se (ad-hoc signiert, Hardened Runtime)
+make build      # bin/sshvault und bin/sshvault-se (beide ad-hoc signiert, Hardened Runtime)
+make install    # scripts/install.sh
 make test       # go vet, go test, swift test – ohne Secure Enclave und Touch ID
 make test-hw    # Helfer gegen die echte Secure Enclave (Policy none, kein Dialog)
 se/scripts/m0-launchagent.sh   # M0: Helfer als LaunchAgent prüfen (install|run|log|uninstall)

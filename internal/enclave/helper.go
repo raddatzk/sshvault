@@ -68,7 +68,8 @@ type Helper struct {
 	Timeout time.Duration
 }
 
-// FindHelper sucht sshvault-se: $SSHVAULT_SE, neben dem sshvault-Programm, dann im PATH.
+// FindHelper sucht sshvault-se: $SSHVAULT_SE (Tests), sonst neben dem sshvault-Programm.
+// Nicht im PATH, damit kein beliebiges sshvault-se den Vault Key zu sehen bekommt.
 func FindHelper() (string, error) {
 	if p := os.Getenv("SSHVAULT_SE"); p != "" {
 		return p, nil
@@ -81,11 +82,7 @@ func FindHelper() (string, error) {
 			}
 		}
 	}
-	p, err := exec.LookPath("sshvault-se")
-	if err != nil {
-		return "", errors.New("sshvault: Helfer sshvault-se nicht gefunden (make build, oder SSHVAULT_SE setzen)")
-	}
-	return p, nil
+	return "", errors.New("sshvault: Helfer sshvault-se nicht neben sshvault gefunden (make build bzw. scripts/install.sh)")
 }
 
 type response struct {

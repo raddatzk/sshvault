@@ -93,7 +93,10 @@ func (a *Approver) Approve(req agent.Request) error {
 
 	var err error
 	if a.Vault != nil && !a.Vault.Unlocked() {
-		err = a.Vault.Unlock(d.Text)
+		// Eigener, erkennbarer Text fürs Entsperren (Option 1 aus dem Review nach M4): Er kommt
+		// nur einmal nach jeder Sperre. Kein Schutz gegen einen Angreifer, der selbst einen
+		// harmlosen Freigabetext zeigt, aber ein Hinweis für den, der darauf achtet.
+		err = a.Vault.Unlock("den SSH-Tresor entsperren und " + d.Text)
 	} else {
 		err = a.Prompter.Prompt(d.Text)
 	}

@@ -45,7 +45,7 @@ func usage(_ message: String? = nil) -> Never {
       pubkey  --key PATH                     öffentlichen Schlüssel ausgeben (ohne Touch ID)
       wrap    (--pub PATH | --pub-b64 B64) [--in FILE] [--out FILE]
                                              für den öffentlichen Schlüssel verpacken (ECIES)
-      unwrap  --key PATH [--in FILE] [--out FILE] [--reason TEXT] [--preauth]
+      unwrap  --key PATH [--in FILE] [--reason TEXT] [--preauth]
                                              entpacken; löst je nach Policy Touch ID aus
       Ohne --in: Eingabe als Base64 auf stdin. Ohne --out: Ergebnis als Base64 im JSON
       ("blob" bzw. "plaintext"). So spricht der Go-Teil mit dem Helfer.
@@ -247,15 +247,11 @@ case "unwrap":
         let result = try await unwrap(
             keyPath: required("--key"), blob: options["--in"].map(read) ?? readStdinBase64(),
             reason: options["--reason"] ?? defaultReason, preauth: flags.contains("--preauth"))
-        var out: [String: Any] = ["ok": true, "unwrapMillis": result.millis]
-        if let path = options["--out"] {
-            // Nur Spike/Diagnose (M0); der Go-Teil nutzt stdout. Entfällt im Release-Helfer (M5).
-            try Files.writePrivate(result.plaintext, to: url(path))
-            out["sha256"] = sha256Hex(result.plaintext)
-        } else {
-            // Klartext nur über die Pipe an den aufrufenden Prozess (sshvault-Agent / CLI).
-            out["plaintext"] = result.plaintext.base64EncodedString()
-        }
+        // Klartext nur über die Pipe an den aufrufenden Prozess (sshvault-Agent / CLI), nie in
+        // eine Datei (M5: --out aus dem M0-Spike entfernt).
+        var out: [String: Any] = [
+            "ok": true, "unwrapMillis": result.millis, "plaintext": result.plaintext.base64EncodedString(),
+        ]
         if let p = result.preauthMillis { out["preauthMillis"] = p }
         emit(out)
     } catch { fail(error) }
