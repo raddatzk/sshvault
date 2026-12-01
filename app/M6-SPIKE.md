@@ -22,9 +22,9 @@ Questions from DESIGN.md, "Open questions for M6". Bundle ID `me.raddatz.sshvaul
 
 `sshvault-se` becomes a nested helper app `Contents/Helpers/sshvault-se.app`. That solves both findings: it may carry the keychain entitlement, and it has a bundle identity for the Touch ID dialog (still to confirm with a person at the sensor). The Go agent keeps starting it as a process, only the path changes.
 
-## Still open
+## Confirmed in M6.1
 
-- Touch ID dialog from the nested helper app (`sshvault-se.app`) – needs a person at the sensor; expected to show "sshvault" like the app itself. Can be checked in M6.1 when the helper moves into the nested app.
+- Touch ID dialog from the nested helper app (`Contents/Helpers/sshvault-se.app`, `CFBundleName` sshvault): "„sshvault“ möchte …", "um mit „sshvault“ fortzufahren". The helper app has the app identity for Touch ID as well, so the agent's dialogs can keep coming from `sshvault-se`.
 
 ## How to run
 
