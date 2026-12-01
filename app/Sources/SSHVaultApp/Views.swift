@@ -447,7 +447,7 @@ struct AgentStatusFooter: View {
             }
             .help(model.agent.detail)
             .accessibilityElement(children: .combine)
-            if case .notRunning = model.agent, !model.agentAtLogin.isOn {
+            if case .notRunning = model.agent, !model.agentAtLogin.isOn, model.status?.bound == true {
                 Button("Start Agent") { model.setAgentAtLogin(true) }
                     .controlSize(.small)
                     .frame(maxWidth: .infinity)

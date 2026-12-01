@@ -30,13 +30,9 @@ cask "sshvault" do
   ]
 
   caveats <<~EOS
-    Set up this Mac in Terminal (Touch ID dialogs will appear):
-      sshvault init                 # first Mac: new vault in iCloud Drive
-      sshvault pair                 # or: join an existing vault from another Mac
-      sshvault recover              # or: join with the recovery passphrase
-
-    Then open sshvault and turn on Settings → Agent → "Run the agent at login",
-    and add at the very top of ~/.ssh/config:
+    Open sshvault and set up this Mac (new vault, join from another Mac, or the
+    recovery passphrase), then turn on Settings → Agent → "Run the agent at login".
+    Add at the very top of ~/.ssh/config:
       Include ~/.ssh/sshvault/config
 
     Coming from the formula? Stop its agent first: brew services stop sshvault

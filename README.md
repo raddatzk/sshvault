@@ -17,7 +17,7 @@ Use **one** of the ways; each starts the agent at login, and two of them would s
 brew install --cask raddatzk/tap/sshvault
 ```
 
-Installs `sshvault.app` (signed with Developer ID and notarized) and the `sshvault` command from inside it. After the setup in [Getting started](#getting-started), open sshvault and turn on **Settings → Agent → Run the agent at login**; the app also creates `~/.ssh/sshvault.sock`. The app manages keys, hosts and settings and shows the activity; pairing, recovery and rotation are CLI only for now.
+Installs `sshvault.app` (signed with Developer ID and notarized) and the `sshvault` command from inside it. After the setup in [Getting started](#getting-started), open sshvault and turn on **Settings → Agent → Run the agent at login**; the app also creates `~/.ssh/sshvault.sock`. The app sets up this Mac (new vault, join from another Mac, or recovery passphrase), manages keys, hosts, devices, recovery and settings, and shows the activity; everything runs through the bundled CLI.
 
 ### With Homebrew, CLI only (formula)
 

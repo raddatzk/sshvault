@@ -42,14 +42,23 @@ struct SSHConfigState: Codable, Equatable {
     var included: Bool
 }
 
+struct PairingRequestInfo: Codable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var created: String
+    var code: String
+}
+
 struct VaultStatus: Codable {
     var vault: String
+    var vaultExists: Bool
+    var bound: Bool
     var device: Device
     var binding: String
     var keys: Int
     var recovery: Bool
     var devices: [Device]
-    var pairingRequests: Int
+    var pairingRequests: [PairingRequestInfo]
     var sshConfig: SSHConfigState?
     var agent: AgentState?
 }
@@ -147,12 +156,17 @@ final class AppModel {
         loading = true
         defer { loading = false }
         do {
-            async let keys: [Key] = Self.runJSON(["list", "--json"])
-            async let status: VaultStatus = Self.runJSON(["status", "--json"])
-            async let log: [LogLine] = Self.runJSON(["log", "-n", "500", "--json"])
-            self.keys = try await keys
-            self.status = try await status
-            self.log = try await log.reversed().map { LogEntry(line: $0) }
+            let status: VaultStatus = try await Self.runJSON(["status", "--json"])
+            self.status = status
+            if status.bound {
+                async let keys: [Key] = Self.runJSON(["list", "--json"])
+                async let log: [LogLine] = Self.runJSON(["log", "-n", "500", "--json"])
+                self.keys = try await keys
+                self.log = try await log.reversed().map { LogEntry(line: $0) }
+            } else {
+                self.keys = []
+                self.log = []
+            }
             self.error = nil
         } catch {
             self.error = error.localizedDescription
@@ -211,6 +225,15 @@ final class AppModel {
     func export(name: String, to path: String, passphrase: String) async -> Bool {
         await change(String(localized: "Exporting \(name)…"), ["export", name, "--out", path, "--passphrase-stdin"],
                      stdin: Data((passphrase + "\n").utf8)) != nil
+    }
+
+    /// First Mac: device key and a new vault.
+    func createVault() async {
+        await change(String(localized: "Creating the vault…"), ["init"])
+    }
+
+    func removeDevice(_ d: Device) async {
+        await change(String(localized: "Removing \(d.name)…"), ["device", "rm", d.id])
     }
 
     func remove(name: String) async {

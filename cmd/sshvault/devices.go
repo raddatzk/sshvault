@@ -186,6 +186,7 @@ func cmdPair(args []string) error {
 		}
 	}()
 	code := vault.PairingCode(req)
+	ui.show("device", dev.Name, "")
 	ui.show("pairing-code", code, fmt.Sprintf(`Pairing request for “%s” is in the vault.
 
     Pairing code: %s

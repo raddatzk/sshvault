@@ -85,14 +85,17 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { AgentStatusFooter() }
         } detail: {
             Group {
-                switch model.area {
-                case .keys, .none: KeysView()
-                case .hosts: HostsView()
-                case .activity: ActivityView()
-                case .settings: SettingsView()
-                case .some(let area):
-                    ContentUnavailableView(area.title, systemImage: area.symbol,
-                                           description: Text("Comes in a later version."))
+                if let st = model.status, !st.bound, model.area != .settings {
+                    SetupView()
+                } else {
+                    switch model.area {
+                    case .keys, .none: KeysView()
+                    case .hosts: HostsView()
+                    case .devices: DevicesView()
+                    case .recovery: RecoveryView()
+                    case .activity: ActivityView()
+                    case .settings: SettingsView()
+                    }
                 }
             }
             .overlay(alignment: .bottom) {
