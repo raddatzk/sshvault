@@ -36,14 +36,26 @@ func (m *MemoryKeys) List() ([]Entry, error) {
 	return out, nil
 }
 
-func (m *MemoryKeys) Signer(pub ssh.PublicKey) (ssh.Signer, Entry, error) {
+func (m *MemoryKeys) Lookup(pub ssh.PublicKey) (Entry, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	wanted := pub.Marshal()
 	for _, k := range m.keys {
 		if bytes.Equal(k.signer.PublicKey().Marshal(), wanted) {
-			return k.signer, Entry{PublicKey: k.signer.PublicKey(), Comment: k.comment}, nil
+			return Entry{PublicKey: k.signer.PublicKey(), Comment: k.comment}, nil
 		}
 	}
-	return nil, Entry{}, ErrUnknownKey
+	return Entry{}, ErrUnknownKey
+}
+
+func (m *MemoryKeys) Signer(e Entry) (ssh.Signer, func(), error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	wanted := e.PublicKey.Marshal()
+	for _, k := range m.keys {
+		if bytes.Equal(k.signer.PublicKey().Marshal(), wanted) {
+			return k.signer, func() {}, nil
+		}
+	}
+	return nil, nil, ErrUnknownKey
 }

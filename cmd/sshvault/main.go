@@ -1,7 +1,4 @@
 // sshvault – SSH-Agent mit iCloud-Tresor (DESIGN.md).
-//
-// M1: `sshvault agent --key PATH` stellt einen OpenSSH-Schlüssel aus einer Datei über den
-// Agent-Socket bereit. Ohne Tresor und ohne Touch ID; das kommt in M2 und M3.
 package main
 
 import (
@@ -17,60 +14,252 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/term"
 
 	"sshvault/internal/agent"
 	"sshvault/internal/server"
+	"sshvault/internal/vault"
 )
+
+const usageText = `sshvault – SSH-Agent mit iCloud-Tresor
+
+  sshvault init [--policy biometry|presence|none] [--replace]
+      Geräteschlüssel in der Secure Enclave erzeugen (falls nötig) und neuen Tresor anlegen
+  sshvault import PATH [--name NAME]
+      privaten OpenSSH-Schlüssel (ed25519, ECDSA, RSA) in den Tresor übernehmen
+  sshvault list
+      Schlüssel im Tresor anzeigen (ohne Entsperren)
+  sshvault rm NAME|ID
+      Schlüssel aus dem Tresor entfernen
+  sshvault verify
+      Tresor entsperren und jeden Eintrag prüfen
+  sshvault agent [--socket PATH] [-v]
+      Agent starten
+
+Umgebung:
+  SSHVAULT_VAULT  Tresor-Ordner (Standard: iCloud Drive/sshvault)
+  SSHVAULT_HOME   lokaler Ordner für Geräteschlüssel, Zustand und Socket
+                  (Standard: ~/Library/Application Support/sshvault)
+  SSHVAULT_SE     Pfad zum Helfer sshvault-se (Standard: neben sshvault)
+
+Einbinden in ~/.ssh/config (SSH_AUTH_SOCK bleibt unverändert):
+  Host *
+    IdentityAgent "~/Library/Application Support/sshvault/agent.sock"
+`
 
 func main() {
 	if len(os.Args) < 2 {
 		usage()
 	}
-	switch os.Args[1] {
-	case "agent":
-		if err := runAgent(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-	default:
+	cmds := map[string]func([]string) error{
+		"init":   cmdInit,
+		"import": cmdImport,
+		"list":   cmdList,
+		"rm":     cmdRemove,
+		"verify": cmdVerify,
+		"agent":  cmdAgent,
+	}
+	run, ok := cmds[os.Args[1]]
+	if !ok {
 		usage()
+	}
+	if err := run(os.Args[2:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `sshvault – SSH-Agent mit iCloud-Tresor
-
-  sshvault agent --key PATH [--socket PATH] [-v]
-      Agent starten (M1: ein Schlüssel aus einer OpenSSH-Datei, Passphrase wird abgefragt)
-
-Einbinden in ~/.ssh/config (SSH_AUTH_SOCK bleibt unverändert):
-  Host *
-    IdentityAgent "~/Library/Application Support/sshvault/agent.sock"
-`)
+	fmt.Fprint(os.Stderr, usageText)
 	os.Exit(2)
 }
 
-func defaultSocket() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "agent.sock"
+// parse erlaubt Flags vor und nach den Positionsargumenten (sshvault rm NAME -v).
+func parse(fs *flag.FlagSet, args []string) []string {
+	fs.Usage = usage
+	var positional []string
+	for {
+		fs.Parse(args)
+		args = fs.Args()
+		if len(args) == 0 {
+			return positional
+		}
+		positional = append(positional, args[0])
+		args = args[1:]
 	}
-	return filepath.Join(home, "Library", "Application Support", "sshvault", "agent.sock")
 }
 
-func runAgent(args []string) error {
-	fs := flag.NewFlagSet("agent", flag.ExitOnError)
-	keyPath := fs.String("key", "", "OpenSSH-Schlüsseldatei (privat)")
-	socket := fs.String("socket", defaultSocket(), "Pfad des Agent-Sockets")
-	verbose := fs.Bool("v", false, "auch List und Erweiterungen protokollieren")
-	fs.Parse(args)
-	if *keyPath == "" {
+func cmdInit(args []string) error {
+	fs := flag.NewFlagSet("init", flag.ExitOnError)
+	policy := fs.String("policy", "biometry", "Zugriffsregel des Geräteschlüssels: biometry, presence, none")
+	replace := fs.Bool("replace", false, "Bindung an einen bisherigen Tresor aufgeben (dessen Schlüssel sind dann auf diesem Mac nicht mehr erreichbar)")
+	if len(parse(fs, args)) != 0 {
 		usage()
 	}
+	if *policy == "none" {
+		fmt.Fprintln(os.Stderr, "Warnung: Policy none – der Vault Key lässt sich ohne Touch ID entpacken. Nur für Tests.")
+	}
+	env, err := loadEnv()
+	if err != nil {
+		return err
+	}
+	dev, created, err := env.ensureDevice(*policy)
+	if err != nil {
+		return err
+	}
+	if created {
+		fmt.Printf("Geräteschlüssel in der Secure Enclave erzeugt (%s, Policy %s)\n", dev.Name, *policy)
+	}
+	// Den öffentlichen Schlüssel aus der Secure Enclave selbst nehmen, nicht nur aus der
+	// .pub-Datei: Sonst würde der Vault Key für einen untergeschobenen Schlüssel verpackt.
+	sePub, err := env.helper.PublicKey()
+	if err != nil {
+		return err
+	}
+	if string(sePub) != string(dev.PublicKey) {
+		return fmt.Errorf("sshvault: %s.pub passt nicht zum Geräteschlüssel in der Secure Enclave", env.helper.KeyPath)
+	}
+	v := env.vault(dev)
+	if err := v.Init(*replace); err != nil {
+		return err
+	}
+	fmt.Printf("Tresor angelegt: %s\n", v.Dir)
+	fmt.Println("Hinweis: Bis zur Recovery-Passphrase (M4) hängt der Tresor allein an diesem Mac.")
+	return nil
+}
 
+func cmdImport(args []string) error {
+	fs := flag.NewFlagSet("import", flag.ExitOnError)
+	name := fs.String("name", "", "Name im Tresor (Standard: Kommentar des Schlüssels)")
+	pos := parse(fs, args)
+	if len(pos) != 1 {
+		usage()
+	}
+	path := pos[0]
+	pemBytes, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	defer clear(pemBytes)
+	key, err := vault.ParseOpenSSH(pemBytes, func() ([]byte, error) { return readPassphrase(path) })
+	if err != nil {
+		return fmt.Errorf("sshvault: %s: %w", path, err)
+	}
+	comment := commentFromPub(path)
+	if *name == "" {
+		*name = comment
+		if *name == "" {
+			*name = filepath.Base(path)
+		}
+	}
+
+	env, err := loadEnv()
+	if err != nil {
+		return err
+	}
+	v, err := env.existingVault()
+	if err != nil {
+		return err
+	}
+	u, err := v.Unlock(fmt.Sprintf("den Schlüssel „%s“ in den Tresor importieren", *name))
+	if err != nil {
+		return err
+	}
+	defer u.Close()
+	info, err := u.Import(key, *name, comment)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("importiert: %s (%s %s)\n", info.Name, info.PublicKey.Type(), ssh.FingerprintSHA256(info.PublicKey))
+	fmt.Printf("Die Originaldatei %s ist unverändert; löschen, sobald alles über sshvault läuft.\n", path)
+	return nil
+}
+
+func cmdList(args []string) error {
+	fs := flag.NewFlagSet("list", flag.ExitOnError)
+	if len(parse(fs, args)) != 0 {
+		usage()
+	}
+	env, err := loadEnv()
+	if err != nil {
+		return err
+	}
+	v, err := env.existingVault()
+	if err != nil {
+		return err
+	}
+	infos, err := v.List()
+	printInfos(infos)
+	return err
+}
+
+func cmdRemove(args []string) error {
+	fs := flag.NewFlagSet("rm", flag.ExitOnError)
+	pos := parse(fs, args)
+	if len(pos) != 1 {
+		usage()
+	}
+	env, err := loadEnv()
+	if err != nil {
+		return err
+	}
+	v, err := env.existingVault()
+	if err != nil {
+		return err
+	}
+	u, err := v.Unlock(fmt.Sprintf("den Schlüssel „%s“ aus dem Tresor entfernen", pos[0]))
+	if err != nil {
+		return err
+	}
+	defer u.Close()
+	info, err := u.Remove(pos[0])
+	if err != nil {
+		return err
+	}
+	if info.Name == "" {
+		info.Name = info.ID
+	}
+	fmt.Printf("entfernt: %s\n", info.Name)
+	return nil
+}
+
+func cmdVerify(args []string) error {
+	fs := flag.NewFlagSet("verify", flag.ExitOnError)
+	if len(parse(fs, args)) != 0 {
+		usage()
+	}
+	env, err := loadEnv()
+	if err != nil {
+		return err
+	}
+	v, err := env.existingVault()
+	if err != nil {
+		return err
+	}
+	u, err := v.Unlock("den Tresor prüfen")
+	if err != nil {
+		return err
+	}
+	defer u.Close()
+	infos, err := u.Verify()
+	if err != nil {
+		return err
+	}
+	printInfos(infos)
+	fmt.Printf("ok: %d Einträge geprüft (HMAC, Zähler, Hashes, Entschlüsselung)\n", len(infos))
+	return nil
+}
+
+func cmdAgent(args []string) error {
+	fs := flag.NewFlagSet("agent", flag.ExitOnError)
+	socket := fs.String("socket", "", "Pfad des Agent-Sockets (Standard: $SSHVAULT_HOME/agent.sock)")
+	verbose := fs.Bool("v", false, "auch List und Erweiterungen protokollieren")
+	if len(parse(fs, args)) != 0 {
+		usage()
+	}
 	level := slog.LevelInfo
 	if *verbose {
 		level = slog.LevelDebug
@@ -80,12 +269,20 @@ func runAgent(args []string) error {
 	// das protokolliert die Session schon selbst.
 	stdlog.SetOutput(io.Discard)
 
-	signer, comment, err := loadKey(*keyPath)
+	env, err := loadEnv()
 	if err != nil {
 		return err
 	}
-	keys := agent.NewMemoryKeys()
-	keys.Add(signer, comment)
+	v, err := env.existingVault()
+	if err != nil {
+		return err
+	}
+	if *socket == "" {
+		*socket = filepath.Join(env.home, "agent.sock")
+	}
+	keys := vault.NewKeys(v, "den Tresor für SSH entsperren")
+	keys.Warn = func(err error) { log.Warn("Tresor", "err", err) }
+	defer keys.Lock()
 
 	l, err := server.Listen(*socket)
 	if err != nil {
@@ -98,53 +295,51 @@ func runAgent(args []string) error {
 		l.Close()
 	}()
 
-	log.Info("bereit", "socket", *socket, "key", ssh.FingerprintSHA256(signer.PublicKey()), "comment", comment)
+	entries, err := keys.List()
+	if err != nil {
+		l.Close()
+		return err
+	}
+	log.Info("bereit", "socket", *socket, "vault", v.Dir, "keys", len(entries))
 	srv := &server.Server{Agent: agent.New(keys, agent.AllowAll{}, log), Log: log}
 	err = srv.Serve(l)
 	log.Info("beendet")
 	return err
 }
 
-// loadKey liest einen OpenSSH-Schlüssel; ist er verschlüsselt, wird die Passphrase
-// ohne Echo vom Terminal gelesen. Kommentar aus PATH.pub, sonst der Dateiname.
-func loadKey(path string) (ssh.Signer, string, error) {
-	pem, err := os.ReadFile(path)
-	if err != nil {
-		return nil, "", err
+func printInfos(infos []vault.Info) {
+	if len(infos) == 0 {
+		fmt.Println("(keine Schlüssel im Tresor)")
+		return
 	}
-	raw, err := ssh.ParseRawPrivateKey(pem)
-	var missing *ssh.PassphraseMissingError
-	if errors.As(err, &missing) {
-		raw, err = parseWithPassphrase(path, pem)
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "NAME\tTYP\tFINGERPRINT\tKOMMENTAR")
+	for _, i := range infos {
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", i.Name, i.PublicKey.Type(), ssh.FingerprintSHA256(i.PublicKey), i.Comment)
 	}
-	if err != nil {
-		return nil, "", fmt.Errorf("sshvault: %s: %w", path, err)
-	}
-	signer, err := ssh.NewSignerFromKey(raw)
-	if err != nil {
-		return nil, "", err
-	}
-	comment := filepath.Base(path)
-	if pub, err := os.ReadFile(path + ".pub"); err == nil {
-		if f := strings.Fields(string(pub)); len(f) >= 3 {
-			comment = strings.Join(f[2:], " ")
-		}
-	}
-	return signer, comment, nil
+	w.Flush()
 }
 
-func parseWithPassphrase(path string, pem []byte) (any, error) {
+func commentFromPub(path string) string {
+	pub, err := os.ReadFile(path + ".pub")
+	if err != nil {
+		return ""
+	}
+	if f := strings.Fields(string(pub)); len(f) >= 3 {
+		return strings.Join(f[2:], " ")
+	}
+	return ""
+}
+
+// readPassphrase liest ohne Echo vom Terminal, nicht von stdin.
+func readPassphrase(path string) ([]byte, error) {
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return nil, fmt.Errorf("Schlüssel ist verschlüsselt, aber kein Terminal für die Passphrase: %w", err)
+		return nil, errors.New("Schlüssel ist verschlüsselt, aber kein Terminal für die Passphrase")
 	}
 	defer tty.Close()
 	fmt.Fprintf(tty, "Passphrase für %s: ", path)
 	pass, err := term.ReadPassword(int(tty.Fd()))
 	fmt.Fprintln(tty)
-	if err != nil {
-		return nil, err
-	}
-	defer clear(pass)
-	return ssh.ParseRawPrivateKeyWithPassphrase(pem, pass)
+	return pass, err
 }

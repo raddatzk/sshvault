@@ -48,15 +48,21 @@ func (AllowAll) Approve(Request) error { return nil }
 
 // Entry ist ein angebotener öffentlicher Schlüssel.
 type Entry struct {
+	ID        string
 	PublicKey ssh.PublicKey
 	Comment   string
 }
 
 // Keys liefert die Schlüssel. M1: im Speicher; ab M2: aus dem Tresor.
+//
+// Nachschlagen und Entschlüsseln sind getrennt, damit die Freigabe dazwischen liegt:
+// Lookup braucht kein Entsperren, Signer erst nach der Freigabe.
 type Keys interface {
 	List() ([]Entry, error)
-	// Signer liefert den Signer zu pub oder ErrUnknownKey.
-	Signer(pub ssh.PublicKey) (ssh.Signer, Entry, error)
+	// Lookup findet den Eintrag zu pub, ohne zu entsperren, oder liefert ErrUnknownKey.
+	Lookup(pub ssh.PublicKey) (Entry, error)
+	// Signer entschlüsselt den Eintrag. release verwirft den Klartext so gut wie möglich.
+	Signer(e Entry) (signer ssh.Signer, release func(), err error)
 }
 
 var ErrUnknownKey = errors.New("sshvault: Schlüssel nicht im Tresor")
@@ -106,7 +112,7 @@ func (s *session) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
 
 func (s *session) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags) (*ssh.Signature, error) {
 	fp := ssh.FingerprintSHA256(key)
-	signer, entry, err := s.agent.Keys.Signer(key)
+	entry, err := s.agent.Keys.Lookup(key)
 	if err != nil {
 		s.log.Info("sign abgelehnt", "key", fp, "err", err)
 		return nil, err
@@ -116,6 +122,12 @@ func (s *session) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.S
 		s.log.Info("sign nicht freigegeben", "key", fp, "comment", entry.Comment, "err", err)
 		return nil, err
 	}
+	signer, release, err := s.agent.Keys.Signer(entry)
+	if err != nil {
+		s.log.Warn("Schlüssel nicht lesbar", "key", fp, "comment", entry.Comment, "err", err)
+		return nil, err
+	}
+	defer release()
 	sig, err := sign(signer, data, flags)
 	if err != nil {
 		s.log.Warn("sign fehlgeschlagen", "key", fp, "err", err)

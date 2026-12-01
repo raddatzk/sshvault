@@ -143,6 +143,35 @@ func TestApproverSeesPeerAndKeyAndCanDeny(t *testing.T) {
 	}
 }
 
+// Der Approver muss vor dem Entschlüsseln fragen, sonst käme in M3 die Touch-ID-Abfrage
+// der Secure Enclave vor dem Dialog mit Programm und Zielhost.
+func TestApprovalHappensBeforeDecrypt(t *testing.T) {
+	ed := newEd25519(t)
+	order := []string{}
+	keys := &orderKeys{MemoryKeys: NewMemoryKeys(), order: &order}
+	keys.Add(ed, "ed")
+	a := New(keys, ApproverFunc(func(Request) error {
+		order = append(order, "approve")
+		return errors.New("nein")
+	}), quiet)
+	if _, err := a.Session(Peer{}).Sign(ed.PublicKey(), []byte("x")); err == nil {
+		t.Fatal("abgelehnte Freigabe muss die Signatur verhindern")
+	}
+	if len(order) != 1 || order[0] != "approve" {
+		t.Fatalf("Reihenfolge %v: bei abgelehnter Freigabe darf nichts entschlüsselt werden", order)
+	}
+}
+
+type orderKeys struct {
+	*MemoryKeys
+	order *[]string
+}
+
+func (k *orderKeys) Signer(e Entry) (ssh.Signer, func(), error) {
+	*k.order = append(*k.order, "decrypt")
+	return k.MemoryKeys.Signer(e)
+}
+
 func TestApproverNotAskedForUnknownKey(t *testing.T) {
 	approver := &recordingApprover{}
 	s, _ := newSession(t, approver, newEd25519(t))

@@ -42,10 +42,12 @@ func usage(_ message: String? = nil) -> Never {
       keygen  --key PATH [--policy P] [--force]
                                              Geräteschlüssel erzeugen; schreibt PATH und PATH.pub
       pubkey  --key PATH                     öffentlichen Schlüssel ausgeben (ohne Touch ID)
-      wrap    --pub PATH --in FILE --out FILE
-                                             FILE für den öffentlichen Schlüssel verpacken (ECIES)
-      unwrap  --key PATH --in FILE [--out FILE] [--reason TEXT] [--preauth]
+      wrap    (--pub PATH | --pub-b64 B64) [--in FILE] [--out FILE]
+                                             für den öffentlichen Schlüssel verpacken (ECIES)
+      unwrap  --key PATH [--in FILE] [--out FILE] [--reason TEXT] [--preauth]
                                              entpacken; löst je nach Policy Touch ID aus
+      Ohne --in: Eingabe als Base64 auf stdin. Ohne --out: Ergebnis als Base64 im JSON
+      ("blob" bzw. "plaintext"). So spricht der Go-Teil mit dem Helfer.
       prompt  --reason TEXT                  nur den Touch-ID-Dialog zeigen
       selftest --dir DIR [--policy P] [--reason TEXT] [--preauth]
                                              beim ersten Lauf Schlüssel + 32 Byte verpacken,
@@ -91,6 +93,13 @@ func url(_ path: String) -> URL { URL(fileURLWithPath: (path as NSString).expand
 
 func read(_ path: String) -> Data {
     do { return try Data(contentsOf: url(path)) } catch { fail(error, ["path": path]) }
+}
+
+func readStdinBase64() -> Data {
+    let text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let data = Data(base64Encoded: text) else { usage("stdin enthält kein Base64") }
+    return data
 }
 
 enum Policy: String { case biometry, presence, none }
@@ -210,18 +219,36 @@ case "pubkey":
 
 case "wrap":
     do {
-        let blob = try ECIES.wrap(read(required("--in")), forPublicKey: readPublicKey(required("--pub")))
-        try Files.writePrivate(blob, to: url(required("--out")))
-        emit(["ok": true, "bytes": blob.count])
+        let pub: Data
+        if let b64 = options["--pub-b64"] {
+            guard let d = Data(base64Encoded: b64) else { usage("--pub-b64 ist kein Base64") }
+            pub = d
+        } else {
+            pub = readPublicKey(required("--pub"))
+        }
+        let blob = try ECIES.wrap(options["--in"].map(read) ?? readStdinBase64(), forPublicKey: pub)
+        if let out = options["--out"] {
+            try Files.writePrivate(blob, to: url(out))
+            emit(["ok": true, "bytes": blob.count])
+        } else {
+            emit(["ok": true, "blob": blob.base64EncodedString()])
+        }
     } catch { fail(error) }
 
 case "unwrap":
     do {
         let result = try await unwrap(
-            keyPath: required("--key"), blob: read(required("--in")),
+            keyPath: required("--key"), blob: options["--in"].map(read) ?? readStdinBase64(),
             reason: options["--reason"] ?? defaultReason, preauth: flags.contains("--preauth"))
-        if let out = options["--out"] { try Files.writePrivate(result.plaintext, to: url(out)) }
-        var out: [String: Any] = ["ok": true, "sha256": sha256Hex(result.plaintext), "unwrapMillis": result.millis]
+        var out: [String: Any] = ["ok": true, "unwrapMillis": result.millis]
+        if let path = options["--out"] {
+            // Nur Spike/Diagnose (M0); der Go-Teil nutzt stdout. Entfällt im Release-Helfer (M5).
+            try Files.writePrivate(result.plaintext, to: url(path))
+            out["sha256"] = sha256Hex(result.plaintext)
+        } else {
+            // Klartext nur über die Pipe an den aufrufenden Prozess (sshvault-Agent / CLI).
+            out["plaintext"] = result.plaintext.base64EncodedString()
+        }
         if let p = result.preauthMillis { out["preauthMillis"] = p }
         emit(out)
     } catch { fail(error) }

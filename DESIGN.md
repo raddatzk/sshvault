@@ -45,15 +45,20 @@ Ein zufälliger Vault Key verschlüsselt alle SSH-Schlüssel. Er selbst liegt ni
 
 ### Verfahren
 
-- **Einträge verschlüsseln:** XChaCha20-Poly1305 (`golang.org/x/crypto/chacha20poly1305`), zufälliger Nonce pro Eintrag. Als AAD dienen Eintrags-ID, Format-Version und Tresor-ID, damit ein Eintrag nicht unbemerkt umgehängt werden kann.
+- **Schlüssel ableiten:** HKDF-SHA256 (`crypto/hkdf` der Standardbibliothek) leitet aus dem Vault Key mit der Tresor-ID als Salt drei getrennte Werte ab: den Eintragsschlüssel, den MAC-Schlüssel und eine öffentliche Key-ID (Fingerabdruck des Vault Keys).
+- **Einträge verschlüsseln:** XChaCha20-Poly1305 (`golang.org/x/crypto/chacha20poly1305`), zufälliger Nonce pro Eintrag. Die AAD enthält Eintrags-ID, Format-Version, Tresor-ID und den öffentlichen Schlüssel, längenpräfixiert per `ssh.Marshal`. So lässt sich ein Eintrag weder umhängen noch einem anderen öffentlichen Schlüssel zuordnen. Der Klartext ist der private Schlüssel im OpenSSH-Format.
 - **Vault Key pro Gerät verpacken:** ECIES mit dem öffentlichen Geräteschlüssel (Security-Framework: `kSecKeyAlgorithmECIESEncryptionCofactorVariableIVX963SHA256AESGCM`). Entpacken kann nur die Secure Enclave dieses Macs.
 - **Recovery:** Argon2id (`golang.org/x/crypto/argon2`) leitet aus einer langen Passphrase einen Schlüssel ab, der den Vault Key ein zweites Mal verpackt. Parameter und Salt stehen im Manifest.
-- **Manifest schützen:** Das Manifest trägt eine Versionsnummer und einen HMAC mit einem vom Vault Key abgeleiteten Schlüssel (HKDF). So fällt Manipulation auf, und ein Zurückspielen alter Versionen lässt sich erkennen.
+- **Manifest schützen:** Das Manifest trägt einen Zähler, den SHA-256 jeder Eintragsdatei und einen HMAC-SHA256 über seine kanonische JSON-Form (`encoding/json` der Struktur, unbekannte Felder abgelehnt). So fällt jede Änderung an Manifest oder Einträgen auf, auch vertauschte oder gelöschte Dateien.
+- **Bindung und Rollback:** Jedes Gerät merkt sich lokal (`state.json`, nicht in iCloud) Tresor-ID, Key-ID und den höchsten gesehenen Zähler. Ein älteres Manifest, ein fremder Tresor (auch unter gleicher ID) und ein gelöschtes Manifest werden abgewiesen. Ohne Bindung entsperrt ein Gerät gar nicht, es gibt also kein Vertrauen beim ersten Kontakt: Ein Angreifer mit Schreibzugriff auf iCloud könnte sonst für den öffentlichen Geräteschlüssel einen eigenen Tresor bauen. Gebunden wird nur ausdrücklich: durch `init`, ab M4 durch `pair approve` (Tresor-ID und Key-ID im Prüfcode) und durch `recover`.
 
 ### Dateiformat (Ordner `sshvault/` in iCloud Drive)
 
-- `manifest.json`: Format-Version, Tresor-ID, Zähler, Liste der Geräte mit ihrem verpackten Vault Key, Recovery-Parameter, HMAC.
-- `keys/<uuid>.json`: Name, Kommentar, öffentlicher Schlüssel im Klartext (zum Auflisten ohne Entsperren), Erstellungsdatum, Nonce, Chiffrat.
+- `manifest.json`: Format-Version, Tresor-ID, Zähler, Liste der Geräte mit ihrem verpackten Vault Key, Hash jeder Eintragsdatei, HMAC (ab M4 zusätzlich Recovery-Parameter).
+- `keys/<uuid>.json`: Name, Kommentar, öffentlicher Schlüssel im Klartext (zum Auflisten ohne Entsperren), Erstellungsdatum, Nonce, Chiffrat. Die ID muss eine UUID sein, weil sie in Dateipfade eingeht.
+- Lokal unter `~/Library/Application Support/sshvault/` (nie in iCloud): `device.key` (Secure-Enclave-Blob), `device.key.pub`, `device.json` (Geräte-ID und Name), `state.json` (Bindung und Zähler), `agent.sock`.
+
+Was ohne Entsperren lesbar ist (Liste der öffentlichen Schlüssel), ist nicht authentisiert und dient nur dem Anzeigen. Nach dem Entsperren liefert der Agent die Liste aus dem geprüften Manifest. Vor dem Signieren prüft er, dass der entschlüsselte Schlüssel genau der angefragte ist. Ein beschädigter Eintrag blendet nur sich selbst aus, nicht den ganzen Tresor, denn iCloud liefert Manifest und Einträge nicht unbedingt gleichzeitig.
 - `pairing/<uuid>.json`: Kopplungsanfragen neuer Geräte (siehe nächster Abschnitt).
 
 ## Gerätekopplung & iCloud-Sync
@@ -86,6 +91,8 @@ Der Agent beherrscht nur zwei Nachrichten, Schlüssel auflisten und signieren; a
 Über `golang.org/x/crypto/ssh/agent`, eigene Implementierung des `ExtendedAgent`-Interfaces.
 
 - `REQUEST_IDENTITIES` (11): öffentliche Schlüssel aus dem Tresor, ohne Entsperren.
+- Reihenfolge beim Signieren: Eintrag nachschlagen (ohne Entsperren), Freigabe, erst dann entschlüsseln. So kommt in M3 der Dialog mit Programm und Zielhost vor jeder Touch-ID-Abfrage der Secure Enclave.
+- M3: Der Agent parst die zu signierenden Daten und signiert nur SSH-Anmeldungen, deren Session-ID zur `session-bind`-Erweiterung passt. `SSHSIG` (Datei- und Commit-Signaturen) lehnt er ab, sonst könnte jeder lokale Prozess mit dem Anmeldeschlüssel Commits signieren lassen (Review M2). Den Text für den Dialog liefert der geprüfte Eintrag.
 - `SIGN_REQUEST` (13): Signatur, bei RSA mit den Flags für `rsa-sha2-256` und `rsa-sha2-512`.
 - `ADD_IDENTITY`, `REMOVE_IDENTITY`, `LOCK`/`UNLOCK`: lehnt der Agent ab. Schlüssel kommen nur über die CLI in den Tresor.
 - Erweiterung `session-bind@openssh.com` (OpenSSH ab 8.9): liefert Zielhost und ob die Anfrage weitergeleitet wurde. Damit kann der Dialog den Zielhost nennen und weitergeleitete Anfragen abweisen. x/crypto parst sie nicht; der Agent wertet die Rohdaten in M3 selbst aus (Format: PROTOCOL.agent in OpenSSH).
@@ -125,13 +132,14 @@ Das größte Restrisiko ist ein bösartiger Prozess unter deinem eigenen Benutze
 | | Szenario | Gegenmaßnahme | Restrisiko |
 |---|---|---|---|
 | Spoofing | Fremder Prozess spricht den Socket an und lässt signieren | UID-Prüfung, Touch ID pro Nutzung, Programm und Zielhost im Dialog | Prozess unter deinem Benutzer passt einen erwarteten Dialog ab; der Cache verlängert dieses Fenster |
-| Tampering | Tresor-Dateien in iCloud werden verändert, vertauscht oder durch ältere Versionen ersetzt | AEAD mit Eintrags-ID als AAD, HMAC und Zähler im Manifest | Ein Angreifer kann Dateien löschen; das fällt auf, ist aber nicht verhinderbar |
+| Tampering | Tresor-Dateien in iCloud werden verändert, vertauscht, gelöscht, durch ältere Versionen oder einen eigenen Tresor ersetzt | AEAD (AAD mit ID, Tresor, öffentlichem Schlüssel), Datei-Hashes, HMAC und Zähler im Manifest, lokale Bindung an Tresor-ID und Key-ID, kein Vertrauen beim ersten Kontakt | Löschen fällt auf, ist aber nicht verhinderbar. Ein Gerät, das die neuere Version nie gesehen hat, erkennt ein Zurückspielen nicht. |
 | Repudiation | Unklar, wann welcher Schlüssel für wen signiert hat | Mitteilung pro Signatur, lokales Log mit Zeit, Programm, Zielhost | Wer root ist, kann das Log ändern |
 | Information Disclosure | iCloud-Daten oder ein Backup gelangen in fremde Hände | Nur Chiffrat in iCloud; Vault Key nur über Secure Enclave oder Recovery Key | Schwache Recovery-Passphrase wäre angreifbar, daher Argon2id und eine lange Passphrase |
 | Information Disclosure | Speicher des Agents wird ausgelesen | Hardened Runtime ohne `get-task-allow`, Klartext nur kurz im Speicher, Vault Key bei Sperre verwerfen | Go garantiert kein sicheres Löschen (Garbage Collector, Kopien); gegen root kein Schutz |
 | Denial of Service | iCloud synchronisiert nicht, Mac weg, Secure Enclave ersetzt | Lokale Kopie der Tresor-Dateien, Kopplung, Recovery Key, Notfallzugang laut Serverplan | Ohne Gerät und ohne Recovery-Passphrase ist der Tresor verloren |
 | Elevation of Privilege | Server missbraucht eine weitergeleitete Agent-Verbindung | Kein Forwarding in Version 1, weitergeleitete Anfragen per session-bind abweisen | Clients, die session-bind nicht senden, sind so nicht erkennbar |
 | Elevation of Privilege | Manipuliertes Update oder Abhängigkeit | Wenige Abhängigkeiten, `go.sum` gepinnt, Build aus Tag, Signatur und Notarisierung | Kompromittierte Go-Toolchain oder x/crypto |
+| Elevation of Privilege | Prozess unter deinem Benutzer tauscht Helfer oder `device.key.pub` aus | `init` vergleicht den öffentlichen Schlüssel mit der Secure Enclave. M5: Helfer nur neben `sshvault`, Code-Signatur (Designated Requirement) prüfen, Release-Helfer ohne `--out`, `selftest`, `prompt` | Bis M5 wird der Helfer auch über `$SSHVAULT_SE` und `PATH` gefunden |
 
 **Größter Hebel gegen das Hauptrisiko:** Dialog mit Programm und Zielhost, kurzer oder abschaltbarer Cache, Mitteilung nach jeder Nutzung. Eine Anfrage, die du nicht ausgelöst hast, fällt dann sofort auf.
 
@@ -166,7 +174,7 @@ Sechs Meilensteine, jeder für sich lauffähig. M0 kommt zuerst, weil er die ris
 |---|---|---|
 | M0 Spike | Swift-Helfer erzeugt Geräteschlüssel, verpackt und entpackt 32 Byte, zeigt Touch ID aus einem LaunchAgent heraus | Entpacken klappt nach Neustart, Dialog erscheint, Entitlement-Frage beantwortet |
 | M1 Agent-MVP | ServeAgent mit einem ed25519-Schlüssel im Speicher, UID-Prüfung, Socket-Rechte | `ssh-add -L` und `ssh -T git@github.com` funktionieren über IdentityAgent; Integrationstest gegen einen x/crypto/ssh-Testserver |
-| M2 Tresor | Dateiformat, Vault Key, AEAD, Manifest mit HMAC, Import aus OpenSSH inkl. Passphrase, CLI import/list/rm | Round-Trip-Tests; veränderte Einträge, vertauschte Dateien und alte Manifeste werden erkannt |
+| M2 Tresor | Dateiformat, Vault Key, AEAD, Manifest mit HMAC, Import aus OpenSSH inkl. Passphrase, CLI import/list/rm | Round-Trip-Tests; veränderte Einträge, vertauschte Dateien und alte Manifeste werden erkannt. **Erledigt**, inkl. `init`, `verify`, Agent aus dem Tresor und Review (siehe unten). |
 | M3 Freigabe | Touch ID pro Signatur, Peer-PID mit Elternkette, session-bind, Cache, Leeren bei Sperre, Mitteilungen, Log | Dialog nennt Programm und Zielhost; nach Bildschirmsperre wird erneut gefragt |
 | M4 Geräte & Recovery | pair request/approve, Prüfcode, Recovery mit Argon2id, Rotation des Vault Keys | Zweiter Mac koppelt sich; frisches Gerät kommt nur mit Recovery-Passphrase an die Schlüssel |
 | M5 Betrieb | LaunchAgent-Plist, Installationsskript, ssh/config-Schnipsel, Signatur, optional Homebrew-Tap | Frischer Mac läuft nach Anleitung in unter 10 Minuten |
@@ -178,6 +186,22 @@ Sechs Meilensteine, jeder für sich lauffähig. M0 kommt zuerst, weil er die ris
 - Hardware-Teile hinter ein Go-Interface (`Enclave`, `Approver`), damit die Tests ohne Touch ID laufen.
 - Nach M2 und M4 ein Review durch einen separaten Agent ohne Kontext, mit dem Bedrohungsmodell als Prüfliste.
 
+### Review nach M2
+
+Ein separater Agent ohne Kontext hat M1 und M2 gegen das Bedrohungsmodell geprüft (1. Dez. 2026). Behoben, jeweils mit Test, der ohne den Fix fehlschlägt:
+
+- **Vertrauen beim ersten Kontakt (mittel).** Ein Gerät ohne Bindung übernahm jeden Tresor, der sich entsperren ließ. Jetzt wird nur ausdrücklich gebunden.
+- **Angefragter ≠ entschlüsselter Schlüssel (mittel).** Ein gefälschter Listeneintrag konnte eine Anfrage auf einen anderen Eintrag umlenken. Jetzt wird der Schlüssel abgeglichen, und nach dem Entsperren kommt die Liste aus dem geprüften Manifest.
+- **Gelöschtes Manifest (niedrig).** Es wurde als „kein Tresor“ gemeldet, und `init` hat die Bindung still ersetzt. Jetzt gilt es als Manipulation, und `init` ersetzt die Bindung nur mit `--replace`.
+- **Eintrags-IDs und Steuerzeichen (niedrig).** IDs aus iCloud gingen ungeprüft in Pfade, Namen ungefiltert ins Terminal. Jetzt müssen IDs UUIDs sein, und Steuerzeichen werden ersetzt.
+- **`device.key.pub` statt Secure Enclave (niedrig).** Jetzt vergleicht `init` den öffentlichen Schlüssel mit der Secure Enclave.
+
+Offen und eingeplant:
+- Signieren nur von SSH-Anmeldungen (M3).
+- Helfer per Code-Signatur prüfen und Spike-Funktionen entfernen (M5).
+- MAC über die kanonische JSON-Form: Das Format hängt am Verhalten von `encoding/json`. Bei einem Formatwechsel MAC über Rohbytes oder `ssh.Marshal` erwägen.
+- Zwei Geräte, die gleichzeitig ändern, können sich gegenseitig überschreiben (relevant ab M4).
+
 ## Offene Fragen
 
 - [x] Funktionieren Secure-Enclave-Schlüssel und Touch ID aus einem lokal signierten LaunchAgent ohne Keychain-Entitlement? (M0) – **Ja**, auch nach Neustart: CryptoKit-`dataRepresentation` als Datei, ad-hoc + Hardened Runtime, 0 Entitlements. Details in [se/M0.md](se/M0.md).
@@ -187,4 +211,4 @@ Sechs Meilensteine, jeder für sich lauffähig. M0 kommt zuerst, weil er die ris
 - [ ] Wird RSA wirklich gebraucht, oder reichen ed25519 und ECDSA?
 - [ ] Welche Hosts aus der ssh/config sollen über sshvault laufen, welche brauchen einen eigenen Notfallzugang?
 - [ ] Wo liegt die Recovery-Passphrase: Papier im Tresor, Apple Passwörter, beides?
-- [ ] iCloud Drive lagert Dateien bei „Mac-Speicher optimieren“ evtl. aus: Ordner `sshvault/` dauerhaft lokal halten oder den Agent mit einer lokalen Kopie arbeiten lassen?
+- [ ] iCloud Drive lagert Dateien bei „Mac-Speicher optimieren“ evtl. aus: Ordner `sshvault/` dauerhaft lokal halten oder den Agent mit einer lokalen Kopie arbeiten lassen? – Teilweise (M2): Ausgelagerte Dateien (`.<name>.icloud`) werden erkannt und mit Hinweis auf `brctl download` gemeldet; eine lokale Kopie gibt es noch nicht.

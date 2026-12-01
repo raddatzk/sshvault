@@ -7,9 +7,11 @@ Eigener SSH-Agent für macOS (Apple Silicon): Schlüssel verschlüsselt in iClou
 ## Aufbau
 
 - `se/` – Swift-Helfer `sshvault-se` (Secure Enclave, Touch ID). Swift Package, nur macOS.
-- `cmd/sshvault/` – CLI, `sshvault agent` startet den Agent.
-- `internal/agent/` – Agent-Protokoll (nur List/Sign), eine Session pro Verbindung, Interfaces `Keys` und `Approver`.
+- `cmd/sshvault/` – CLI: `init`, `import`, `list`, `rm`, `verify`, `agent`. Pfade über `SSHVAULT_HOME` (lokal) und `SSHVAULT_VAULT` (Tresor) umbiegbar.
+- `internal/agent/` – Agent-Protokoll (nur List/Sign), eine Session pro Verbindung. Interfaces `Keys` (Lookup ohne Entsperren, Signer erst nach der Freigabe) und `Approver`.
 - `internal/server/` – Unix-Socket, Rechte, Peer-UID/-PID.
+- `internal/vault/` – Tresor: Format, Krypto, Manifest mit HMAC, lokaler Zustand (Bindung, Zähler), OpenSSH-Import, `Keys` für den Agent.
+- `internal/enclave/` – Aufruf von `sshvault-se` über stdin/stdout (`Enclave`-Interface des Tresors).
 
 ## Regeln
 
@@ -24,13 +26,21 @@ Eigener SSH-Agent für macOS (Apple Silicon): Schlüssel verschlüsselt in iClou
 ## Befehle
 
 ```bash
-go test ./...                              # Go-Tests, inkl. SSH-Login gegen x/crypto-Testserver
-go build -o bin/sshvault ./cmd/sshvault    # CLI bauen
-swift build -c release --package-path se   # Swift-Helfer bauen
-swift test --package-path se               # Tests (Swift Testing, laufen ohne Secure Enclave)
-se/scripts/m0-launchagent.sh               # M0: Helfer als LaunchAgent prüfen (install|run|log|uninstall)
+make build      # bin/sshvault und bin/sshvault-se (ad-hoc signiert, Hardened Runtime)
+make test       # go vet, go test, swift test – ohne Secure Enclave und Touch ID
+make test-hw    # Helfer gegen die echte Secure Enclave (Policy none, kein Dialog)
+se/scripts/m0-launchagent.sh   # M0: Helfer als LaunchAgent prüfen (install|run|log|uninstall)
+```
+
+Durchspielen ohne echten Tresor und ohne Touch ID (kurze Pfade, Socket-Limit 103 Byte):
+
+```bash
+T=$(mktemp -d); export SSHVAULT_HOME=$T/home SSHVAULT_VAULT=$T/vault
+bin/sshvault init --policy none && bin/sshvault import KEYFILE && bin/sshvault agent --socket $T/a.sock
 ```
 
 - Gebaut wird mit den Command Line Tools; die Xcode-Lizenz ist nicht akzeptiert, `DEVELOPER_DIR` also nicht auf Xcode.app setzen.
 - Tests und Skripte, die Touch ID auslösen (Policy `biometry`/`presence`), nur auf Wunsch laufen lassen; ohne Nutzer am Sensor nur `--policy none`.
-- M0-Ergebnisse (abgeschlossen): [se/M0.md](se/M0.md). Der Swift-Helfer liegt auf Branch `m0-spike`.
+- M0-Ergebnisse (abgeschlossen): [se/M0.md](se/M0.md).
+- Shell-Fallen: `cp` ist ein Alias für `cp -i` (in Skripten `/bin/cp -f`); `rm` auf Variablen nur mit `"${VAR:?}"`.
+- Prüfungen mit `ssh-keygen -Y sign -f KEY.pub` nur ohne die private Datei daneben: sonst signiert ssh-keygen selbst, wenn der Agent ablehnt.
