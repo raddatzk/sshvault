@@ -294,7 +294,8 @@ const environmentHelp = `Paths:
 
 Environment variables (for tests and special setups):
   SSHVAULT_VAULT        vault folder
-  SSHVAULT_HOME         local folder for device key, state and socket
+  SSHVAULT_HOME         local folder for device key, state and socket (also the generated
+                        ssh config, then in $SSHVAULT_HOME/ssh instead of ~/.ssh/sshvault)
   SSHVAULT_DEVICE_NAME  name of this Mac when creating the device key (default: computer name)
   SSHVAULT_SE           path to the helper sshvault-se (tests only; default: next to sshvault)
 `

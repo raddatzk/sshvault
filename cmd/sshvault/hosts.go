@@ -68,6 +68,10 @@ func describeMeta(i vault.Info) string {
 func sshConfigPaths(e *env) (dir, socket string) {
 	home, _ := os.UserHomeDir()
 	dir = filepath.Join(home, ".ssh", "sshvault")
+	if os.Getenv("SSHVAULT_HOME") != "" {
+		// Tests and extra setups with their own local folder must not overwrite the real one.
+		dir = filepath.Join(e.home, "ssh")
+	}
 	socket = filepath.Join(e.home, "agent.sock")
 	if _, err := os.Lstat(filepath.Join(home, ".ssh", "sshvault.sock")); err == nil {
 		socket = "~/.ssh/sshvault.sock"
