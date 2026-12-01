@@ -5,6 +5,7 @@ package approve
 
 import (
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -202,6 +203,12 @@ func shortFP(fp string) string {
 }
 
 // printable replaces control and bidi characters: names come from iCloud and process paths.
+// Printable replaces control and bidi characters (for names in dialogs and logs).
+func Printable(s string) string { return printable(s) }
+
+// Caller describes the process chain that started this process (the CLI's requester).
+func Caller() Description { return Describe(ProcessChain(os.Getppid(), 12)) }
+
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {

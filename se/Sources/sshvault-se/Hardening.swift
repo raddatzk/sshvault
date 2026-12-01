@@ -18,6 +18,16 @@ let ownTeam: String? = {
     return team
 }()
 
+/// Is this helper signed with Developer ID (a release)? Then callers must be too.
+let ownIsDeveloperID: Bool = {
+    var code: SecCode?
+    guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return false }
+    var req: SecRequirement?
+    guard SecRequirementCreateWithString(Trust.developerIDRequirement as CFString, [], &req) == errSecSuccess,
+          let req else { return false }
+    return SecCodeCheckValidity(code, [], req) == errSecSuccess
+}()
+
 /// Checks the process behind an audit token against the caller requirement of our team. The
 /// token carries the PID version, which changes on exec: a token taken before a process turned
 /// itself into our CLI (exec) no longer matches and fails.
@@ -26,8 +36,8 @@ func isTrusted(auditToken: Data, team: String) -> Bool {
     let attrs = [kSecGuestAttributeAudit: auditToken] as CFDictionary
     guard SecCodeCopyGuestWithAttributes(nil, attrs, [], &guest) == errSecSuccess, let guest else { return false }
     var req: SecRequirement?
-    guard SecRequirementCreateWithString(Trust.callerRequirement(team: team) as CFString, [], &req) == errSecSuccess,
-          let req else { return false }
+    let text = Trust.callerRequirement(team: team, developerIDOnly: ownIsDeveloperID)
+    guard SecRequirementCreateWithString(text as CFString, [], &req) == errSecSuccess, let req else { return false }
     return SecCodeCheckValidity(guest, [], req) == errSecSuccess
 }
 

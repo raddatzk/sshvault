@@ -126,7 +126,7 @@ plutil -lint -s "$OUT/Contents/Library/LaunchAgents/$BUNDLE_ID.agent.plist"
 
 ENT=()
 if [[ -n "$PROFILE" ]]; then
-  /bin/cp -f "$PROFILE" "$OUT/Contents/embedded.provisionprofile"
+  # Only the helper app uses the keychain; the main app gets neither profile nor entitlements.
   /bin/cp -f "$PROFILE" "$OUT/$HELPER_APP/Contents/embedded.provisionprofile"
   ENTFILE="$REPO/build/sshvault.entitlements"
   cat > "$ENTFILE" <<EOF
@@ -147,12 +147,12 @@ fi
 TS=--timestamp=none
 [[ "$IDENTITY" == Developer\ ID* ]] && TS=--timestamp
 
-echo "== sign with \"$IDENTITY\"${PROFILE:+ (profile ${PROFILE:t} + keychain entitlements on app and helper app)}"
+echo "== sign with \"$IDENTITY\"${PROFILE:+ (profile ${PROFILE:t} + keychain entitlement on the helper app)}"
 # Inside out: helpers first, then the app. Hardened runtime everywhere, no get-task-allow.
 codesign --force --options runtime "$TS" --sign "$IDENTITY" \
   --identifier "$BUNDLE_ID.sshvault" "$OUT/Contents/Helpers/sshvault"
 codesign --force --options runtime "$TS" --sign "$IDENTITY" "${ENT[@]}" "$OUT/$HELPER_APP"
-codesign --force --options runtime "$TS" --sign "$IDENTITY" "${ENT[@]}" "$OUT"
+codesign --force --options runtime "$TS" --sign "$IDENTITY" "$OUT"
 codesign --verify --deep --strict "$OUT"
 echo "== ok: $OUT"
 codesign -dv "$OUT" 2>&1 | grep -E '^(Identifier|TeamIdentifier|Authority=Apple Development|Authority=Developer ID)' || true

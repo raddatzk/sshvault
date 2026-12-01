@@ -44,6 +44,15 @@ const (
 	NoteUnknownHst = "note-unknown-host" // target in NoteSigned
 	NoteExported   = "note-exported"     // notification: key
 	NoteExportedPl = "note-exported-plain"
+	RequestedBy    = "requested-by" // dialog text, requesting program
+	ReplaceRecov   = "replace-recovery"
+	ResetDevice    = "reset-device"
+	NotePaired     = "note-paired" // notification: device
+	NoteRecovery   = "note-recovery"
+	NoteRecovRepl  = "note-recovery-replaced"
+	NoteRotated    = "note-rotated"
+	NoteDeviceRm   = "note-device-removed" // notification: device
+	NoteReset      = "note-reset"
 )
 
 var catalog = map[string]map[string]string{
@@ -75,6 +84,15 @@ var catalog = map[string]map[string]string{
 		NoteUnknownHst: "unknown host",
 		NoteExported:   "Private key %s exported, encrypted with your passphrase",
 		NoteExportedPl: "Private key %s exported UNENCRYPTED",
+		RequestedBy:    "%s (requested by %s)",
+		ReplaceRecov:   "replace the recovery passphrase",
+		ResetDevice:    "delete this Mac's device key and leave the vault",
+		NotePaired:     "Mac %s can now open the vault",
+		NoteRecovery:   "Recovery passphrase set up",
+		NoteRecovRepl:  "Recovery passphrase replaced",
+		NoteRotated:    "Vault key rotated",
+		NoteDeviceRm:   "Mac %s removed from the vault",
+		NoteReset:      "sshvault was reset on this Mac",
 	},
 	"de": {
 		CreateKey:      "einen neuen Schlüssel „%s“ im Tresor anlegen",
@@ -104,6 +122,15 @@ var catalog = map[string]map[string]string{
 		NoteUnknownHst: "unbekannter Host",
 		NoteExported:   "Privater Schlüssel %s exportiert, mit deiner Passphrase verschlüsselt",
 		NoteExportedPl: "Privater Schlüssel %s UNVERSCHLÜSSELT exportiert",
+		RequestedBy:    "%s (angefordert von %s)",
+		ReplaceRecov:   "die Wiederherstellungs-Passphrase ersetzen",
+		ResetDevice:    "den Geräteschlüssel dieses Macs löschen und den Tresor verlassen",
+		NotePaired:     "Mac %s kann den Tresor jetzt öffnen",
+		NoteRecovery:   "Wiederherstellungs-Passphrase eingerichtet",
+		NoteRecovRepl:  "Wiederherstellungs-Passphrase ersetzt",
+		NoteRotated:    "Tresorschlüssel erneuert",
+		NoteDeviceRm:   "Mac %s aus dem Tresor entfernt",
+		NoteReset:      "sshvault wurde auf diesem Mac zurückgesetzt",
 	},
 }
 

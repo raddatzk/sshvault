@@ -111,13 +111,12 @@ func cmdExport(args []string) error {
 	if !encrypted {
 		state = "UNENCRYPTED"
 	}
-	if cfg, err := approve.LoadConfig(filepath.Join(e.home, "config")); err != nil || cfg.Notify {
-		note := dialog(i18n.NoteExported, info.Name)
-		if !encrypted {
-			note = dialog(i18n.NoteExportedPl, info.Name)
-		}
-		approve.NotifyMacOS("sshvault", note)
+	// Always, also with "notify no" (review after M6): an export you did not trigger must stand out.
+	text := note(i18n.NoteExported, info.Name)
+	if !encrypted {
+		text = note(i18n.NoteExportedPl, info.Name)
 	}
+	approve.NotifyMacOS("sshvault", text)
 	fmt.Fprintf(os.Stderr, "Exported %s (%s %s) to %s, %s.\n", info.Name, info.PublicKey.Type(), fp, *out, state)
 	if !encrypted {
 		fmt.Fprintln(os.Stderr, "The file holds the plain private key. SSDs, snapshots and backups may keep copies even after deleting it.")

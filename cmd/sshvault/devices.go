@@ -247,7 +247,7 @@ func cmdPairApprove(args []string) error {
 		return wrongArgs(fs)
 	}
 	useSteps(*steps)
-	_, v, err := boundVault()
+	e, v, err := boundVault()
 	if err != nil {
 		return err
 	}
@@ -289,6 +289,7 @@ func cmdPairApprove(args []string) error {
 	if err := u.ApprovePairing(*req); err != nil {
 		return err
 	}
+	recordAction(e, "paired", req.Name, "", note(i18n.NotePaired, req.Name))
 	fp := u.Fingerprint()
 	ui.show("fingerprint", fp, fmt.Sprintf("\nApproved. Confirm this vault fingerprint on the new Mac:\n\n    %s\n\n", fp))
 	ui.done("approved", fp)
@@ -345,7 +346,7 @@ func cmdRecovery(args []string) error {
 		return err
 	}
 	useSteps(*steps)
-	_, v, err := boundVault()
+	e, v, err := boundVault()
 	if err != nil {
 		return err
 	}
@@ -354,7 +355,11 @@ func cmdRecovery(args []string) error {
 		return err
 	}
 	defer clear(want)
-	u, err := v.Unlock(dialog(i18n.SetupRecovery))
+	reason, result, text := dialog(i18n.SetupRecovery), "recovery-set-up", note(i18n.NoteRecovery)
+	if *replace {
+		reason, result, text = dialog(i18n.ReplaceRecov), "recovery-replaced", note(i18n.NoteRecovRepl)
+	}
+	u, err := v.Unlock(reason)
 	if err != nil {
 		return err
 	}
@@ -362,6 +367,7 @@ func cmdRecovery(args []string) error {
 	if err := u.SetupRecovery(want, *replace); err != nil {
 		return err
 	}
+	recordAction(e, result, "", "", text)
 	fmt.Println("Recovery set up.")
 	ui.done("recovery", "")
 	return nil
@@ -429,7 +435,7 @@ func cmdDevice(args []string) error {
 		if len(pos) != 1 {
 			return wrongArgs(fs)
 		}
-		_, v, err := boundVault()
+		e, v, err := boundVault()
 		if err != nil {
 			return err
 		}
@@ -442,6 +448,7 @@ func cmdDevice(args []string) error {
 		if err != nil {
 			return err
 		}
+		recordAction(e, "device-removed", d.Name, "", note(i18n.NoteDeviceRm, d.Name))
 		fmt.Printf("removed: %s\n", d.Name)
 		fmt.Println("If the device already knew the vault key (e.g. stolen), this is not enough: sshvault rotate,")
 		fmt.Println("and replace the affected SSH keys.")
@@ -460,7 +467,7 @@ func cmdRotate(args []string) error {
 		return err
 	}
 	useSteps(*steps)
-	_, v, err := boundVault()
+	e, v, err := boundVault()
 	if err != nil {
 		return err
 	}
@@ -487,6 +494,7 @@ func cmdRotate(args []string) error {
 	if err != nil {
 		return err
 	}
+	recordAction(e, "rotated", "", "", note(i18n.NoteRotated))
 	fmt.Printf("\nVault key rotated. New vault fingerprint: %s\n", fp)
 	fmt.Println("sshvault has backed up the previous state locally (Application Support/sshvault/backups).")
 	fmt.Println("On every other paired Mac: run sshvault rebind and compare this fingerprint.")
@@ -520,12 +528,19 @@ func cmdReset(args []string) error {
 	if !confirm("Reset sshvault on this Mac?") {
 		return errors.New("sshvault: not reset")
 	}
-	if ag, _ := agentState(e); ag != nil {
-		return errors.New("sshvault: the agent is running; turn it off first (app: Settings → Agent, or brew services stop sshvault)")
+	// Fail closed (review after M6): an agent that does not answer may still be running.
+	if ag, err := agentState(e); err != nil || ag != nil {
+		return errors.New("sshvault: the agent is running or not answering; turn it off first (app: Settings → Agent, or brew services stop sshvault)")
+	}
+	// Deleting the device key cuts this Mac off for good: Touch ID first, like every other
+	// change, so that a process cannot do it silently.
+	if err := e.helper.Prompt(dialog(i18n.ResetDevice)); err != nil {
+		return err
 	}
 	if err := e.helper.DeleteKey(); err != nil {
 		return err
 	}
+	recordAction(e, "reset", name, "", note(i18n.NoteReset))
 	for _, f := range []string{"device.key", "device.key.pub", "device.json", "state.json", "config"} {
 		if err := os.Remove(filepath.Join(e.home, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err

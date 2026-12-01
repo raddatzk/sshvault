@@ -173,6 +173,19 @@ func newFlags(name string) *flag.FlagSet {
 
 // parse allows options before and after positional arguments (sshvault rm NAME -v).
 func parse(fs *flag.FlagSet, args []string) ([]string, error) {
+	// Everything after "--" is positional, even if it starts with "-" (key names from the app).
+	var rest []string
+	for i, a := range args {
+		if a == "--" {
+			args, rest = args[:i], args[i+1:]
+			break
+		}
+	}
+	positional, err := parseFlags(fs, args)
+	return append(positional, rest...), err
+}
+
+func parseFlags(fs *flag.FlagSet, args []string) ([]string, error) {
 	var positional []string
 	for {
 		if err := fs.Parse(args); err != nil {

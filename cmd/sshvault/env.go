@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"sshvault/internal/approve"
 	"sshvault/internal/enclave"
 	"sshvault/internal/i18n"
 	"sshvault/internal/vault"
@@ -183,6 +184,42 @@ func uuid() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
-// dialog is the text of a Touch ID dialog or notification in the system language (i18n);
-// everything printed on the terminal stays English.
-func dialog(id string, args ...any) string { return i18n.T(i18n.Detect(), id, args...) }
+// dialog is the text of a Touch ID dialog in the system language (i18n), with the program that
+// asked for it, so that a dialog started by another process says so (review after M6). Names
+// from argv are cleaned of control and bidi characters. Terminal output stays English.
+func dialog(id string, args ...any) string {
+	lang := i18n.Detect()
+	text := i18n.T(lang, id, cleanArgs(args)...)
+	caller := approve.Caller()
+	program := caller.Program
+	if caller.App != "" && caller.App != program {
+		program += ", " + caller.App
+	}
+	return i18n.T(lang, i18n.RequestedBy, text, approve.Printable(program))
+}
+
+// note is the text of a notification in the system language.
+func note(id string, args ...any) string { return i18n.T(i18n.Detect(), id, cleanArgs(args)...) }
+
+func cleanArgs(args []any) []any {
+	out := make([]any, len(args))
+	for i, a := range args {
+		if s, ok := a.(string); ok {
+			if r := []rune(s); len(r) > 100 {
+				s = string(r[:100]) + "…"
+			}
+			a = approve.Printable(s)
+		}
+		out[i] = a
+	}
+	return out
+}
+
+// recordAction logs a sensitive action to sign.log and always shows a notification (it does not
+// follow "notify no": these are rare and must stand out if you did not trigger them).
+func recordAction(e *env, result, subject, fingerprint, notification string) {
+	if err := approve.RecordAction(filepath.Join(e.home, "sign.log"), result, subject, fingerprint, approve.Caller()); err != nil {
+		fmt.Fprintln(os.Stderr, "warning: could not write sign.log:", err)
+	}
+	approve.NotifyMacOS("sshvault", notification)
+}

@@ -98,7 +98,7 @@ struct KeysView: View {
     @ViewBuilder
     private func keyActions(_ key: Key) -> some View {
         Button("Edit Hosts…") { model.keySheet = .hosts(key) }
-        Button("Copy Public Key") { copy(key.publicKey) }
+        Button("Copy Verified Public Key") { Task { await model.copyVerifiedPublicKey(key) } }
         Button("Export…") { model.keySheet = .export(key) }
         Divider()
         Button("Remove…", role: .destructive) { removing = key }
@@ -106,6 +106,7 @@ struct KeysView: View {
 }
 
 struct KeyDetail: View {
+    @Environment(AppModel.self) private var model
     let key: Key
     @Binding var sheet: KeySheet?
     @Binding var removing: Key?
@@ -126,9 +127,9 @@ struct KeyDetail: View {
                 Text("Hosts")
             }
             Section("Public key") {
-                Text(key.publicKey).font(.system(.caption, design: .monospaced)).textSelection(.enabled).lineLimit(4)
-                Button("Copy Public Key") { copy(key.publicKey) }
-                Text("Read without unlocking the vault. For authorized_keys on a server use the verified key: sshvault pubkey \(key.name)")
+                Text(key.publicKey).font(.system(.caption, design: .monospaced)).lineLimit(4)
+                Button("Copy Verified Public Key") { Task { await model.copyVerifiedPublicKey(key) } }
+                Text("The key shown here is read without unlocking and could have been changed in iCloud Drive. Copying unlocks the vault and copies the verified key, the one to put into authorized_keys.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -541,6 +542,12 @@ func resultTitle(_ result: String) -> String {
     case "denied": return String(localized: "denied")
     case "exported": return String(localized: "exported")
     case "exported-unencrypted": return String(localized: "exported unencrypted")
+    case "paired": return String(localized: "Mac approved")
+    case "recovery-set-up": return String(localized: "recovery set up")
+    case "recovery-replaced": return String(localized: "recovery replaced")
+    case "rotated": return String(localized: "vault key rotated")
+    case "device-removed": return String(localized: "Mac removed")
+    case "reset": return String(localized: "reset")
     default: return result
     }
 }

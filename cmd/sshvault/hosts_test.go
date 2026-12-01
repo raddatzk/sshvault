@@ -5,6 +5,15 @@ import (
 	"testing"
 )
 
+func TestDoubleDashEndsOptions(t *testing.T) {
+	fs := newFlags("rm")
+	verbose := fs.Bool("x", false, "")
+	pos, err := parse(fs, []string{"-x", "--", "-name", "--x"})
+	if err != nil || !*verbose || len(pos) != 2 || pos[0] != "-name" || pos[1] != "--x" {
+		t.Fatalf("pos %q, x %v, err %v", pos, *verbose, err)
+	}
+}
+
 func TestParseHosts(t *testing.T) {
 	for in, want := range map[string]string{
 		"github.com":                         "github.com",

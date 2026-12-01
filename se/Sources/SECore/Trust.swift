@@ -30,10 +30,17 @@ public enum KeyStore: Equatable {
 public enum Trust {
     public static let callerIdentifiers = ["me.raddatz.sshvault", "me.raddatz.sshvault.sshvault"]
 
-    /// Code signing requirement for an allowed caller of the given team.
-    public static func callerRequirement(team: String) -> String {
+    /// Marker OID of Developer ID Application certificates.
+    public static let developerIDRequirement = "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+
+    /// Code signing requirement for an allowed caller of the given team. A helper signed with
+    /// Developer ID (release) only accepts callers signed the same way, so that development
+    /// builds of the same team (Apple Development) cannot use a released device key.
+    public static func callerRequirement(team: String, developerIDOnly: Bool = false) -> String {
         let ids = callerIdentifiers.map { "identifier \"\($0)\"" }.joined(separator: " or ")
-        return "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and (\(ids))"
+        var r = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and (\(ids))"
+        if developerIDOnly { r += " and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" }
+        return r
     }
 
     /// The keychain access group of the team: TEAM.me.raddatz.sshvault.

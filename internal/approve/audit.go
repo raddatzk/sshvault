@@ -116,9 +116,19 @@ func RecordExport(file, keyName, keyFP string, encrypted bool) error {
 	if !encrypted {
 		result = "exported-unencrypted"
 	}
+	return RecordAction(file, result, keyName, keyFP, Caller())
+}
+
+// RecordAction logs a sensitive CLI action (export, pairing approval, recovery, rotation,
+// device removal, reset) to sign.log with the program that asked for it (review after M6).
+func RecordAction(file, result, subject, fingerprint string, caller Description) error {
+	program := printable(caller.Program)
+	if caller.App != "" && caller.App != caller.Program {
+		program += ", " + printable(caller.App)
+	}
 	raw, err := json.Marshal(LogLine{
-		Time: time.Now().Format(time.RFC3339), Result: result, Key: printable(keyName), KeyFP: keyFP,
-		Program: "sshvault export", Chain: "sshvault export",
+		Time: time.Now().Format(time.RFC3339), Result: result, Key: printable(subject), KeyFP: fingerprint,
+		Program: program, App: printable(caller.App), Chain: printable(caller.String()),
 	})
 	if err != nil {
 		return err

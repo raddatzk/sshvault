@@ -42,7 +42,10 @@ final class StepSession {
         started = true
         let p = Process()
         p.executableURL = AppModel.cli
-        p.arguments = args + ["--steps"]
+        // --steps before a "--" (after it, everything is positional).
+        var a = args
+        a.insert("--steps", at: a.firstIndex(of: "--") ?? a.endIndex)
+        p.arguments = a
         let out = Pipe(), err = Pipe(), inp = Pipe()
         p.standardOutput = out
         p.standardError = err

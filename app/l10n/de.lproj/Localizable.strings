@@ -58,7 +58,7 @@
 "Connecting…" = "Verbinde …";
 "Continue" = "Weiter";
 "Copy Line" = "Zeile kopieren";
-"Copy Public Key" = "Öffentlichen Schlüssel kopieren";
+"Copy Verified Public Key" = "Geprüften öffentlichen Schlüssel kopieren";
 "Copy public key" = "Öffentlichen Schlüssel kopieren";
 "Create Vault" = "Tresor anlegen";
 "Create a new vault" = "Neuen Tresor anlegen";
@@ -113,6 +113,8 @@
 "Lock watcher not running: nothing is remembered" = "Sperrüberwachung läuft nicht: nichts wird gemerkt";
 "Locked" = "Gesperrt";
 "Looking for the agent" = "Suche den Agenten";
+"Mac approved" = "Mac freigegeben";
+"Mac removed" = "Mac entfernt";
 "Macs with access" = "Macs mit Zugriff";
 "Name" = "Name";
 "No activity yet" = "Noch keine Aktivität";
@@ -138,7 +140,8 @@
 "Protect the file with a passphrase" = "Datei mit einer Passphrase schützen";
 "Public key" = "Öffentlicher Schlüssel";
 "Quit" = "Beenden";
-"Read without unlocking the vault. For authorized_keys on a server use the verified key: sshvault pubkey %@" = "Ohne Entsperren des Tresors gelesen. Für authorized_keys auf einem Server nimm den geprüften Schlüssel: sshvault pubkey %@";
+"Reading the request…" = "Lese die Anfrage …";
+"Reading the verified public key…" = "Lese den geprüften öffentlichen Schlüssel …";
 "Recent" = "Zuletzt";
 "Recovery is set up." = "Die Wiederherstellung ist eingerichtet.";
 "Recovery passphrase set up" = "Wiederherstellungs-Passphrase eingerichtet";
@@ -188,11 +191,13 @@
 "The file must not exist yet." = "Die Datei darf noch nicht existieren.";
 "The file will hold the plain private key. SSDs, snapshots and backups may keep copies even after deleting it." = "Die Datei enthält den privaten Schlüssel im Klartext. SSDs, Snapshots und Backups können auch nach dem Löschen Kopien behalten.";
 "The key file is encrypted. Enter its passphrase." = "Die Schlüsseldatei ist verschlüsselt. Gib ihre Passphrase ein.";
+"The key shown here is read without unlocking and could have been changed in iCloud Drive. Copying unlocks the vault and copies the verified key, the one to put into authorized_keys." = "Der hier angezeigte Schlüssel wird ohne Entsperren gelesen und könnte in iCloud Drive verändert worden sein. Beim Kopieren wird der Tresor entsperrt und der geprüfte Schlüssel kopiert – den trägst du in authorized_keys ein.";
 "The new Mac now asks you to compare this vault fingerprint:" = "Der neue Mac bittet dich jetzt, diesen Tresor-Fingerabdruck zu vergleichen:";
 "The new Mac shows a pairing code. Approve only if it is exactly this one:" = "Der neue Mac zeigt einen Kopplungscode. Gib ihn nur frei, wenn es genau dieser ist:";
 "The original file stays unchanged; delete it once everything runs through sshvault." = "Die Originaldatei bleibt unverändert. Lösche sie, sobald alles über sshvault läuft.";
 "The passphrases do not match." = "Die Passphrasen stimmen nicht überein.";
 "The private key is created in memory and stored encrypted in the vault; it never exists as a file." = "Der private Schlüssel entsteht im Arbeitsspeicher und wird verschlüsselt im Tresor abgelegt. Als Datei existiert er nie.";
+"The request changed since the list was read. Compare carefully." = "Die Anfrage hat sich seit dem Einlesen der Liste geändert. Vergleiche besonders sorgfältig.";
 "The running agent is %@, this app %@." = "Der laufende Agent ist %@, diese App %@.";
 "The sshvault agent is not running, so SSH does not use sshvault keys." = "Der sshvault-Agent läuft nicht, daher verwendet SSH keine sshvault-Schlüssel.";
 "The vault key was not rotated. Fingerprint: %@" = "Der Tresorschlüssel wurde nicht erneuert. Fingerabdruck: %@";
@@ -236,7 +241,11 @@
 "none chosen" = "keine ausgewählt";
 "optional, e.g. github-work" = "optional, z. B. github-work";
 "passphrase of the key file" = "Passphrase der Schlüsseldatei";
+"recovery replaced" = "Wiederherstellung ersetzt";
+"recovery set up" = "Wiederherstellung eingerichtet";
+"reset" = "zurückgesetzt";
 "signed" = "signiert";
 "vault key in memory" = "Tresorschlüssel im Speicher";
 "vault key not in memory" = "Tresorschlüssel nicht im Speicher";
+"vault key rotated" = "Tresorschlüssel erneuert";
 "~/.ssh/config does not include the sshvault config" = "~/.ssh/config bindet die sshvault-Konfiguration nicht ein";

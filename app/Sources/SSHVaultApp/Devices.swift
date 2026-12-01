@@ -338,7 +338,7 @@ struct ApproveSheet: View {
 
     init(request: PairingRequestInfo) {
         self.request = request
-        _session = State(initialValue: StepSession(["pair", "approve", request.id]))
+        _session = State(initialValue: StepSession(["pair", "approve", "--", request.id]))
     }
 
     var body: some View {
@@ -348,16 +348,22 @@ struct ApproveSheet: View {
                 Label("Approved.", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
                 Text("The new Mac now asks you to compare this vault fingerprint:")
                 CompareValue(value: fp)
-            } else {
+            } else if let step = session.pending, step.kind == "pairing-code", let code = step.value {
+                // The code the CLI computed from the request it is about to approve, not the one
+                // from the earlier list (review after M6: the request may have changed meanwhile).
                 Text("The new Mac shows a pairing code. Approve only if it is exactly this one:")
-                CompareValue(value: request.code)
-                if session.pending?.kind == "pairing-code" {
-                    HStack {
-                        Button("No, it differs", role: .destructive) { session.confirm(false) }
-                        Spacer()
-                        Button("Yes, approve") { session.confirm(true) }.keyboardShortcut(.defaultAction)
-                    }
+                CompareValue(value: code)
+                if code != request.code {
+                    Label("The request changed since the list was read. Compare carefully.", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
                 }
+                HStack {
+                    Button("No, it differs", role: .destructive) { session.confirm(false) }
+                    Spacer()
+                    Button("Yes, approve") { session.confirm(true) }.keyboardShortcut(.defaultAction)
+                }
+            } else if session.isRunning {
+                Text("Reading the request…").foregroundStyle(.secondary)
             }
             StepFooter(session: session)
         }

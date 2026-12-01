@@ -191,9 +191,10 @@ final class AppModel {
     }
 
     func generate(name: String, type: String, hosts: [String], alias: String) async -> String? {
-        var args = ["keygen", name, "--type", type]
+        var args = ["keygen", "--type", type]
         if !hosts.isEmpty { args += ["--hosts", hosts.joined(separator: ",")] }
         if !alias.isEmpty { args += ["--alias", alias] }
+        args += ["--", name]
         guard let out = await change(String(localized: "Generating \(name)…"), args) else { return nil }
         return String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -207,7 +208,7 @@ final class AppModel {
         if !name.isEmpty { args += ["--name", name] }
         if !hosts.isEmpty { args += ["--hosts", hosts.joined(separator: ",")] }
         if !alias.isEmpty { args += ["--alias", alias] }
-        args.append(path)
+        args += ["--", path]
         busy = String(localized: "Importing…")
         defer { busy = nil }
         do {
@@ -223,7 +224,7 @@ final class AppModel {
     }
 
     func export(name: String, to path: String, passphrase: String) async -> Bool {
-        await change(String(localized: "Exporting \(name)…"), ["export", name, "--out", path, "--passphrase-stdin"],
+        await change(String(localized: "Exporting \(name)…"), ["export", "--out", path, "--passphrase-stdin", "--", name],
                      stdin: Data((passphrase + "\n").utf8)) != nil
     }
 
@@ -233,16 +234,24 @@ final class AppModel {
     }
 
     func removeDevice(_ d: Device) async {
-        await change(String(localized: "Removing \(d.name)…"), ["device", "rm", d.id])
+        await change(String(localized: "Removing \(d.name)…"), ["device", "rm", "--", d.id])
+    }
+
+    /// Copies the verified public key (sshvault pubkey: unlocks the vault). The list is read
+    /// without unlocking and must not end up in authorized_keys (review after M6).
+    func copyVerifiedPublicKey(_ key: Key) async {
+        guard let out = await change(String(localized: "Reading the verified public key…"), ["pubkey", "--", key.name]) else { return }
+        copy(String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     func remove(name: String) async {
-        await change(String(localized: "Removing \(name)…"), ["rm", name])
+        await change(String(localized: "Removing \(name)…"), ["rm", "--", name])
     }
 
     func setHosts(name: String, hosts: [String], alias: String) async -> Bool {
-        var args = ["hosts", name, "--hosts", hosts.joined(separator: ",")]
+        var args = ["hosts", "--hosts", hosts.joined(separator: ",")]
         args += alias.isEmpty ? ["--no-alias"] : ["--alias", alias]
+        args += ["--", name]
         return await change(String(localized: "Saving hosts of \(name)…"), args) != nil
     }
 

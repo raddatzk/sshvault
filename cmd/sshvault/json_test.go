@@ -12,6 +12,7 @@ import (
 
 	"sshvault/internal/approve"
 	"sshvault/internal/control"
+	"sshvault/internal/i18n"
 	"sshvault/internal/vault"
 )
 
@@ -126,5 +127,17 @@ func TestStatusJSONHasSSHConfig(t *testing.T) {
 	st := statusJSON{SSHConfig: sshConfigJSON{File: "/x", Exists: true, Included: false}}
 	if s := mustJSON(t, st); !strings.Contains(s, `"ssh_config":{"file":"/x","exists":true,"included":false}`) {
 		t.Fatalf("ssh_config: %s", s)
+	}
+}
+
+// Review after M6: CLI dialogs name the requesting program and clean names from argv.
+func TestDialogNamesRequesterAndCleansNames(t *testing.T) {
+	t.Setenv("SSHVAULT_LANG", "en")
+	got := dialog(i18n.RemoveKey, "evil\nname‮")
+	if !strings.HasPrefix(got, "remove the key “evil?name?” from the vault (requested by ") {
+		t.Fatalf("dialog: %q", got)
+	}
+	if long := dialog(i18n.RemoveKey, strings.Repeat("x", 300)); strings.Count(long, "x") != 100 {
+		t.Fatalf("long names must be cut: %d x", strings.Count(long, "x"))
 	}
 }
