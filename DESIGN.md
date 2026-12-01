@@ -136,7 +136,7 @@ A key can be restricted to hosts and, for a second account on the same service, 
 ```bash
 sshvault keygen github      --hosts github.com
 sshvault keygen github-work --hosts github.com --alias github-work
-sshvault hosts prod '*.prod.example.com' db.example.com
+sshvault hosts prod --hosts '*.prod.example.com,db.example.com'   # also --add, --remove, --clear
 ```
 
 Three mechanisms use them:

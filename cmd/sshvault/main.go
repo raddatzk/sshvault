@@ -36,8 +36,8 @@ const usageText = `sshvault – SSH agent with an iCloud vault
       move an existing private OpenSSH key (ed25519, ECDSA, RSA) into the vault
   sshvault pubkey NAME
       print the verified public key (authorized_keys line); unlocks the vault
-  sshvault hosts NAME [HOST...] [--alias A] [--no-alias] [--clear]
-      show or set the hosts a key is restricted to; --alias for a second account (github-work)
+  sshvault hosts NAME [--hosts H,H] [--add H,H] [--remove H,H] [--alias A] [--no-alias] [--clear]
+      show or change the hosts a key is restricted to; --alias for a second account (github-work)
   sshvault ssh-config
       regenerate ~/.ssh/sshvault/config (also done automatically); Include it in ~/.ssh/config
   sshvault export NAME --out FILE [--no-passphrase]

@@ -46,9 +46,11 @@ Restrict keys to hosts, and use an alias for a second account on the same servic
 ```bash
 sshvault keygen github      --hosts github.com
 sshvault keygen github-work --hosts github.com --alias github-work
-sshvault hosts prod '*.prod.example.com' db.example.com   # change later; --clear removes the restriction
+sshvault hosts prod --add '*.prod.example.com'      # change later: --hosts replaces, --add/--remove edit, --clear lifts it
 sshvault list                                            # shows the hosts per key
 ```
+
+Host lists use the same syntax everywhere: `--hosts`, `--add` and `--remove` take comma-separated hosts (`'github.com,*.example.com'`; quote patterns with `*` so the shell leaves them alone).
 
 Then include the generated config once, at the very top of `~/.ssh/config`:
 
@@ -184,3 +186,7 @@ This removes the LaunchAgent, programs and symlinks. Vault, device key and state
   - "Unlock the SSH vault" only appears once after each lock.
 - **Without a paired Mac and without the recovery passphrase**, the vault is lost.
 - **Two Macs changing the vault at the same time** (keys, devices, rotation) can overwrite each other via iCloud. Before every rotation, sshvault makes a local backup (`Application Support/sshvault/backups`).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"unicode"
 
 	"sshvault/internal/sshconfig"
 	"sshvault/internal/vault"
@@ -19,14 +21,35 @@ func metaFlags(fs *flag.FlagSet) (*string, *string) {
 	return hosts, alias
 }
 
+// parseHosts reads a host list as given to --hosts, --add and --remove: separated by commas
+// and/or whitespace, e.g. "github.com,*.example.com" or "github.com, *.example.com".
 func parseHosts(s string) []string {
 	var out []string
-	for _, h := range strings.Split(s, ",") {
-		if h = strings.TrimSpace(h); h != "" {
+	for _, h := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		out = append(out, h)
+	}
+	return out
+}
+
+// editHosts applies --hosts (replace, if given), then --add and --remove to the current list.
+func editHosts(current, set []string, setGiven bool, add, remove []string) ([]string, error) {
+	out := append([]string(nil), current...)
+	if setGiven {
+		out = append([]string(nil), set...)
+	}
+	for _, h := range add {
+		if !slices.Contains(out, h) {
 			out = append(out, h)
 		}
 	}
-	return out
+	for _, h := range remove {
+		i := slices.Index(out, h)
+		if i < 0 {
+			return nil, fmt.Errorf("sshvault: host %q is not assigned", h)
+		}
+		out = slices.Delete(out, i, i+1)
+	}
+	return out, nil
 }
 
 func describeMeta(i vault.Info) string {
@@ -75,22 +98,39 @@ func refreshSSHConfig(e *env, u *vault.Unlocked) {
 
 const includeHint = "Use it from the top of ~/.ssh/config:  Include ~/.ssh/sshvault/config"
 
-// sshvault hosts NAME [HOST...] [--alias A] [--no-alias] [--clear]
+// sshvault hosts NAME [--hosts H,H] [--add H,H] [--remove H,H] [--alias A] [--no-alias] [--clear]
+// Same host-list syntax as keygen and import (--hosts, commas). Without options it shows the
+// current assignment.
 func cmdHosts(args []string) error {
 	fs := flag.NewFlagSet("hosts", flag.ExitOnError)
+	set := fs.String("hosts", "", "replace the hosts (comma-separated)")
+	add := fs.String("add", "", "add hosts (comma-separated)")
+	remove := fs.String("remove", "", "remove hosts (comma-separated)")
 	alias := fs.String("alias", "", "set the ssh_config alias")
 	noAlias := fs.Bool("no-alias", false, "remove the alias")
 	clearAll := fs.Bool("clear", false, "remove all hosts and the alias (key usable for any host)")
 	pos := parse(fs, args)
-	if len(pos) < 1 {
+	setGiven := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "hosts" {
+			setGiven = true
+		}
+	})
+	if len(pos) > 1 {
+		return fmt.Errorf("sshvault: give hosts with --hosts, --add or --remove (comma-separated), e.g. sshvault hosts %s --add %s", pos[0], strings.Join(pos[1:], ","))
+	}
+	if len(pos) != 1 {
 		usage()
 	}
-	name, hosts := pos[0], pos[1:]
+	name := pos[0]
+	change := setGiven || *add != "" || *remove != "" || *alias != "" || *noAlias || *clearAll
+	if *clearAll && (setGiven || *add != "" || *remove != "" || *alias != "") {
+		return errors.New("sshvault: --clear cannot be combined with other changes")
+	}
 	e, v, err := boundVault()
 	if err != nil {
 		return err
 	}
-	change := len(hosts) > 0 || *alias != "" || *noAlias || *clearAll
 	reason := fmt.Sprintf("show the hosts of the key “%s”", name)
 	if change {
 		reason = fmt.Sprintf("change the hosts of the key “%s”", name)
@@ -105,21 +145,19 @@ func cmdHosts(args []string) error {
 		return err
 	}
 	if change {
-		meta := vault.Meta{Hosts: info.Hosts, Alias: info.Alias}
-		if len(hosts) > 0 {
-			meta.Hosts = hosts
+		meta := vault.Meta{Alias: info.Alias}
+		if !*clearAll {
+			if meta.Hosts, err = editHosts(info.Hosts, parseHosts(*set), setGiven, parseHosts(*add), parseHosts(*remove)); err != nil {
+				return err
+			}
+		} else {
+			meta.Alias = ""
 		}
 		if *alias != "" {
 			meta.Alias = *alias
 		}
 		if *noAlias {
 			meta.Alias = ""
-		}
-		if *clearAll {
-			if len(hosts) > 0 || *alias != "" {
-				return errors.New("sshvault: --clear cannot be combined with hosts or --alias")
-			}
-			meta = vault.Meta{}
 		}
 		if info, err = u.SetMeta(name, meta); err != nil {
 			return err
