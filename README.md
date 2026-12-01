@@ -7,67 +7,17 @@ An SSH agent for macOS that keeps your SSH keys encrypted in iCloud Drive and as
 - **Keys bound to hosts.** A key can be restricted to hosts (`github.com`) and is then neither offered nor usable anywhere else. Aliases handle a second account on the same service.
 - **Several Macs, no lock-in.** Pair further Macs with a pairing code, recover with a recovery passphrase, export keys again whenever you want.
 
-Design, cryptography and threat model: [DESIGN.md](DESIGN.md).
-
-## How it works
-
-- A random **vault key** encrypts every SSH key (XChaCha20-Poly1305). The vault in `iCloud Drive/sshvault` only ever contains ciphertext, protected by an HMAC over a manifest.
-- Each Mac has a **device key in the Secure Enclave**. It wraps the vault key for that Mac; unwrapping requires Touch ID and is only possible on that Mac.
-- A **recovery passphrase** (generated, 150 bits) wraps the vault key a second time, for when no paired Mac is left.
-- The **agent** (`sshvault agent`) speaks the SSH agent protocol on a Unix socket. It only signs SSH logins, checks the target host via OpenSSH's `session-bind`, and asks for Touch ID through the small Swift helper `sshvault-se`.
-- Screen lock and sleep drop all approvals and the vault key from memory.
-
-## Requirements
-
-- Mac with Apple Silicon and Touch ID, iCloud Drive turned on
-- OpenSSH 8.9 or newer as SSH client (macOS ships a recent one)
-- To build: Command Line Tools (`xcode-select --install`) and Go (`brew install go`). Xcode itself is not needed.
-
-## Building
-
-```bash
-git clone https://github.com/<owner>/sshvault.git
-cd sshvault
-make build      # bin/sshvault and bin/sshvault-se
-```
-
-`make build` compiles the Go program `sshvault` (CLI and agent) and the Swift helper `sshvault-se` (Secure Enclave, Touch ID). Both are signed ad hoc with hardened runtime and no entitlements, so no other process can read the agent's memory. No Apple Developer account is needed. The helper must stay next to `sshvault`: it is only looked up there.
-
-Tests:
-
-```bash
-make test       # go vet, go test, swift test – no Secure Enclave or Touch ID needed
-make test-hw    # helper against the real Secure Enclave (no dialog)
-```
-
-Project layout:
-
-| Path | Contents |
-|---|---|
-| `cmd/sshvault/` | CLI commands |
-| `internal/agent/` | SSH agent protocol, `session-bind`, host filter |
-| `internal/server/` | Unix socket, peer credentials |
-| `internal/vault/` | vault format, crypto, pairing, recovery, rotation |
-| `internal/approve/` | Touch ID approval, cache, config, process chain, signing log |
-| `internal/sshconfig/` | generated `~/.ssh/sshvault/config` |
-| `internal/enclave/` | talks to the Swift helper |
-| `se/` | Swift helper `sshvault-se` |
-| `scripts/` | `install.sh`, `release.sh` |
-| `packaging/homebrew/` | Homebrew formula template |
-
-## Installing
+## Install and uninstall
 
 Use **one** of the two ways; both start the agent at login, and running both would start two agents on the same socket.
 
 ### With Homebrew
 
-Once a release is published in a tap (see [Publishing a release](#publishing-a-release)):
-
 ```bash
-brew install <owner>/tap/sshvault
+brew install raddatzk/tap/sshvault
 ```
 
-The formula builds from source (Go is pulled in as a build dependency). The agent is started with `brew services` after the setup below. Homebrew does not write into your home folder; create the socket symlink yourself:
+The formula builds from source (Go is pulled in as a build dependency). After the setup in [Getting started](#getting-started), the agent runs with `brew services start sshvault`. Homebrew does not write into your home folder, so create the socket symlink yourself:
 
 ```bash
 ln -sfn "$HOME/Library/Application Support/sshvault/agent.sock" ~/.ssh/sshvault.sock
@@ -76,16 +26,31 @@ ln -sfn "$HOME/Library/Application Support/sshvault/agent.sock" ~/.ssh/sshvault.
 ### From source
 
 ```bash
+git clone https://github.com/raddatzk/sshvault.git
+cd sshvault
 scripts/install.sh
 ```
 
-This builds, installs both programs to `~/Library/Application Support/sshvault/bin`, links `~/.local/bin/sshvault` and creates `~/.ssh/sshvault.sock` (a socket path without spaces, for `~/.ssh/config`). It loads the LaunchAgent `sshvault.agent` only once this Mac is bound to a vault, so run it again after the setup below. `scripts/install.sh status` shows what is installed; `scripts/install.sh uninstall` removes it again.
+This builds sshvault (see [Building](#building)), installs both programs to `~/Library/Application Support/sshvault/bin`, links `~/.local/bin/sshvault` and creates `~/.ssh/sshvault.sock` (a socket path without spaces, for `~/.ssh/config`). It loads the LaunchAgent `sshvault.agent` only once this Mac is bound to a vault, so run it again after `sshvault init`. `scripts/install.sh status` shows what is installed.
 
-`~/.ssh/config` is never changed by sshvault itself, except for the generated file `~/.ssh/sshvault/config` that you include yourself.
+### Uninstall
+
+```bash
+brew services stop sshvault && brew uninstall sshvault    # Homebrew
+scripts/install.sh uninstall                               # from source
+```
+
+This removes the programs, the agent and the symlinks. The vault, the device key and the local state stay, so a reinstall picks up where you left off. Remove the `Include` and `IdentityAgent` lines from `~/.ssh/config` yourself.
+
+## Requirements
+
+- Mac with Apple Silicon and Touch ID, iCloud Drive turned on
+- OpenSSH 8.9 or newer as SSH client (macOS ships a recent one)
+- To build (also for Homebrew): Command Line Tools (`xcode-select --install`); Go comes with Homebrew or `brew install go`. Xcode itself is not needed.
 
 ## Getting started
 
-### 1. Create the vault (first Mac)
+### 1. Create the vault
 
 ```bash
 sshvault init               # device key in the Secure Enclave, vault in iCloud Drive/sshvault
@@ -93,8 +58,6 @@ sshvault recovery setup     # recovery passphrase: write it down, type it back o
 ```
 
 Keep the recovery passphrase where you will find it in an emergency and nobody else does: paper in a safe, Apple Passwords, or both, but not only in the same iCloud account as the vault.
-
-On a second Mac, use `sshvault pair` instead of `init` (see [More Macs](#more-macs)).
 
 ### 2. Put keys into the vault
 
@@ -110,8 +73,8 @@ sshvault import ~/.ssh/id_ed25519 --name server --hosts 'server.example.com'
 ### 3. Start the agent
 
 ```bash
-scripts/install.sh          # from source: loads the LaunchAgent now that the Mac is bound
-brew services start sshvault   # or, with Homebrew
+brew services start sshvault   # Homebrew
+scripts/install.sh             # from source: loads the LaunchAgent now that the Mac is bound
 ```
 
 ### 4. Point SSH at sshvault
@@ -145,7 +108,7 @@ You get one dialog, *“sshvault-se” wants to unlock the SSH vault and use the
 
 - Every login shows a Touch ID dialog with program, key, user and target host. The first one after a lock also unlocks the vault ("unlock the SSH vault and …").
 - An approval is reused for 1 minute for the same key, host, remote user, program and app. Screen lock, screensaver, sleep and user switching drop all approvals and the vault key.
-- Settings in `~/Library/Application Support/sshvault/config` (local, not synced). After a change, restart the agent: `brew services restart sshvault`, or `launchctl kickstart -k gui/$(id -u)/sshvault.agent` with `install.sh`.
+- Settings in `~/Library/Application Support/sshvault/config` (local, not synced). After a change, restart the agent: `brew services restart sshvault`, or `launchctl kickstart -k gui/$(id -u)/sshvault.agent` when installed from source.
 
   ```
   approve-for 1m          # default, at most 15m
@@ -158,7 +121,7 @@ You get one dialog, *“sshvault-se” wants to unlock the SSH vault and use the
 
   If a host rule and a key rule both match, the shorter value wins.
 
-### Keys
+### Managing keys
 
 | Task | Command |
 |---|---|
@@ -197,7 +160,7 @@ sshvault hosts prod                                           # show
 |---|---|
 | Vault, binding, devices, recovery | `sshvault status` |
 | Every signature, export and refusal | `~/Library/Application Support/sshvault/sign.log` (JSON lines) |
-| Agent output | `~/Library/Logs/sshvault/agent.log` (install.sh) or `$(brew --prefix)/var/log/sshvault.log` (Homebrew) |
+| Agent output | `$(brew --prefix)/var/log/sshvault.log` (Homebrew) or `~/Library/Logs/sshvault/agent.log` (from source) |
 
 ### What sshvault refuses
 
@@ -206,9 +169,20 @@ sshvault hosts prod                                           # show
 - Keys restricted to other hosts.
 - Adding, removing or locking keys through `ssh-add`: keys are managed with the `sshvault` CLI only.
 
+### Migrating from Secretive
+
+Secretive keys live in the Secure Enclave and cannot be exported. For each service, generate a new key with `sshvault keygen --hosts …`, add it there, and remove the Secretive key later.
+
+With `Include ~/.ssh/sshvault/config` at the top of `~/.ssh/config`, hosts that have an sshvault key use sshvault, while everything else keeps using Secretive through `Host *`. Switch the `Host *` line once all hosts are moved. Hosts that should stay on Secretive explicitly get their own block before `Host *`:
+
+```
+Host old-server
+  IdentityAgent /Users/<you>/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh
+```
+
 ## More Macs
 
-On the new Mac (after installing):
+Install sshvault on the new Mac, then:
 
 ```bash
 sshvault pair               # shows a pairing code and waits
@@ -220,7 +194,7 @@ On a Mac that is already paired:
 sshvault pair approve       # shows the same code → compare, confirm, Touch ID
 ```
 
-The paired Mac then shows a vault fingerprint; confirm on the new Mac that it is the same. Only then does the new Mac bind itself. Start the agent there (step 3) and add the `Include` line (step 4). Keys, hosts and aliases come over iCloud; the generated ssh config is written as soon as the agent unlocks.
+The paired Mac then shows a vault fingerprint; confirm on the new Mac that it is the same. Only then does the new Mac bind itself. Then continue with [Getting started](#getting-started) from step 3: start the agent and add the `Include` line. Keys, hosts and aliases come over iCloud; the generated ssh config is written as soon as the agent unlocks.
 
 ## Recovery and lost Macs
 
@@ -231,17 +205,6 @@ The paired Mac then shows a vault fingerprint; confirm on the new Mac that it is
    - On every other Mac: `sshvault rebind` and compare the fingerprint.
    - Replace the SSH keys themselves: `keygen` new ones, add them at GitHub and on your servers, remove the old ones there.
 
-## Migrating from Secretive
-
-Secretive keys live in the Secure Enclave and cannot be exported. For each service, generate a new key with `sshvault keygen --hosts …`, add it there, and remove the Secretive key later.
-
-With `Include ~/.ssh/sshvault/config` at the top of `~/.ssh/config`, hosts that have an sshvault key use sshvault, while everything else keeps using Secretive through `Host *`. Switch the `Host *` line once all hosts are moved. Hosts that should stay on Secretive explicitly get their own block before `Host *`:
-
-```
-Host old-server
-  IdentityAgent /Users/<you>/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh
-```
-
 ## Command reference
 
 | Command | Purpose |
@@ -250,7 +213,7 @@ Host old-server
 | `sshvault pair` / `sshvault pair approve [ID]` | join an existing vault / approve a new Mac |
 | `sshvault recovery setup [--replace]` | create the recovery passphrase |
 | `sshvault recover` | join with the recovery passphrase |
-| `sshvault keygen`, `import`, `pubkey`, `export`, `rm`, `list`, `verify` | manage keys (see [Keys](#keys)) |
+| `sshvault keygen`, `import`, `pubkey`, `export`, `rm`, `list`, `verify` | manage keys (see [Managing keys](#managing-keys)) |
 | `sshvault hosts NAME …` | hosts and alias of a key |
 | `sshvault ssh-config` | regenerate `~/.ssh/sshvault/config` |
 | `sshvault status` | vault, binding, devices, recovery |
@@ -266,35 +229,60 @@ Host old-server
 | Path | Contents |
 |---|---|
 | `~/Library/Mobile Documents/com~apple~CloudDocs/sshvault/` | the vault (iCloud Drive): `manifest.json`, `keys/`, `pairing/` |
-| `~/Library/Application Support/sshvault/` | local: `device.key` (Secure Enclave blob), `device.json`, `state.json`, `config`, `sign.log`, `agent.sock`, `backups/`, `bin/` (install.sh) |
+| `~/Library/Application Support/sshvault/` | local: `device.key` (Secure Enclave blob), `device.json`, `state.json`, `config`, `sign.log`, `agent.sock`, `backups/`, `bin/` (from source) |
 | `~/.ssh/sshvault/config`, `~/.ssh/sshvault/*.pub` | generated ssh config and public keys |
 | `~/.ssh/sshvault.sock` | symlink to the agent socket |
-| `~/Library/LaunchAgents/sshvault.agent.plist` | LaunchAgent (install.sh) |
+| `~/Library/LaunchAgents/sshvault.agent.plist` | LaunchAgent (from source) |
 
 Environment variables for testing and special setups: `SSHVAULT_HOME` (local folder), `SSHVAULT_VAULT` (vault folder), `SSHVAULT_DEVICE_NAME` (name of a new device), `SSHVAULT_SE` (helper path, tests only).
 
+## How it works
+
+- A random **vault key** encrypts every SSH key (XChaCha20-Poly1305). The vault in `iCloud Drive/sshvault` only ever contains ciphertext, protected by an HMAC over a manifest.
+- Each Mac has a **device key in the Secure Enclave**. It wraps the vault key for that Mac; unwrapping requires Touch ID and is only possible on that Mac.
+- A **recovery passphrase** (generated, 150 bits) wraps the vault key a second time, for when no paired Mac is left.
+- The **agent** (`sshvault agent`) speaks the SSH agent protocol on a Unix socket. It only signs SSH logins, checks the target host via OpenSSH's `session-bind`, and asks for Touch ID through the small Swift helper `sshvault-se`.
+- Screen lock and sleep drop all approvals and the vault key from memory.
+
+Details, cryptography and the threat model: [DESIGN.md](DESIGN.md).
+
+## Building
+
+```bash
+make build      # bin/sshvault and bin/sshvault-se
+make test       # go vet, go test, swift test – no Secure Enclave or Touch ID needed
+make test-hw    # helper against the real Secure Enclave (no dialog)
+```
+
+`make build` compiles the Go program `sshvault` (CLI and agent) and the Swift helper `sshvault-se` (Secure Enclave, Touch ID). Both are signed ad hoc with hardened runtime and no entitlements, so no other process can read the agent's memory. No Apple Developer account is needed. The helper must stay next to `sshvault`: it is only looked up there.
+
+| Path | Contents |
+|---|---|
+| `cmd/sshvault/` | CLI commands |
+| `internal/agent/` | SSH agent protocol, `session-bind`, host filter |
+| `internal/server/` | Unix socket, peer credentials |
+| `internal/vault/` | vault format, crypto, pairing, recovery, rotation |
+| `internal/approve/` | Touch ID approval, cache, config, process chain, signing log |
+| `internal/sshconfig/` | generated `~/.ssh/sshvault/config` |
+| `internal/enclave/` | talks to the Swift helper |
+| `se/` | Swift helper `sshvault-se` |
+| `scripts/` | `install.sh`, `release.sh` |
+| `packaging/homebrew/` | Homebrew formula template |
+
 ## Publishing a release
 
-1. Push sshvault to GitHub (e.g. `github.com/<owner>/sshvault`), then tag and push a release:
+1. Tag and push a release of `github.com/raddatzk/sshvault`:
    ```bash
    git tag -s v0.1.0 -m "sshvault 0.1.0" && git push origin main v0.1.0
    ```
-2. Create a tap repository named `homebrew-tap` (`github.com/<owner>/homebrew-tap`) and clone it next to sshvault.
+2. Clone the tap repository `github.com/raddatzk/homebrew-tap` next to sshvault.
 3. Render the formula from `packaging/homebrew/sshvault.rb.tmpl` with the checksum of GitHub's tag archive:
    ```bash
    scripts/release.sh v0.1.0 ../homebrew-tap
    ```
-4. Commit and push `Formula/sshvault.rb` in the tap. Users then install with `brew install <owner>/tap/sshvault`.
+4. Commit and push `Formula/sshvault.rb` in the tap. Users then install with `brew install raddatzk/tap/sshvault`.
 
 The formula builds both programs, signs them ad hoc with hardened runtime, installs them side by side in `libexec`, and defines `brew services` for the agent. It does not touch `$HOME`; its caveats list the setup steps.
-
-## Uninstalling
-
-```bash
-scripts/install.sh uninstall      # or: brew services stop sshvault && brew uninstall sshvault
-```
-
-This removes the programs, the LaunchAgent and the symlinks. The vault, the device key and the local state stay. Remove the `Include` and `IdentityAgent` lines from `~/.ssh/config` yourself.
 
 ## Security notes
 
