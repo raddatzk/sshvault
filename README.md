@@ -230,6 +230,7 @@ The paired Mac then shows a vault fingerprint; confirm on the new Mac that it is
 | `sshvault status [--json]` | vault, binding, devices, recovery, agent state |
 | `sshvault log [-n N] [--json]` | signature log |
 | `sshvault lock` | drop approvals and the vault key in the running agent |
+| `sshvault config [--json] [--set-json]` | approval settings: show, or replace with JSON from stdin |
 | `sshvault device rm NAME\|ID` | remove another Mac |
 | `sshvault rotate` / `sshvault rebind` | new vault key / confirm it on other Macs |
 | `sshvault agent [--socket PATH] [--control PATH] [-v]` | run the agent (normally via LaunchAgent or `brew services`) |
@@ -278,9 +279,20 @@ make test-hw    # helper against the real Secure Enclave (no dialog)
 | `internal/approve/` | Touch ID approval, cache, config, process chain, signing log |
 | `internal/sshconfig/` | generated `~/.ssh/sshvault/config` |
 | `internal/enclave/` | talks to the Swift helper |
+| `internal/control/` | control socket between agent and app |
 | `se/` | Swift helper `sshvault-se` |
+| `app/` | macOS app `sshvault.app` (in development, M6): keys, hosts, activity, settings |
 | `scripts/` | `install.sh`, `release.sh` |
 | `packaging/homebrew/` | Homebrew formula template |
+
+### The app (in development)
+
+```bash
+app/build.sh                                       # build/sshvault.app, signed with "Apple Development"
+IDENTITY="Developer ID Application" app/build.sh   # for distribution
+```
+
+The app bundles the CLI and the helper and does everything through them: it reads `sshvault list/status/log/config --json`, follows the agent's control socket for the live state, and runs the CLI for every change (passphrases go over a pipe with `--passphrase-stdin`). It needs an Apple Developer team; provisioning profiles go to `app/profiles/` (see the comment in `app/build.sh`). The icon is drawn by `swift app/icon/make-icon.swift`.
 
 ## Publishing a release
 

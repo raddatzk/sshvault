@@ -47,6 +47,10 @@ mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Helpers"
 vtool -set-build-version macos 14.0 "$(xcrun --show-sdk-version)" -replace \
   -output "$OUT/Contents/MacOS/sshvault" "$REPO/app/.build/release/SSHVaultApp" 2>/dev/null
 /bin/cp -f "$REPO/bin/sshvault" "$OUT/Contents/Helpers/sshvault"
+# Icon (app/icon/make-icon.swift) for the app and the helper app: the helper's Touch ID dialog shows it.
+mkdir -p "$OUT/Contents/Resources" "$OUT/$HELPER_APP/Contents/Resources"
+/bin/cp -f "$REPO/app/icon/AppIcon.icns" "$OUT/Contents/Resources/AppIcon.icns"
+/bin/cp -f "$REPO/app/icon/AppIcon.icns" "$OUT/$HELPER_APP/Contents/Resources/AppIcon.icns"
 mkdir -p "$OUT/$HELPER_APP/Contents/MacOS"
 /bin/cp -f "$REPO/bin/sshvault-se" "$OUT/$HELPER_APP/Contents/MacOS/sshvault-se"
 # CFBundleName is what the Touch ID dialog shows; LSUIElement keeps it out of the Dock.
@@ -57,6 +61,7 @@ cat > "$OUT/$HELPER_APP/Contents/Info.plist" <<EOF
 <dict>
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID.se</string>
   <key>CFBundleName</key><string>sshvault</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleDisplayName</key><string>sshvault</string>
   <key>CFBundleExecutable</key><string>sshvault-se</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -74,6 +79,7 @@ cat > "$OUT/Contents/Info.plist" <<EOF
 <dict>
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
   <key>CFBundleName</key><string>sshvault</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleDisplayName</key><string>sshvault</string>
   <key>CFBundleExecutable</key><string>sshvault</string>
   <key>CFBundlePackageType</key><string>APPL</string>
