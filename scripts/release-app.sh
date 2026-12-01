@@ -60,11 +60,11 @@ say "notarize (this takes a minute or two)"
 /bin/rm -f "${ZIP:?}"
 ditto -c -k --keepParent "$APP" "$ZIP"
 result=$(xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json)
-status=$(print -r -- "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')
+nstatus=$(print -r -- "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')
 id=$(print -r -- "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))')
-if [[ "$status" != "Accepted" ]]; then
+if [[ "$nstatus" != "Accepted" ]]; then
   xcrun notarytool log "$id" --keychain-profile "$NOTARY_PROFILE" >&2 || true
-  die "notarization $status (id $id)"
+  die "notarization $nstatus (id $id)"
 fi
 
 say "staple and package"
