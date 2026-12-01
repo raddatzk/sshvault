@@ -1,0 +1,6 @@
+.build/
+.swiftpm/
+/se/.build/
+*.xcodeproj/
+.DS_Store
+/spike-out/
