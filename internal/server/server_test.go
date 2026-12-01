@@ -21,7 +21,7 @@ import (
 	"sshvault/internal/agent"
 )
 
-// authData baut eine minimale publickey-Anmeldung (RFC 4252 §7), wie sie der Agent signiert.
+// authData builds a minimal publickey user authentication (RFC 4252 §7), as the agent signs it.
 func authData(key ssh.PublicKey) []byte {
 	return ssh.Marshal(struct {
 		SessionID []byte
@@ -37,7 +37,7 @@ func authData(key ssh.PublicKey) []byte {
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-// Unix-Socket-Pfade sind auf macOS auf 104 Byte begrenzt; t.TempDir() ist dafür zu lang.
+// Unix socket paths are limited to 104 bytes on macOS; t.TempDir() is too long for that.
 func shortDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "sv")
@@ -80,7 +80,7 @@ func signer(t *testing.T, rsaKey bool) ssh.Signer {
 	return s
 }
 
-// startAgent startet einen Server mit den Schlüsseln und liefert den Socket-Pfad.
+// startAgent starts a server with the keys and returns the socket path.
 func startAgent(t *testing.T, srv *Server, signers ...ssh.Signer) string {
 	t.Helper()
 	keys := agent.NewMemoryKeys()
@@ -129,10 +129,10 @@ func TestListenCreatesPrivateDirAndSocket(t *testing.T) {
 	defer l.Close()
 
 	if m := mode(t, dir); m.Perm() != 0o700 || !m.IsDir() {
-		t.Errorf("Ordner %v, erwartet drwx------", m)
+		t.Errorf("directory %v, want drwx------", m)
 	}
 	if m := mode(t, path); m.Perm() != 0o600 || m&os.ModeSocket == 0 {
-		t.Errorf("Socket %v, erwartet srw-------", m)
+		t.Errorf("socket %v, want srw-------", m)
 	}
 }
 
@@ -147,18 +147,18 @@ func TestListenTightensExistingDir(t *testing.T) {
 	}
 	defer l.Close()
 	if m := mode(t, dir); m.Perm() != 0o700 {
-		t.Errorf("Ordner %v, erwartet 0700", m.Perm())
+		t.Errorf("directory %v, want 0700", m.Perm())
 	}
 }
 
 func TestListenRejectsTooLongPath(t *testing.T) {
 	dir := filepath.Join(shortDir(t), strings.Repeat("d", 100))
 	_, err := Listen(filepath.Join(dir, "agent.sock"))
-	if err == nil || !strings.Contains(err.Error(), "zu lang") {
-		t.Fatalf("erwartet verständlichen Fehler, bekam %v", err)
+	if err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Fatalf("want an understandable error, got %v", err)
 	}
 	if _, err := os.Stat(dir); err == nil {
-		t.Error("Ordner sollte bei zu langem Pfad gar nicht angelegt werden")
+		t.Error("directory should not be created at all when the path is too long")
 	}
 }
 
@@ -169,11 +169,11 @@ func TestListenReplacesStaleSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	old.SetUnlinkOnClose(false)
-	old.Close() // Socket-Datei bleibt liegen, niemand lauscht: wie nach einem Absturz
+	old.Close() // socket file stays behind, nobody listening: like after a crash
 
 	l, err := Listen(path)
 	if err != nil {
-		t.Fatalf("verwaister Socket sollte ersetzt werden: %v", err)
+		t.Fatalf("stale socket should be replaced: %v", err)
 	}
 	l.Close()
 }
@@ -186,7 +186,7 @@ func TestListenRefusesRunningAgent(t *testing.T) {
 	}
 	defer l.Close()
 	if _, err := Listen(path); !errors.Is(err, ErrAlreadyRunning) {
-		t.Fatalf("zweiter Start: %v, erwartet ErrAlreadyRunning", err)
+		t.Fatalf("second start: %v, want ErrAlreadyRunning", err)
 	}
 }
 
@@ -196,10 +196,10 @@ func TestListenRefusesNonSocketFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Listen(path); err == nil {
-		t.Fatal("normale Datei am Socket-Pfad darf nicht ersetzt werden")
+		t.Fatal("a regular file at the socket path must not be replaced")
 	}
 	if b, _ := os.ReadFile(path); string(b) != "keep me" {
-		t.Fatal("Datei wurde verändert")
+		t.Fatal("file was changed")
 	}
 }
 
@@ -219,7 +219,7 @@ func TestServeReportsRealPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	if seen.UID != os.Getuid() || seen.PID != os.Getpid() {
-		t.Errorf("Peer %+v, erwartet UID %d PID %d", seen, os.Getuid(), os.Getpid())
+		t.Errorf("peer %+v, want UID %d PID %d", seen, os.Getuid(), os.Getpid())
 	}
 }
 
@@ -232,7 +232,7 @@ func TestServeRejectsForeignUID(t *testing.T) {
 	client, conn := dialAgent(t, path)
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
 	if keys, err := client.List(); err == nil {
-		t.Fatalf("fremde UID bekam %d Schlüssel", len(keys))
+		t.Fatalf("foreign UID got %d keys", len(keys))
 	}
 }
 
@@ -242,19 +242,19 @@ func TestServeRefusesAddOverProtocol(t *testing.T) {
 
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	if err := client.Add(sshagent.AddedKey{PrivateKey: priv}); err == nil {
-		t.Fatal("ADD_IDENTITY muss abgelehnt werden")
+		t.Fatal("ADD_IDENTITY must be refused")
 	}
 	if err := client.RemoveAll(); err == nil {
-		t.Fatal("REMOVE_ALL_IDENTITIES muss abgelehnt werden")
+		t.Fatal("REMOVE_ALL_IDENTITIES must be refused")
 	}
 	keys, err := client.List()
 	if err != nil || len(keys) != 1 {
-		t.Fatalf("List nach abgelehnten Änderungen: %d Schlüssel, %v", len(keys), err)
+		t.Fatalf("List after refused changes: %d keys, %v", len(keys), err)
 	}
 }
 
-// TestSSHLoginThroughAgent: echter SSH-Handshake gegen einen x/crypto/ssh-Testserver,
-// Client-Authentisierung über den Agent-Socket (wie ssh mit IdentityAgent).
+// TestSSHLoginThroughAgent: real SSH handshake against an x/crypto/ssh test server,
+// client authentication through the agent socket (like ssh with IdentityAgent).
 func TestSSHLoginThroughAgent(t *testing.T) {
 	ed, rsaKey, other := signer(t, false), signer(t, true), signer(t, false)
 	path := startAgent(t, &Server{}, ed, rsaKey)
@@ -266,7 +266,7 @@ func TestSSHLoginThroughAgent(t *testing.T) {
 	}{
 		{"ed25519", ed.PublicKey(), true},
 		{"rsa-sha2", rsaKey.PublicKey(), true},
-		{"unbekannter Schlüssel", other.PublicKey(), false},
+		{"unknown key", other.PublicKey(), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			addr, _, _ := sshTestServer(t, tc.authorized)
@@ -278,7 +278,7 @@ func TestSSHLoginThroughAgent(t *testing.T) {
 				Timeout:         5 * time.Second,
 			})
 			if tc.wantOK != (err == nil) {
-				t.Fatalf("Login: %v, erwartet Erfolg=%v", err, tc.wantOK)
+				t.Fatalf("login: %v, want success=%v", err, tc.wantOK)
 			}
 			if err == nil {
 				conn.Close()
@@ -287,9 +287,9 @@ func TestSSHLoginThroughAgent(t *testing.T) {
 	}
 }
 
-// sshTestServer akzeptiert genau einen Schlüssel. RSA nur mit rsa-sha2-*, nicht mit SHA-1:
-// ein erfolgreicher RSA-Login belegt damit, dass der Agent die Hash-Flags beachtet.
-// Liefert Adresse, Host-Key und einen Kanal, der jede erfolgreiche Anmeldung meldet.
+// sshTestServer accepts exactly one key. RSA only with rsa-sha2-*, not with SHA-1:
+// a successful RSA login thus proves that the agent honours the hash flags.
+// Returns address, host key and a channel reporting every successful login.
 func sshTestServer(t *testing.T, authorized ssh.PublicKey) (string, ssh.PublicKey, chan string) {
 	t.Helper()
 	logins := make(chan string, 4)
@@ -308,7 +308,7 @@ func sshTestServer(t *testing.T, authorized ssh.PublicKey) (string, ssh.PublicKe
 			if string(key.Marshal()) == string(authorized.Marshal()) {
 				return nil, nil
 			}
-			return nil, errors.New("nicht autorisiert")
+			return nil, errors.New("not authorized")
 		},
 	}
 	cfg.AddHostKey(hostKey)
@@ -341,13 +341,13 @@ func sshTestServer(t *testing.T, authorized ssh.PublicKey) (string, ssh.PublicKe
 	return l.Addr().String(), hostKey.PublicKey(), logins
 }
 
-// TestOpenSSHClientThroughAgent: der echte ssh-Client (mit session-bind) meldet sich über
-// den Agent-Socket an. Belegt, dass OpenSSHs session-bind und Anmeldedaten die Prüfung
-// bestehen und der Zielhost bei der Freigabe ankommt.
+// TestOpenSSHClientThroughAgent: the real ssh client (with session-bind) logs in through
+// the agent socket. Proves that OpenSSH's session-bind and login data pass the checks
+// and that the target host reaches the approval.
 func TestOpenSSHClientThroughAgent(t *testing.T) {
 	sshPath, err := exec.LookPath("ssh")
 	if err != nil {
-		t.Skip("kein ssh im PATH")
+		t.Skip("no ssh in PATH")
 	}
 	key := signer(t, false)
 	var seen []agent.Request
@@ -369,23 +369,23 @@ func TestOpenSSHClientThroughAgent(t *testing.T) {
 		"-o", "IdentityAgent="+sock, "-o", "IdentitiesOnly=yes", "-o", "IdentityFile="+pubFile,
 		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
 		"-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-p", port, "git@"+host, "true")
-	out, _ := cmd.CombinedOutput() // Kanal wird abgelehnt, Exit-Code egal; zählt ist die Anmeldung
+	out, _ := cmd.CombinedOutput() // channel is rejected, exit code irrelevant; what counts is the login
 
 	select {
 	case user := <-logins:
 		if user != "git" {
-			t.Fatalf("Anmeldung als %q", user)
+			t.Fatalf("logged in as %q", user)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatalf("keine Anmeldung über den Agent; ssh sagt:\n%s", out)
+		t.Fatalf("no login through the agent; ssh says:\n%s", out)
 	}
 	if len(seen) != 1 {
-		t.Fatalf("%d Freigaben, erwartet 1", len(seen))
+		t.Fatalf("%d approvals, want 1", len(seen))
 	}
 	if seen[0].HostKey == nil || string(seen[0].HostKey.Marshal()) != string(hostKey.Marshal()) {
-		t.Fatal("Zielhost aus session-bind kam nicht bei der Freigabe an")
+		t.Fatal("target host from session-bind did not reach the approval")
 	}
 	if seen[0].User != "git" {
-		t.Errorf("Benutzer %q", seen[0].User)
+		t.Errorf("user %q", seen[0].User)
 	}
 }

@@ -1,0 +1,123 @@
+# sshvault – Guide
+
+SSH keys encrypted in iCloud Drive, every use approved with Touch ID. Background, cryptography and threat model: [DESIGN.md](DESIGN.md).
+
+## Requirements
+
+- Mac with Apple Silicon and Touch ID, iCloud Drive turned on
+- Command Line Tools: `xcode-select --install`
+- Go: `brew install go`
+
+## First Mac: new vault
+
+```bash
+git clone <repo> && cd sshvault
+scripts/install.sh            # builds and installs to ~/Library/Application Support/sshvault/bin
+sshvault init                 # device key in the Secure Enclave, vault in iCloud Drive/sshvault
+sshvault recovery setup       # recovery passphrase: write it down, type it back once
+```
+
+Put keys into the vault, newly generated (recommended) or existing:
+
+```bash
+sshvault keygen github | pbcopy            # add the public key on GitHub
+sshvault import ~/.ssh/id_ed25519 --name server
+```
+
+A key generated with `keygen` never exists as a file. Delete imported original files under `~/.ssh` once everything runs through sshvault.
+
+Set up the agent and switch SSH over:
+
+```bash
+scripts/install.sh            # now with LaunchAgent (starts at every login)
+```
+
+In `~/.ssh/config`, replace the `IdentityAgent` line under `Host *`:
+
+```
+Host *
+  IdentityAgent ~/.ssh/sshvault.sock
+```
+
+Check:
+
+```bash
+ssh -T git@github.com
+```
+
+Once, you will see `“sshvault-se” wants to unlock the SSH vault and use the key “github” for git@github.com from ssh (…)`, followed by a notification.
+
+## Additional Mac: pairing
+
+On the new Mac:
+
+```bash
+scripts/install.sh
+sshvault pair                 # shows a pairing code and waits
+```
+
+On a Mac that is already paired:
+
+```bash
+sshvault pair approve         # shows the same pairing code → compare, confirm, Touch ID
+```
+
+The old Mac then shows a vault fingerprint. You confirm it on the new Mac; only then does it bind itself. Afterwards run `scripts/install.sh` again on the new Mac and adjust `~/.ssh/config` as above.
+
+## Everyday use
+
+- **Approval:** Every login shows program, key and target host. An approval is valid for 1 minute for the same combination of key, host, user and program. Screen lock and sleep discard all approvals and lock the vault.
+- **Settings** in `~/Library/Application Support/sshvault/config`, effective after restarting the agent (`launchctl kickstart -k gui/$(id -u)/sshvault.agent`):
+
+  ```
+  approve-for 1m          # default, at most 15m
+  notify yes
+  host github.com
+    approve-for 5m
+  key prod
+    approve-for 0         # ask every time
+  ```
+
+- **Inspecting:**
+  - `sshvault status`: vault, devices, recovery
+  - `sshvault list`: keys
+  - `~/Library/Application Support/sshvault/sign.log`: every signature, including denied ones
+  - `~/Library/Logs/sshvault/agent.log`: agent output
+- **SSH logins only:** sshvault refuses commit and file signatures (`git commit -S`, `ssh-keygen -Y sign`). Commit signing keeps running through `git_signing` in the macOS agent as before.
+- **Agent forwarding** (`ssh -A`) is refused.
+
+## Mac lost or reinstalled
+
+1. **No other Mac available:** Install on the new Mac and run `sshvault recover` with the recovery passphrase.
+2. **Remove the lost Mac**, from another Mac: `sshvault status` shows the devices, then `sshvault device rm "Name"` (use the ID if the name is ambiguous).
+3. **If the lost Mac knew the vault key** (it was unlocked or stolen):
+   - Run `sshvault rotate`. This creates a new vault key and a **new** recovery passphrase; destroy the old paper.
+   - Run `sshvault rebind` on all other Macs and compare the fingerprint.
+   - Replace the SSH keys themselves: generate new ones with `keygen`, add them on GitHub and on the servers, and remove the old ones there.
+
+## Migrating from Secretive
+
+Secretive keys live in the Secure Enclave and cannot be exported. So for each service, generate a new key with `sshvault keygen`, add it, and remove the Secretive key there later.
+
+Hosts that have not been switched over yet can keep using Secretive for the time being. Add dedicated `Host` blocks **before** `Host *`:
+
+```
+Host old-server
+  IdentityAgent /Users/<you>/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh
+```
+
+## Uninstalling
+
+```bash
+scripts/install.sh uninstall
+```
+
+This removes the LaunchAgent, programs and symlinks. Vault, device key and state remain. You restore the `IdentityAgent` line in `~/.ssh/config` yourself.
+
+## Limitations
+
+- **Malicious code running as your user** can show a Touch ID dialog with believable text. If you confirm it while unlocking, it has the vault key and thus all keys. This cannot be prevented without a hardware key or an Apple Developer account (DESIGN.md, threat model).
+  - So watch out for dialogs you did not trigger yourself.
+  - "Unlock the SSH vault" only appears once after each lock.
+- **Without a paired Mac and without the recovery passphrase**, the vault is lost.
+- **Two Macs changing the vault at the same time** (keys, devices, rotation) can overwrite each other via iCloud. Before every rotation, sshvault makes a local backup (`Application Support/sshvault/backups`).

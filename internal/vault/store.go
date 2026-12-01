@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 )
 
-// readFile liest eine Tresor-Datei. Hat iCloud sie ausgelagert („Mac-Speicher optimieren“),
-// liegt statt ihrer ein Platzhalter .<name>.icloud daneben; das meldet ErrEvicted.
+// readFile reads a vault file. If iCloud has evicted it (“Optimize Mac Storage”), a
+// placeholder .<name>.icloud sits next to it instead; this reports ErrEvicted.
 func readFile(path string) ([]byte, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -23,8 +23,8 @@ func readFile(path string) ([]byte, error) {
 	return raw, err
 }
 
-// writeFileAtomic schreibt über eine temporäre Datei im selben Ordner und benennt um,
-// damit iCloud und andere Leser nie eine halbe Datei sehen.
+// writeFileAtomic writes via a temporary file in the same directory and renames it,
+// so that iCloud and other readers never see a partial file.
 func writeFileAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -53,8 +53,8 @@ func writeFileAtomic(path string, data []byte) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// decodeStrict lehnt unbekannte Felder und angehängte Daten ab: alles in der Datei
-// muss vom MAC bzw. Hash erfasst sein.
+// decodeStrict rejects unknown fields and trailing data: everything in the file
+// must be covered by the MAC or hash.
 func decodeStrict(raw []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -62,7 +62,7 @@ func decodeStrict(raw []byte, v any) error {
 		return err
 	}
 	if dec.More() {
-		return errors.New("Daten nach dem JSON-Objekt")
+		return errors.New("data after the JSON object")
 	}
 	return nil
 }

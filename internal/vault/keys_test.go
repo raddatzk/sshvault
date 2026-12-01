@@ -16,7 +16,7 @@ func TestKeysForAgent(t *testing.T) {
 	keys := genKeys(t)
 	gh := f.importKey("github", keys["ed25519"])
 	f.importKey("server", keys["rsa"])
-	k := NewKeys(f.vault, "den Tresor für SSH entsperren")
+	k := NewKeys(f.vault, "unlock the vault for SSH")
 	before := f.enclave.unwraps
 
 	list, err := k.List()
@@ -28,7 +28,7 @@ func TestKeysForAgent(t *testing.T) {
 		t.Fatalf("Lookup: %+v, %v", entry, err)
 	}
 	if f.enclave.unwraps != before {
-		t.Fatal("List und Lookup dürfen nicht entsperren")
+		t.Fatal("List and Lookup must not unlock")
 	}
 
 	for i := 0; i < 2; i++ {
@@ -38,12 +38,12 @@ func TestKeysForAgent(t *testing.T) {
 		}
 		sig, err := signer.Sign(rand.Reader, []byte("x"))
 		if err != nil || gh.PublicKey.Verify([]byte("x"), sig) != nil {
-			t.Fatalf("Signatur: %v", err)
+			t.Fatalf("signature: %v", err)
 		}
 		release()
 	}
 	if got := f.enclave.unwraps - before; got != 1 {
-		t.Fatalf("Vault Key %d-mal entpackt, erwartet 1 (danach aus dem Speicher)", got)
+		t.Fatalf("vault key unwrapped %d times, expected 1 (from memory afterwards)", got)
 	}
 
 	k.Lock()
@@ -51,12 +51,12 @@ func TestKeysForAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := f.enclave.unwraps - before; got != 2 {
-		t.Fatalf("nach Lock: %d-mal entpackt, erwartet erneutes Entpacken", got)
+		t.Fatalf("after Lock: unwrapped %d times, expected another unwrap", got)
 	}
 }
 
-// Review-Befund 2: Lookup stammt aus unauthentisierten Daten. Zeigt ein gefälschter Eintrag
-// auf eine andere ID, darf nicht mit dem falschen Schlüssel signiert werden.
+// Review finding 2: Lookup stems from unauthenticated data. If a forged entry points to a
+// different ID, the wrong key must not be used for signing.
 func TestKeysSignerRefusesOtherKeyThanRequested(t *testing.T) {
 	f := newFixture(t)
 	keys := genKeys(t)
@@ -67,14 +67,14 @@ func TestKeysSignerRefusesOtherKeyThanRequested(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry.ID = prod.ID // wie nach einem untergeschobenen, später zurückgetauschten Manifest
+	entry.ID = prod.ID // as after a substituted manifest that was later swapped back
 	if _, _, err := k.Signer(entry); !errors.Is(err, ErrTampered) {
-		t.Fatalf("Signer mit fremder ID: %v, erwartet ErrTampered", err)
+		t.Fatalf("Signer with foreign ID: %v, expected ErrTampered", err)
 	}
 }
 
-// Nach dem Entsperren kommt die Liste aus dem geprüften Manifest: Eingeschleuste Einträge
-// erscheinen nicht mehr in ssh-add -L.
+// After unlocking, the list comes from the verified manifest: injected entries no longer
+// appear in ssh-add -L.
 func TestKeysListVerifiedAfterUnlock(t *testing.T) {
 	f := newFixture(t)
 	gh := f.importKey("github", genKeys(t)["ed25519"])
@@ -87,46 +87,46 @@ func TestKeysListVerifiedAfterUnlock(t *testing.T) {
 		m["entries"].(map[string]any)["00000000-0000-4000-8000-000000000000"] = "00"
 	})
 	if _, err := k.List(); !errors.Is(err, ErrTampered) {
-		t.Fatalf("List nach Manipulation: %v, erwartet ErrTampered", err)
+		t.Fatalf("List after tampering: %v, expected ErrTampered", err)
 	}
 }
 
 func TestKeysUnlockWithReason(t *testing.T) {
 	f := newFixture(t)
 	gh := f.importKey("github", genKeys(t)["ed25519"])
-	k := NewKeys(f.vault, "Standardtext")
+	k := NewKeys(f.vault, "default text")
 	if k.Unlocked() {
-		t.Fatal("frisch gesperrt erwartet")
+		t.Fatal("expected freshly locked")
 	}
 	before := f.enclave.unwraps
-	if err := k.Unlock("für git den Schlüssel „github“ verwenden"); err != nil {
+	if err := k.Unlock("use the key “github” for git"); err != nil {
 		t.Fatal(err)
 	}
-	if err := k.Unlock("nochmal"); err != nil || !k.Unlocked() {
-		t.Fatal("zweites Unlock darf nicht erneut entpacken")
+	if err := k.Unlock("again"); err != nil || !k.Unlocked() {
+		t.Fatal("second Unlock must not unwrap again")
 	}
 	entry, _ := k.Lookup(gh.PublicKey)
 	if _, _, err := k.Signer(entry); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.enclave.unwraps - before; got != 1 {
-		t.Fatalf("%d-mal entpackt, erwartet 1", got)
+		t.Fatalf("unwrapped %d times, expected 1", got)
 	}
-	if f.enclave.lastReason != "für git den Schlüssel „github“ verwenden" {
-		t.Fatalf("Secure Enclave bekam %q", f.enclave.lastReason)
+	if f.enclave.lastReason != "use the key “github” for git" {
+		t.Fatalf("Secure Enclave got %q", f.enclave.lastReason)
 	}
 }
 
-// Der Freigabedialog zeigt den Namen aus Lookup. Vor dem Entsperren ist der nicht geprüft;
-// stimmt er nicht mit dem geprüften Eintrag überein, wird nicht signiert.
+// The approval dialog shows the name from Lookup. Before unlocking it is not verified;
+// if it does not match the verified entry, nothing is signed.
 func TestKeysSignerRefusesNameShownInDialogIfNotVerified(t *testing.T) {
 	f := newFixture(t)
 	gh := f.importKey("github", genKeys(t)["ed25519"])
 	k := NewKeys(f.vault, "x")
 	entry, _ := k.Lookup(gh.PublicKey)
-	entry.Comment = "harmlos" // so hätte ein gefälschter Listeneintrag ihn genannt
+	entry.Comment = "harmless" // what a forged list entry would have called it
 	if _, _, err := k.Signer(entry); !errors.Is(err, ErrTampered) {
-		t.Fatalf("falscher Name im Dialog: %v, erwartet ErrTampered", err)
+		t.Fatalf("wrong name in dialog: %v, expected ErrTampered", err)
 	}
 }
 
@@ -136,12 +136,12 @@ func TestKeysUnknownKey(t *testing.T) {
 	k := NewKeys(f.vault, "x")
 	pub, _ := ssh.NewSignerFromKey(genKeys(t)["ed25519"])
 	if _, err := k.Lookup(pub.PublicKey()); !errors.Is(err, agent.ErrUnknownKey) {
-		t.Fatalf("unbekannter Schlüssel: %v", err)
+		t.Fatalf("unknown key: %v", err)
 	}
 }
 
-// release muss den ed25519-Klartext im Speicher überschreiben. Go garantiert das nicht für
-// alle Kopien (GC, Parser), aber für den Schlüssel, den der Signer hält.
+// release must overwrite the ed25519 plaintext in memory. Go does not guarantee this for
+// all copies (GC, parser), but it does for the key the signer holds.
 func TestReleaseZeroesEd25519(t *testing.T) {
 	_, ed, _ := ed25519.GenerateKey(rand.Reader)
 	key := append(ed25519.PrivateKey(nil), ed...)
@@ -156,7 +156,7 @@ func TestReleaseZeroesEd25519(t *testing.T) {
 		release()
 		for _, b := range key {
 			if b != 0 {
-				t.Fatalf("%T: privater Schlüssel nach release nicht überschrieben", k)
+				t.Fatalf("%T: private key not overwritten after release", k)
 			}
 		}
 		copy(key, ed)

@@ -1,10 +1,10 @@
-// sshvault-se – M0-Spike des Swift-Helfers (DESIGN.md, Meilenstein M0).
+// sshvault-se – Swift helper, started as the M0 spike (DESIGN.md, milestone M0).
 //
-// Beantwortet: Funktionieren Secure-Enclave-Schlüssel und Touch ID aus einem lokal signierten
-// LaunchAgent ohne Keychain-Entitlement? Der Geräteschlüssel liegt dafür NICHT im Schlüsselbund,
-// sondern als CryptoKit-`dataRepresentation` in einer Datei (nur auf diesem Mac verwendbar).
+// Answers: do Secure Enclave keys and Touch ID work from a locally signed LaunchAgent without
+// a keychain entitlement? For this, the device key does NOT live in the keychain but as a
+// CryptoKit `dataRepresentation` in a file (usable only on this Mac).
 //
-// Jede Ausgabe ist eine JSON-Zeile auf stdout; Exit-Code 0 = ok, 1 = Fehler, 2 = Bedienfehler.
+// Every output is one JSON line on stdout; exit code 0 = ok, 1 = error, 2 = usage error.
 
 import AppKit
 import CryptoKit
@@ -12,7 +12,7 @@ import Foundation
 import LocalAuthentication
 import SECore
 
-// MARK: - Ausgabe
+// MARK: - Output
 
 func emit(_ object: [String: Any]) {
     let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
@@ -35,35 +35,35 @@ func fail(_ error: Error, _ extra: [String: Any] = [:]) -> Never {
 }
 
 func usage(_ message: String? = nil) -> Never {
-    if let message { FileHandle.standardError.write(Data("Fehler: \(message)\n".utf8)) }
+    if let message { FileHandle.standardError.write(Data("Error: \(message)\n".utf8)) }
     FileHandle.standardError.write(Data("""
-    sshvault-se – Secure-Enclave-Helfer (M0-Spike)
+    sshvault-se – Secure Enclave helper (M0 spike)
 
-      info                                   Secure Enclave / Touch ID verfügbar?
+      info                                   Secure Enclave / Touch ID available?
       keygen  --key PATH [--policy P] [--force]
-                                             Geräteschlüssel erzeugen; schreibt PATH und PATH.pub
-      pubkey  --key PATH                     öffentlichen Schlüssel ausgeben (ohne Touch ID)
+                                             create the device key; writes PATH and PATH.pub
+      pubkey  --key PATH                     print the public key (without Touch ID)
       wrap    (--pub PATH | --pub-b64 B64) [--in FILE] [--out FILE]
-                                             für den öffentlichen Schlüssel verpacken (ECIES)
+                                             wrap for the public key (ECIES)
       unwrap  --key PATH [--in FILE] [--reason TEXT] [--preauth]
-                                             entpacken; löst je nach Policy Touch ID aus
-      Ohne --in: Eingabe als Base64 auf stdin. Ohne --out: Ergebnis als Base64 im JSON
-      ("blob" bzw. "plaintext"). So spricht der Go-Teil mit dem Helfer.
-      prompt  --reason TEXT                  nur den Touch-ID-Dialog zeigen
-      watch                                  Sperre/Ruhezustand als JSON-Zeilen melden, bis stdin schließt
+                                             unwrap; triggers Touch ID depending on the policy
+      Without --in: input as Base64 on stdin. Without --out: result as Base64 in the JSON
+      ("blob" or "plaintext"). This is how the Go part talks to the helper.
+      prompt  --reason TEXT                  only show the Touch ID dialog
+      watch                                  report lock/sleep as JSON lines until stdin closes
       selftest --dir DIR [--policy P] [--reason TEXT] [--preauth]
-                                             beim ersten Lauf Schlüssel + 32 Byte verpacken,
-                                             danach (auch nach Neustart) entpacken und vergleichen
+                                             on the first run, wrap key + 32 bytes,
+                                             afterwards (also after a reboot) unwrap and compare
 
-      Policy P: biometry (Standard, .biometryCurrentSet) | presence (.userPresence) | none
-      --preauth: erst LAContext.evaluatePolicy, dann denselben Kontext für die Secure Enclave nutzen
-                 (prüft, ob Schritt 4 und 5 aus DESIGN.md mit einer einzigen Abfrage auskommen)
+      Policy P: biometry (default, .biometryCurrentSet) | presence (.userPresence) | none
+      --preauth: first LAContext.evaluatePolicy, then use the same context for the Secure Enclave
+                 (checks whether steps 4 and 5 from DESIGN.md get by with a single prompt)
 
     """.utf8))
     exit(2)
 }
 
-// MARK: - Argumente
+// MARK: - Arguments
 
 var args = Array(CommandLine.arguments.dropFirst())
 guard let command = args.first else { usage() }
@@ -75,19 +75,19 @@ let flagNames: Set<String> = ["--force", "--preauth"]
 var i = 0
 while i < args.count {
     let name = args[i]
-    guard name.hasPrefix("--") else { usage("unerwartetes Argument \(name)") }
+    guard name.hasPrefix("--") else { usage("unexpected argument \(name)") }
     if flagNames.contains(name) {
         flags.insert(name)
         i += 1
     } else {
-        guard i + 1 < args.count else { usage("\(name) braucht einen Wert") }
+        guard i + 1 < args.count else { usage("\(name) needs a value") }
         options[name] = args[i + 1]
         i += 2
     }
 }
 
 func required(_ name: String) -> String {
-    guard let value = options[name] else { usage("\(name) fehlt") }
+    guard let value = options[name] else { usage("\(name) is missing") }
     return value
 }
 
@@ -100,11 +100,11 @@ func read(_ path: String) -> Data {
 func readStdinBase64() -> Data {
     let text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
         .trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let data = Data(base64Encoded: text) else { usage("stdin enthält kein Base64") }
+    guard let data = Data(base64Encoded: text) else { usage("stdin does not contain Base64") }
     return data
 }
 
-/// Run-Loop für Mitteilungen; synchron, weil RunLoop.run() nicht aus async-Kontext laufen darf.
+/// Run loop for notifications; synchronous, because RunLoop.run() must not run from an async context.
 func runMainLoopForever() -> Never {
     while true { RunLoop.main.run() }
 }
@@ -113,7 +113,7 @@ enum Policy: String { case biometry, presence, none }
 
 func policyOption() -> Policy {
     let raw = options["--policy"] ?? "biometry"
-    guard let policy = Policy(rawValue: raw) else { usage("unbekannte Policy \(raw)") }
+    guard let policy = Policy(rawValue: raw) else { usage("unknown policy \(raw)") }
     return policy
 }
 
@@ -142,7 +142,7 @@ func writeKey(_ key: SecureEnclave.P256.KeyAgreement.PrivateKey, to path: String
 
 func readPublicKey(_ path: String) -> Data {
     let text = String(decoding: read(path), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let data = Data(base64Encoded: text) else { usage("\(path) enthält kein Base64") }
+    guard let data = Data(base64Encoded: text) else { usage("\(path) does not contain Base64") }
     return data
 }
 
@@ -152,7 +152,7 @@ func makeContext(reason: String?) -> LAContext {
     return context
 }
 
-/// Evaluiert Touch ID. Läuft als async, damit der Run-Loop des Prozesses den Dialog bedienen kann.
+/// Evaluates Touch ID. Runs async so that the process's run loop can serve the dialog.
 func evaluate(_ context: LAContext, reason: String) async throws {
     _ = try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
 }
@@ -175,7 +175,7 @@ func unwrap(keyPath: String, blob: Data, reason: String, preauth: Bool) async th
         plaintext: plaintext, millis: Int(Date().timeIntervalSince(start) * 1000), preauthMillis: preauthMillis)
 }
 
-/// Wie wurde der Prozess gestartet? Belegt im Log, dass der Lauf wirklich aus launchd kam.
+/// How was the process started? Shows in the log that the run really came from launchd.
 func processInfo() -> [String: Any] {
     let env = ProcessInfo.processInfo.environment
     var info: [String: Any] = [
@@ -189,9 +189,9 @@ func processInfo() -> [String: Any] {
     return info
 }
 
-// MARK: - Befehle
+// MARK: - Commands
 
-let defaultReason = "sshvault-se möchte den Vault Key entpacken"
+let defaultReason = "unlock the vault key"
 
 switch command {
 case "info":
@@ -210,7 +210,7 @@ case "info":
 case "keygen":
     let path = required("--key")
     if FileManager.default.fileExists(atPath: url(path).path), !flags.contains("--force") {
-        usage("\(path) existiert schon (--force zum Überschreiben)")
+        usage("\(path) already exists (--force to overwrite)")
     }
     do {
         let policy = policyOption()
@@ -228,7 +228,7 @@ case "wrap":
     do {
         let pub: Data
         if let b64 = options["--pub-b64"] {
-            guard let d = Data(base64Encoded: b64) else { usage("--pub-b64 ist kein Base64") }
+            guard let d = Data(base64Encoded: b64) else { usage("--pub-b64 is not Base64") }
             pub = d
         } else {
             pub = readPublicKey(required("--pub"))
@@ -247,8 +247,8 @@ case "unwrap":
         let result = try await unwrap(
             keyPath: required("--key"), blob: options["--in"].map(read) ?? readStdinBase64(),
             reason: options["--reason"] ?? defaultReason, preauth: flags.contains("--preauth"))
-        // Klartext nur über die Pipe an den aufrufenden Prozess (sshvault-Agent / CLI), nie in
-        // eine Datei (M5: --out aus dem M0-Spike entfernt).
+        // Plaintext only goes through the pipe to the calling process (sshvault agent / CLI), never
+        // into a file (M5: --out from the M0 spike removed).
         var out: [String: Any] = [
             "ok": true, "unwrapMillis": result.millis, "plaintext": result.plaintext.base64EncodedString(),
         ]
@@ -264,8 +264,8 @@ case "prompt":
     } catch { fail(error) }
 
 case "selftest":
-    // Zustand im Ordner: device.key, device.key.pub, vault.wrapped, state.json.
-    // Der Klartext wird nie gespeichert, nur sein SHA-256.
+    // State in the folder: device.key, device.key.pub, vault.wrapped, state.json.
+    // The plaintext is never stored, only its SHA-256.
     let dir = url(required("--dir"))
     let keyPath = dir.appendingPathComponent("device.key").path
     let wrappedURL = dir.appendingPathComponent("vault.wrapped")
@@ -306,15 +306,15 @@ case "selftest":
         out["ok"] = matches
         out["unwrapMillis"] = result.millis
         if let p = result.preauthMillis { out["preauthMillis"] = p }
-        if !matches { out["error"] = "entpackter Wert passt nicht zum gespeicherten Hash" }
+        if !matches { out["error"] = "unwrapped value does not match the stored hash" }
         emit(out)
         exit(matches ? 0 : 1)
     } catch { fail(error, out) }
 
 case "watch":
-    // Für den Agent: Bei Bildschirmsperre, Bildschirmschoner, Ruhezustand und Benutzerwechsel
-    // verwirft er Freigaben und Vault Key. Jeder Prozess des Benutzers kann diese Mitteilungen
-    // auch fälschen; das löst aber nur ein zusätzliches Sperren aus, nie ein Entsperren.
+    // For the agent: on screen lock, screen saver, sleep and user switch it discards
+    // approvals and the vault key. Any process of the user can also forge these notifications;
+    // that only triggers an extra lock, never an unlock.
     let distributed = DistributedNotificationCenter.default()
     for (name, event) in [
         ("com.apple.screenIsLocked", "locked"),
@@ -333,7 +333,7 @@ case "watch":
     ] {
         workspace.addObserver(forName: name, object: nil, queue: .main) { _ in emit(["event": event]) }
     }
-    // Endet der Agent, schließt sich stdin: dann ebenfalls beenden.
+    // When the agent ends, stdin closes: then exit as well.
     Thread.detachNewThread {
         _ = FileHandle.standardInput.readDataToEndOfFile()
         exit(0)
@@ -342,5 +342,5 @@ case "watch":
     runMainLoopForever()
 
 default:
-    usage("unbekannter Befehl \(command)")
+    usage("unknown command \(command)")
 }

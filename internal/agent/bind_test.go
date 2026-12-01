@@ -8,8 +8,8 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// bindMsg baut den Inhalt von session-bind@openssh.com wie OpenSSH (PROTOCOL.agent):
-// Host-Key, Session-ID, Signatur des Hosts über die Session-ID, Forwarding-Flag.
+// bindMsg builds the contents of session-bind@openssh.com like OpenSSH (PROTOCOL.agent):
+// host key, session ID, the host's signature over the session ID, forwarding flag.
 func bindMsg(t *testing.T, host ssh.Signer, sessionID []byte, forwarding bool) []byte {
 	t.Helper()
 	sig, err := host.Sign(rand.Reader, sessionID)
@@ -24,8 +24,8 @@ func bindMsg(t *testing.T, host ssh.Signer, sessionID []byte, forwarding bool) [
 	}{host.PublicKey().Marshal(), sessionID, ssh.Marshal(sig), forwarding})
 }
 
-// authData baut die Daten, die ein SSH-Client für die publickey-Anmeldung signieren lässt
-// (RFC 4252 §7; mit hostKey die OpenSSH-Variante publickey-hostbound-v00).
+// authData builds the data an SSH client has signed for publickey user authentication
+// (RFC 4252 §7; with hostKey the OpenSSH variant publickey-hostbound-v00).
 func authData(sessionID []byte, user string, key ssh.PublicKey, hostKey ssh.PublicKey) []byte {
 	method := "publickey"
 	var rest []byte
@@ -66,7 +66,7 @@ func TestSessionBindRecordsHost(t *testing.T) {
 	}
 	req := rec.requests[0]
 	if req.HostKey == nil || string(req.HostKey.Marshal()) != string(host.PublicKey().Marshal()) {
-		t.Fatal("Freigabe kennt den Zielhost nicht")
+		t.Fatal("approval does not know the target host")
 	}
 	if req.User != "git" {
 		t.Errorf("Request: %+v", req)
@@ -76,19 +76,19 @@ func TestSessionBindRecordsHost(t *testing.T) {
 func TestSessionBindRejectsBadSignature(t *testing.T) {
 	s, _ := newSession(t, AllowAll{}, newEd25519(t))
 	msg := bindMsg(t, newEd25519(t), []byte("sid"), false)
-	msg[len(msg)-5] ^= 1 // Signatur verfälschen
+	msg[len(msg)-5] ^= 1 // corrupt the signature
 	if _, err := s.Extension("session-bind@openssh.com", msg); err == nil {
-		t.Fatal("session-bind mit ungültiger Host-Signatur muss scheitern")
+		t.Fatal("session-bind with an invalid host signature must fail")
 	}
-	if _, err := s.Extension("session-bind@openssh.com", []byte("kaputt")); err == nil {
-		t.Fatal("unlesbares session-bind muss scheitern")
+	if _, err := s.Extension("session-bind@openssh.com", []byte("broken")); err == nil {
+		t.Fatal("unreadable session-bind must fail")
 	}
 }
 
 func TestSessionBindOnlyOnce(t *testing.T) {
 	s, _, _ := bound(t, AllowAll{}, newEd25519(t))
 	if _, err := s.Extension("session-bind@openssh.com", bindMsg(t, newEd25519(t), []byte("other"), false)); err == nil {
-		t.Fatal("zweites session-bind auf derselben Verbindung muss scheitern")
+		t.Fatal("a second session-bind on the same connection must fail")
 	}
 }
 
@@ -100,10 +100,10 @@ func TestForwardedConnectionCannotSign(t *testing.T) {
 	sid := []byte("sid-forwarded")
 	_, _ = s.Extension("session-bind@openssh.com", bindMsg(t, host, sid, true))
 	if _, err := s.Sign(ed.PublicKey(), authData(sid, "git", ed.PublicKey(), nil)); !errors.Is(err, ErrForwarded) {
-		t.Fatalf("weitergeleitete Verbindung: %v, erwartet ErrForwarded", err)
+		t.Fatalf("forwarded connection: %v, want ErrForwarded", err)
 	}
 	if len(rec.requests) != 0 {
-		t.Fatal("für weitergeleitete Anfragen darf kein Dialog erscheinen")
+		t.Fatal("no dialog may appear for forwarded requests")
 	}
 }
 
@@ -111,17 +111,17 @@ func TestSignRequiresMatchingSession(t *testing.T) {
 	ed := newEd25519(t)
 	s, host, sid := bound(t, AllowAll{}, ed)
 	cases := map[string][]byte{
-		"andere Session-ID":        authData([]byte("fremd"), "git", ed.PublicKey(), nil),
-		"anderer Host (hostbound)": authData(sid, "git", ed.PublicKey(), newEd25519(t).PublicKey()),
-		"anderer Schlüssel":        authData(sid, "git", newEd25519(t).PublicKey(), host.PublicKey()),
+		"other session ID":       authData([]byte("foreign"), "git", ed.PublicKey(), nil),
+		"other host (hostbound)": authData(sid, "git", ed.PublicKey(), newEd25519(t).PublicKey()),
+		"other key":              authData(sid, "git", newEd25519(t).PublicKey(), host.PublicKey()),
 	}
 	for name, data := range cases {
 		if _, err := s.Sign(ed.PublicKey(), data); !errors.Is(err, ErrNotAuthRequest) {
-			t.Errorf("%s: %v, erwartet ErrNotAuthRequest", name, err)
+			t.Errorf("%s: %v, want ErrNotAuthRequest", name, err)
 		}
 	}
 	if _, err := s.Sign(ed.PublicKey(), authData(sid, "git", ed.PublicKey(), host.PublicKey())); err != nil {
-		t.Errorf("passende Anfrage: %v", err)
+		t.Errorf("matching request: %v", err)
 	}
 }
 
@@ -131,20 +131,20 @@ func TestSignRefusesNonAuthData(t *testing.T) {
 	s, _ := newSession(t, rec, ed)
 	cases := map[string][]byte{
 		"SSHSIG (git commit -S)": append([]byte("SSHSIG"), ssh.Marshal(struct{ N, R, H string }{"git", "", "sha512"})...),
-		"beliebige Daten":        []byte("bitte signieren"),
-		"leer":                   nil,
+		"arbitrary data":         []byte("please sign"),
+		"empty":                  nil,
 	}
 	for name, data := range cases {
 		if _, err := s.Sign(ed.PublicKey(), data); !errors.Is(err, ErrNotAuthRequest) {
-			t.Errorf("%s: %v, erwartet ErrNotAuthRequest", name, err)
+			t.Errorf("%s: %v, want ErrNotAuthRequest", name, err)
 		}
 	}
 	if len(rec.requests) != 0 {
-		t.Fatal("für abgelehnte Daten darf kein Dialog erscheinen")
+		t.Fatal("no dialog may appear for refused data")
 	}
 }
 
-// Clients ohne session-bind (ältere OpenSSH, x/crypto) dürfen sich anmelden; der Host ist dann unbekannt.
+// Clients without session-bind (older OpenSSH, x/crypto) may log in; the host is then unknown.
 func TestUnboundAuthAllowedWithUnknownHost(t *testing.T) {
 	ed := newEd25519(t)
 	rec := &recordingApprover{}

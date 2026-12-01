@@ -16,7 +16,7 @@ import (
 	"sshvault/internal/vault"
 )
 
-// env bündelt die Pfade: lokaler Ordner (Geräteschlüssel, Zustand, Socket) und Tresor-Ordner.
+// env bundles the paths: local folder (device key, state, socket) and vault folder.
 type env struct {
 	home     string // ~/Library/Application Support/sshvault
 	vaultDir string // iCloud Drive/sshvault
@@ -49,7 +49,7 @@ func loadEnv() (*env, error) {
 	return e, nil
 }
 
-// deviceFile ist device.json im lokalen Ordner: Kennung und Name dieses Macs.
+// deviceFile is device.json in the local folder: ID and name of this Mac.
 type deviceFile struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -57,11 +57,11 @@ type deviceFile struct {
 
 func (e *env) deviceJSON() string { return filepath.Join(e.home, "device.json") }
 
-// device liest Gerät und öffentlichen Geräteschlüssel, ohne die Secure Enclave zu fragen.
+// device reads the device and the public device key without unlocking anything (no Touch ID).
 func (e *env) device() (vault.Device, error) {
 	raw, err := os.ReadFile(e.deviceJSON())
 	if errors.Is(err, fs.ErrNotExist) {
-		return vault.Device{}, errors.New("sshvault: dieser Mac hat noch keinen Geräteschlüssel (sshvault init)")
+		return vault.Device{}, errors.New("sshvault: this Mac has no device key yet (sshvault init)")
 	}
 	if err != nil {
 		return vault.Device{}, err
@@ -78,27 +78,27 @@ func (e *env) device() (vault.Device, error) {
 	if err != nil {
 		return vault.Device{}, err
 	}
-	// Der öffentliche Schlüssel kommt aus der Secure Enclave, die .pub-Datei muss dazu passen:
-	// Sonst würde der Vault Key (init, pair approve auf dem anderen Mac, recover) für einen
-	// untergeschobenen Schlüssel verpackt (Review M2/M4). Gegen Schadcode, der auch
-	// device.key selbst tauscht, hilft das nicht (DESIGN.md, Bedrohungsmodell).
+	// The public key comes from the Secure Enclave, and the .pub file must match it:
+	// otherwise the vault key (init, pair approve on the other Mac, recover) would be wrapped
+	// for a substituted key (review M2/M4). This does not help against malware that also
+	// swaps device.key itself (DESIGN.md, threat model).
 	sePub, err := e.helper.PublicKey()
 	if err != nil {
-		return vault.Device{}, fmt.Errorf("sshvault: Geräteschlüssel: %w", err)
+		return vault.Device{}, fmt.Errorf("sshvault: device key: %w", err)
 	}
 	if string(sePub) != string(pub) {
-		return vault.Device{}, fmt.Errorf("sshvault: %s.pub passt nicht zum Geräteschlüssel in der Secure Enclave", e.helper.KeyPath)
+		return vault.Device{}, fmt.Errorf("sshvault: %s.pub does not match the device key in the Secure Enclave", e.helper.KeyPath)
 	}
 	return vault.Device{ID: d.ID, Name: d.Name, PublicKey: pub}, nil
 }
 
-// ensureDevice legt bei Bedarf Geräteschlüssel und device.json an.
+// ensureDevice creates the device key and device.json if needed.
 func (e *env) ensureDevice(policy string) (vault.Device, bool, error) {
 	if d, err := e.device(); err == nil {
 		return d, false, nil
 	}
 	if _, err := os.Stat(e.helper.KeyPath); err == nil {
-		return vault.Device{}, false, fmt.Errorf("sshvault: %s existiert, aber device.json fehlt; nicht überschreiben", e.helper.KeyPath)
+		return vault.Device{}, false, fmt.Errorf("sshvault: %s exists, but device.json is missing; not overwriting", e.helper.KeyPath)
 	}
 	if _, err := e.helper.Generate(policy); err != nil {
 		return vault.Device{}, false, err

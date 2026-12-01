@@ -1,4 +1,4 @@
-// sshvault – SSH-Agent mit iCloud-Tresor (DESIGN.md).
+// sshvault – SSH agent with an iCloud vault (DESIGN.md).
 package main
 
 import (
@@ -26,52 +26,52 @@ import (
 	"sshvault/internal/vault"
 )
 
-const usageText = `sshvault – SSH-Agent mit iCloud-Tresor
+const usageText = `sshvault – SSH agent with an iCloud vault
 
   sshvault init [--policy biometry|presence|none] [--replace]
-      Geräteschlüssel in der Secure Enclave erzeugen (falls nötig) und neuen Tresor anlegen
+      create the device key in the Secure Enclave (if needed) and a new vault
   sshvault keygen NAME [--type ed25519|ecdsa] [--comment TEXT] [--pub FILE]
-      neuen Schlüssel direkt im Tresor erzeugen (nie als Datei); gibt den öffentlichen aus
+      create a new key directly in the vault (never as a file); prints the public key
   sshvault import PATH [--name NAME]
-      bestehenden privaten OpenSSH-Schlüssel (ed25519, ECDSA, RSA) in den Tresor übernehmen
+      move an existing private OpenSSH key (ed25519, ECDSA, RSA) into the vault
   sshvault list
-      Schlüssel im Tresor anzeigen (ohne Entsperren)
+      show the keys in the vault (without unlocking)
   sshvault rm NAME|ID
-      Schlüssel aus dem Tresor entfernen
+      remove a key from the vault
   sshvault verify
-      Tresor entsperren und jeden Eintrag prüfen
+      unlock the vault and check every entry
   sshvault agent [--socket PATH] [-v]
-      Agent starten
+      start the agent
   sshvault status
-      Tresor, Bindung, Geräte, Recovery anzeigen (ohne Entsperren)
+      show vault, binding, devices, recovery (without unlocking)
 
-Geräte und Recovery:
-  sshvault pair [--policy P]            auf dem NEUEN Mac: Kopplung anfragen, Prüfcode zeigen
-  sshvault pair approve [ID]            auf einem GEKOPPELTEN Mac: Anfrage prüfen und freigeben
-  sshvault device rm NAME|ID            anderes Gerät austragen
-  sshvault recovery setup [--replace]   Recovery-Passphrase erzeugen und einrichten
-  sshvault recover [--policy P]         auf einem neuen Mac: mit Recovery-Passphrase einbinden
-  sshvault rotate                       neuen Vault Key erzeugen (nach Geräteverlust)
-  sshvault rebind                       nach einer Rotation auf einem anderen Mac: neu binden
+Devices and recovery:
+  sshvault pair [--policy P]            on the NEW Mac: request pairing, show the pairing code
+  sshvault pair approve [ID]            on an already PAIRED Mac: check and approve the request
+  sshvault device rm NAME|ID            remove another device
+  sshvault recovery setup [--replace]   create and set up a recovery passphrase
+  sshvault recover [--policy P]         on a new Mac: join using the recovery passphrase
+  sshvault rotate                       create a new vault key (after losing a device)
+  sshvault rebind                       after a rotation on another Mac: bind again
 
-Umgebung:
-  SSHVAULT_VAULT  Tresor-Ordner (Standard: iCloud Drive/sshvault)
-  SSHVAULT_HOME   lokaler Ordner für Geräteschlüssel, Zustand und Socket
-                  (Standard: ~/Library/Application Support/sshvault)
-  SSHVAULT_SE     Pfad zum Helfer sshvault-se (Standard: neben sshvault)
-  SSHVAULT_DEVICE_NAME  Name dieses Macs beim Anlegen des Geräteschlüssels (Standard: Computername)
+Environment:
+  SSHVAULT_VAULT  vault folder (default: iCloud Drive/sshvault)
+  SSHVAULT_HOME   local folder for the device key, state and socket
+                  (default: ~/Library/Application Support/sshvault)
+  SSHVAULT_SE     path to the helper sshvault-se (default: next to sshvault)
+  SSHVAULT_DEVICE_NAME  name of this Mac when creating the device key (default: computer name)
 
-Freigaben: ~/Library/Application Support/sshvault/config (Standard: approve-for 1m)
+Approvals: ~/Library/Application Support/sshvault/config (default: approve-for 1m)
   approve-for 1m
   notify yes
   host github.com
     approve-for 5m
   key prod
     approve-for 0
-Signatur-Log: ~/Library/Application Support/sshvault/sign.log
+Signing log: ~/Library/Application Support/sshvault/sign.log
 
-Installieren: scripts/install.sh (Programme, LaunchAgent, Symlink ~/.ssh/sshvault.sock)
-Einbinden in ~/.ssh/config (SSH_AUTH_SOCK bleibt unverändert):
+Install: scripts/install.sh (programs, LaunchAgent, symlink ~/.ssh/sshvault.sock)
+Hook into ~/.ssh/config (SSH_AUTH_SOCK stays unchanged):
   Host *
     IdentityAgent ~/.ssh/sshvault.sock
 `
@@ -111,7 +111,7 @@ func usage() {
 	os.Exit(2)
 }
 
-// parse erlaubt Flags vor und nach den Positionsargumenten (sshvault rm NAME -v).
+// parse allows flags before and after the positional arguments (sshvault rm NAME -v).
 func parse(fs *flag.FlagSet, args []string) []string {
 	fs.Usage = usage
 	var positional []string
@@ -128,13 +128,13 @@ func parse(fs *flag.FlagSet, args []string) []string {
 
 func cmdInit(args []string) error {
 	fs := flag.NewFlagSet("init", flag.ExitOnError)
-	policy := fs.String("policy", "biometry", "Zugriffsregel des Geräteschlüssels: biometry, presence, none")
-	replace := fs.Bool("replace", false, "Bindung an einen bisherigen Tresor aufgeben (dessen Schlüssel sind dann auf diesem Mac nicht mehr erreichbar)")
+	policy := fs.String("policy", "biometry", "access policy of the device key: biometry, presence, none")
+	replace := fs.Bool("replace", false, "give up the binding to a previous vault (its keys are then no longer reachable on this Mac)")
 	if len(parse(fs, args)) != 0 {
 		usage()
 	}
 	if *policy == "none" {
-		fmt.Fprintln(os.Stderr, "Warnung: Policy none – der Vault Key lässt sich ohne Touch ID entpacken. Nur für Tests.")
+		fmt.Fprintln(os.Stderr, "Warning: policy none – the vault key can be unwrapped without Touch ID. For tests only.")
 	}
 	env, err := loadEnv()
 	if err != nil {
@@ -145,20 +145,20 @@ func cmdInit(args []string) error {
 		return err
 	}
 	if created {
-		fmt.Printf("Geräteschlüssel in der Secure Enclave erzeugt (%s, Policy %s)\n", dev.Name, *policy)
+		fmt.Printf("Device key created in the Secure Enclave (%s, policy %s)\n", dev.Name, *policy)
 	}
-	v := env.vault(dev) // dev.PublicKey ist gegen die Secure Enclave geprüft (env.device)
+	v := env.vault(dev) // dev.PublicKey has been checked against the Secure Enclave (env.device)
 	if err := v.Init(*replace); err != nil {
 		return err
 	}
-	fmt.Printf("Tresor angelegt: %s\n", v.Dir)
-	fmt.Println("Hinweis: Bis zur Recovery-Passphrase (M4) hängt der Tresor allein an diesem Mac.")
+	fmt.Printf("Vault created: %s\n", v.Dir)
+	fmt.Println("Note: until a recovery passphrase is set up (M4), the vault depends on this Mac alone.")
 	return nil
 }
 
 func cmdImport(args []string) error {
 	fs := flag.NewFlagSet("import", flag.ExitOnError)
-	name := fs.String("name", "", "Name im Tresor (Standard: Kommentar des Schlüssels)")
+	name := fs.String("name", "", "name in the vault (default: the key's comment)")
 	pos := parse(fs, args)
 	if len(pos) != 1 {
 		usage()
@@ -189,7 +189,7 @@ func cmdImport(args []string) error {
 	if err != nil {
 		return err
 	}
-	u, err := v.Unlock(fmt.Sprintf("den Schlüssel „%s“ in den Tresor importieren", *name))
+	u, err := v.Unlock(fmt.Sprintf("import the key “%s” into the vault", *name))
 	if err != nil {
 		return err
 	}
@@ -198,8 +198,8 @@ func cmdImport(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("importiert: %s (%s %s)\n", info.Name, info.PublicKey.Type(), ssh.FingerprintSHA256(info.PublicKey))
-	fmt.Printf("Die Originaldatei %s ist unverändert; löschen, sobald alles über sshvault läuft.\n", path)
+	fmt.Printf("imported: %s (%s %s)\n", info.Name, info.PublicKey.Type(), ssh.FingerprintSHA256(info.PublicKey))
+	fmt.Printf("The original file %s is unchanged; delete it once everything runs through sshvault.\n", path)
 	return nil
 }
 
@@ -235,7 +235,7 @@ func cmdRemove(args []string) error {
 	if err != nil {
 		return err
 	}
-	u, err := v.Unlock(fmt.Sprintf("den Schlüssel „%s“ aus dem Tresor entfernen", pos[0]))
+	u, err := v.Unlock(fmt.Sprintf("remove the key “%s” from the vault", pos[0]))
 	if err != nil {
 		return err
 	}
@@ -247,7 +247,7 @@ func cmdRemove(args []string) error {
 	if info.Name == "" {
 		info.Name = info.ID
 	}
-	fmt.Printf("entfernt: %s\n", info.Name)
+	fmt.Printf("removed: %s\n", info.Name)
 	return nil
 }
 
@@ -264,7 +264,7 @@ func cmdVerify(args []string) error {
 	if err != nil {
 		return err
 	}
-	u, err := v.Unlock("den Tresor prüfen")
+	u, err := v.Unlock("verify the vault")
 	if err != nil {
 		return err
 	}
@@ -274,14 +274,14 @@ func cmdVerify(args []string) error {
 		return err
 	}
 	printInfos(infos)
-	fmt.Printf("ok: %d Einträge geprüft (HMAC, Zähler, Hashes, Entschlüsselung)\n", len(infos))
+	fmt.Printf("ok: %d entries verified (HMAC, counter, hashes, decryption)\n", len(infos))
 	return nil
 }
 
 func cmdAgent(args []string) error {
 	fs := flag.NewFlagSet("agent", flag.ExitOnError)
-	socket := fs.String("socket", "", "Pfad des Agent-Sockets (Standard: $SSHVAULT_HOME/agent.sock)")
-	verbose := fs.Bool("v", false, "auch List und Erweiterungen protokollieren")
+	socket := fs.String("socket", "", "path of the agent socket (default: $SSHVAULT_HOME/agent.sock)")
+	verbose := fs.Bool("v", false, "also log List and extensions")
 	if len(parse(fs, args)) != 0 {
 		usage()
 	}
@@ -290,8 +290,8 @@ func cmdAgent(args []string) error {
 		level = slog.LevelDebug
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-	// x/crypto/ssh/agent schreibt abgelehnte Anfragen zusätzlich ins Standard-Log;
-	// das protokolliert die Session schon selbst.
+	// x/crypto/ssh/agent also writes rejected requests to the standard log;
+	// the session already logs them itself.
 	stdlog.SetOutput(io.Discard)
 
 	env, err := loadEnv()
@@ -309,13 +309,13 @@ func cmdAgent(args []string) error {
 	if err != nil {
 		return err
 	}
-	// Im Agent: ein Dialog mit unserem Text für Freigabe und Secure Enclave (M0), und kein
-	// Dialog bleibt ewig stehen.
+	// In the agent: one dialog with our text for approval and Secure Enclave (M0), and no
+	// dialog stays open forever.
 	env.helper.Preauth = true
 	env.helper.Timeout = 60 * time.Second
 
-	keys := vault.NewKeys(v, "den Tresor für SSH entsperren")
-	keys.Warn = func(err error) { log.Warn("Tresor", "err", err) }
+	keys := vault.NewKeys(v, "unlock the vault for SSH")
+	keys.Warn = func(err error) { log.Warn("vault", "err", err) }
 	defer keys.Lock()
 
 	userHome, _ := os.UserHomeDir()
@@ -331,7 +331,7 @@ func cmdAgent(args []string) error {
 	ag.Audit = func(ev agent.Event) {
 		audit.Record(ev)
 		if approver.Degraded() {
-			keys.Lock() // ohne Sperr-Überwachung den Vault Key nicht im Speicher lassen
+			keys.Lock() // without lock monitoring, do not keep the vault key in memory
 		}
 	}
 
@@ -360,20 +360,20 @@ func cmdAgent(args []string) error {
 	}
 	go watcher.Run(ctx)
 
-	log.Info("bereit", "socket", *socket, "vault", v.Dir, "keys", len(entries), "approve-for", cfg.ApproveFor, "notify", cfg.Notify)
+	log.Info("ready", "socket", *socket, "vault", v.Dir, "keys", len(entries), "approve-for", cfg.ApproveFor, "notify", cfg.Notify)
 	srv := &server.Server{Agent: ag, Log: log}
 	err = srv.Serve(l)
-	log.Info("beendet")
+	log.Info("stopped")
 	return err
 }
 
 func printInfos(infos []vault.Info) {
 	if len(infos) == 0 {
-		fmt.Println("(keine Schlüssel im Tresor)")
+		fmt.Println("(no keys in the vault)")
 		return
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tTYP\tFINGERPRINT\tKOMMENTAR")
+	fmt.Fprintln(w, "NAME\tTYPE\tFINGERPRINT\tCOMMENT")
 	for _, i := range infos {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", i.Name, i.PublicKey.Type(), ssh.FingerprintSHA256(i.PublicKey), i.Comment)
 	}
@@ -391,14 +391,14 @@ func commentFromPub(path string) string {
 	return ""
 }
 
-// readPassphrase liest ohne Echo vom Terminal, nicht von stdin.
+// readPassphrase reads from the terminal without echo, not from stdin.
 func readPassphrase(path string) ([]byte, error) {
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return nil, errors.New("Schlüssel ist verschlüsselt, aber kein Terminal für die Passphrase")
+		return nil, errors.New("key is encrypted, but there is no terminal for the passphrase")
 	}
 	defer tty.Close()
-	fmt.Fprintf(tty, "Passphrase für %s: ", path)
+	fmt.Fprintf(tty, "Passphrase for %s: ", path)
 	pass, err := term.ReadPassword(int(tty.Fd()))
 	fmt.Fprintln(tty)
 	return pass, err

@@ -8,10 +8,10 @@ import (
 	"sync"
 )
 
-// State ist der lokale Zustand dieses Geräts, außerhalb von iCloud
-// (~/Library/Application Support/sshvault/state.json). Er merkt sich, an welchen Tresor
-// das Gerät gebunden ist und welchen Zähler es zuletzt gesehen hat. Damit fallen ein
-// zurückgespieltes Manifest und ein untergeschobener Tresor auf.
+// State is the local state of this device, outside iCloud
+// (~/Library/Application Support/sshvault/state.json). It remembers which vault the
+// device is bound to and which counter it saw last. This exposes a rolled-back
+// manifest and a substituted vault.
 type State struct {
 	path string
 	mu   sync.Mutex
@@ -49,7 +49,7 @@ func (s *State) write(d stateData) error {
 	return writeFileAtomic(s.path, raw)
 }
 
-// bound liefert die Bindung oder nil, wenn das Gerät noch keinen Tresor kennt.
+// bound returns the binding, or nil if the device does not know a vault yet.
 func (s *State) bound() (*binding, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -63,8 +63,8 @@ func (s *State) bind(b binding) error {
 	return s.write(stateData{Vault: &b})
 }
 
-// observe prüft einen verifizierten Manifest-Zähler gegen den zuletzt gesehenen und
-// merkt sich höhere Werte (z. B. Änderungen von einem anderen Gerät).
+// observe checks a verified manifest counter against the last one seen and
+// remembers higher values (e.g. changes from another device).
 func (s *State) observe(vaultID string, counter uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

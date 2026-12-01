@@ -1,6 +1,6 @@
-// Package approve entscheidet über Signaturen (DESIGN.md, „Ablauf einer Freigabe“):
-// Wer fragt (Elternkette), für welchen Host (session-bind + known_hosts), wie lange eine
-// Freigabe gilt (Config), und holt die Freigabe per Touch ID.
+// Package approve decides on signatures (DESIGN.md, “Flow of an approval”):
+// who is asking (process chain), for which host (session-bind + known_hosts), how long an
+// approval stays valid (Config), and obtains the approval via Touch ID.
 package approve
 
 import (
@@ -16,13 +16,13 @@ import (
 	"sshvault/internal/agent"
 )
 
-// Prompter zeigt den Touch-ID-Dialog (Swift-Helfer: sshvault-se prompt).
+// Prompter shows the Touch ID dialog (Swift helper: sshvault-se prompt).
 type Prompter interface {
 	Prompt(reason string) error
 }
 
-// Vault ist der Tresor aus Sicht der Freigabe. Ist er gesperrt, entsperrt Unlock ihn mit
-// dem Freigabetext: ein Dialog für Freigabe und Secure Enclave zugleich.
+// Vault is the vault as seen by the approval. If it is locked, Unlock unlocks it with
+// the approval text: one dialog for both the approval and the Secure Enclave.
 type Vault interface {
 	Unlocked() bool
 	Unlock(reason string) error
@@ -33,21 +33,21 @@ type Approver struct {
 	Vault      Vault
 	Config     *Config
 	KnownHosts []string
-	Chain      func(pid int) []Proc // Standard: ProcessChain
+	Chain      func(pid int) []Proc // default: ProcessChain
 	Now        func() time.Time
 	Log        *slog.Logger
 
-	mu       sync.Mutex // ein Dialog zur Zeit; gleichzeitige Anfragen warten und nutzen den Cache
+	mu       sync.Mutex // one dialog at a time; concurrent requests wait and use the cache
 	cache    map[string]time.Time
 	degraded bool
 }
 
-// Details beschreibt eine Anfrage für Dialog, Cache und Log.
+// Details describes a request for dialog, cache and log.
 type Details struct {
 	Process   Description
 	HostNames []string
 	HostFP    string
-	Text      string // Satzrest nach „„sshvault-se“ möchte …“ (M0)
+	Text      string // rest of the sentence after: “sshvault-se” wants to … (M0)
 }
 
 func (a *Approver) Describe(req agent.Request) Details {
@@ -64,17 +64,17 @@ func (a *Approver) Describe(req agent.Request) Details {
 	if d.Process.App != "" && d.Process.App != program {
 		program += " (" + d.Process.App + ")"
 	}
-	target := "einen unbekannten Host"
+	target := "an unknown host"
 	switch {
 	case len(d.HostNames) > 0:
 		target = d.HostNames[0]
 	case d.HostFP != "":
-		target = "Host " + shortFP(d.HostFP)
+		target = "host " + shortFP(d.HostFP)
 	}
 	if req.User != "" && req.HostKey != nil {
 		target = req.User + "@" + target
 	}
-	d.Text = printable(fmt.Sprintf("für %s den Schlüssel „%s“ für %s verwenden", program, req.Comment, target))
+	d.Text = printable(fmt.Sprintf("use the key “%s” for %s from %s", req.Comment, target, program))
 	return d
 }
 
@@ -87,21 +87,21 @@ func (a *Approver) Approve(req agent.Request) error {
 	defer a.mu.Unlock()
 	now := a.now()
 	if until, ok := a.cache[key]; ok && now.Before(until) && !a.degraded {
-		a.Log.Info("freigegeben (Cache)", "text", d.Text, "bis", until.Format(time.TimeOnly))
+		a.Log.Info("approved (cached)", "text", d.Text, "until", until.Format(time.TimeOnly))
 		return nil
 	}
 
 	var err error
 	if a.Vault != nil && !a.Vault.Unlocked() {
-		// Eigener, erkennbarer Text fürs Entsperren (Option 1 aus dem Review nach M4): Er kommt
-		// nur einmal nach jeder Sperre. Kein Schutz gegen einen Angreifer, der selbst einen
-		// harmlosen Freigabetext zeigt, aber ein Hinweis für den, der darauf achtet.
-		err = a.Vault.Unlock("den SSH-Tresor entsperren und " + d.Text)
+		// Distinct, recognisable text for unlocking (option 1 from the review after M4): it only
+		// appears once after each screen lock. No protection against an attacker who shows a
+		// harmless approval text himself, but a hint for anyone paying attention.
+		err = a.Vault.Unlock("unlock the SSH vault and " + d.Text)
 	} else {
 		err = a.Prompter.Prompt(d.Text)
 	}
 	if err != nil {
-		a.Log.Info("nicht freigegeben", "text", d.Text, "err", err)
+		a.Log.Info("not approved", "text", d.Text, "err", err)
 		return err
 	}
 	if ttl > 0 && !a.degraded {
@@ -110,18 +110,18 @@ func (a *Approver) Approve(req agent.Request) error {
 		}
 		a.cache[key] = a.now().Add(ttl)
 	}
-	a.Log.Info("freigegeben", "text", d.Text, "kette", d.Process.String(), "gilt", ttl)
+	a.Log.Info("approved", "text", d.Text, "chain", d.Process.String(), "valid_for", ttl)
 	return nil
 }
 
-// Clear verwirft alle Freigaben (Bildschirmsperre, Ruhezustand).
+// Clear drops all approvals (screen lock, sleep).
 func (a *Approver) Clear() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.cache = nil
 }
 
-// SetDegraded schaltet den Cache ab, solange Sperre und Ruhezustand nicht überwacht werden.
+// SetDegraded turns off the cache while screen lock and sleep are not being watched.
 func (a *Approver) SetDegraded(on bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -131,7 +131,7 @@ func (a *Approver) SetDegraded(on bool) {
 	}
 }
 
-// Degraded meldet den sicheren Modus (Sperr-Überwachung läuft nicht).
+// Degraded reports safe mode (lock watcher not running).
 func (a *Approver) Degraded() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -152,7 +152,7 @@ func shortFP(fp string) string {
 	return fp
 }
 
-// printable ersetzt Steuer- und Bidi-Zeichen: Namen stammen aus iCloud und Prozesspfaden.
+// printable replaces control and bidi characters: names come from iCloud and process paths.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {

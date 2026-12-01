@@ -1,13 +1,13 @@
 #!/bin/zsh
-# sshvault installieren (DESIGN.md, M5).
+# Install sshvault (DESIGN.md, M5).
 #
-#   scripts/install.sh            bauen, Programme installieren, LaunchAgent laden (wenn gebunden)
-#   scripts/install.sh uninstall  LaunchAgent, Programme und Symlinks entfernen (Tresor und
-#                                 Geräteschlüssel bleiben)
-#   scripts/install.sh status     zeigen, was installiert ist und ob der Agent läuft
+#   scripts/install.sh            build, install programs, load the LaunchAgent (if bound)
+#   scripts/install.sh uninstall  remove LaunchAgent, programs and symlinks (vault and
+#                                 device key stay)
+#   scripts/install.sh status     show what is installed and whether the agent is running
 #
-# ~/.ssh/config wird nicht verändert: Der Umstieg (IdentityAgent) ist ein eigener Schritt.
-# Zum Testen: HOME umbiegen und SSHVAULT_INSTALL_NO_LAUNCHD=1 setzen.
+# ~/.ssh/config is not changed: switching over (IdentityAgent) is a separate step.
+# For testing: redirect HOME and set SSHVAULT_INSTALL_NO_LAUNCHD=1.
 set -euo pipefail
 
 REPO="${0:A:h:h}"
@@ -25,9 +25,9 @@ NO_LAUNCHD="${SSHVAULT_INSTALL_NO_LAUNCHD:-}"
 launchd() { [[ -z "$NO_LAUNCHD" ]] && launchctl "$@" || true; }
 
 install_binaries() {
-  echo "== Bauen"
+  echo "== Building"
   make -C "$REPO" build >/dev/null
-  echo "== Installieren nach $PREFIX"
+  echo "== Installing to $PREFIX"
   mkdir -p "$PREFIX" && chmod 700 "$SUPPORT"
   /bin/cp -f "$REPO/bin/sshvault" "$PREFIX/sshvault"
   /bin/cp -f "$REPO/bin/sshvault-se" "$PREFIX/sshvault-se"
@@ -35,18 +35,18 @@ install_binaries() {
   mkdir -p "${LINK_BIN:h}"
   ln -sfn "$PREFIX/sshvault" "$LINK_BIN"
   if [[ ":$PATH:" != *":${LINK_BIN:h}:"* ]]; then
-    echo "Hinweis: ${LINK_BIN:h} ist nicht im PATH."
+    echo "Note: ${LINK_BIN:h} is not in PATH."
   fi
-  # Socket-Pfad ohne Leerzeichen für ~/.ssh/config, GIT_SSH_COMMAND und -o IdentityAgent=…
+  # Socket path without spaces for ~/.ssh/config, GIT_SSH_COMMAND and -o IdentityAgent=…
   mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
   ln -sfn "$SOCKET" "$LINK_SOCKET"
 }
 
 bound() {
-  # Ausgabe erst einsammeln: grep -q in einer Pipe mit pipefail lässt status per SIGPIPE scheitern.
+  # Capture the output first: grep -q in a pipe with pipefail makes status fail via SIGPIPE.
   local out
   out=$("$PREFIX/sshvault" status 2>/dev/null) || return 1
-  [[ "$out" == *Tresor-Fingerprint* ]]
+  [[ "$out" == *"vault fingerprint"* ]]
 }
 
 install_launchagent() {
@@ -75,7 +75,7 @@ EOF
   plutil -lint "$PLIST" >/dev/null
   launchd bootout "$DOMAIN/$LABEL" 2>/dev/null
   launchd bootstrap "$DOMAIN" "$PLIST"
-  echo "== LaunchAgent $LABEL geladen (startet bei jedem Login, Log: $LOGDIR/agent.log)"
+  echo "== LaunchAgent $LABEL loaded (starts at every login, log: $LOGDIR/agent.log)"
 }
 
 case "${1:-install}" in
@@ -85,21 +85,21 @@ install)
     install_launchagent
     cat <<EOF
 
-Fertig. Zum Umstieg in ~/.ssh/config unter "Host *" die IdentityAgent-Zeile ersetzen durch:
+Done. To switch over, replace the IdentityAgent line under "Host *" in ~/.ssh/config with:
 
     IdentityAgent ~/.ssh/sshvault.sock
 
-Prüfen: ssh -T git@github.com  (Touch-ID-Dialog „… den SSH-Tresor entsperren und …“)
+Check: ssh -T git@github.com  (a Touch ID dialog from sshvault-se should appear)
 EOF
   else
     cat <<EOF
 
-Programme installiert. Dieser Mac ist noch an keinen Tresor gebunden, daher kein LaunchAgent.
-Weiter mit einem von:
-    sshvault init       neuer Tresor (erster Mac)
-    sshvault pair       an bestehenden Tresor koppeln (zweiter Mac)
-    sshvault recover    mit Recovery-Passphrase (kein anderer Mac verfügbar)
-Danach scripts/install.sh erneut ausführen.
+Programs installed. This Mac is not bound to a vault yet, so no LaunchAgent.
+Continue with one of:
+    sshvault init       new vault (first Mac)
+    sshvault pair       pair with an existing vault (second Mac)
+    sshvault recover    with the recovery passphrase (no other Mac available)
+Then run scripts/install.sh again.
 EOF
   fi
   ;;
@@ -109,18 +109,18 @@ uninstall)
   [[ -L "$LINK_BIN" ]] && rm -f "$LINK_BIN"
   [[ -L "$LINK_SOCKET" ]] && rm -f "$LINK_SOCKET"
   rm -rf "$PREFIX"
-  echo "Entfernt. Tresor ($HOME/Library/Mobile Documents/com~apple~CloudDocs/sshvault),"
-  echo "Geräteschlüssel und Zustand ($SUPPORT) sind unverändert."
-  echo "Falls ~/.ssh/config auf ~/.ssh/sshvault.sock zeigt: die IdentityAgent-Zeile zurückstellen."
+  echo "Removed. Vault ($HOME/Library/Mobile Documents/com~apple~CloudDocs/sshvault),"
+  echo "device key and state ($SUPPORT) are unchanged."
+  echo "If ~/.ssh/config points to ~/.ssh/sshvault.sock: restore the IdentityAgent line."
   ;;
 status)
   for f in "$PREFIX/sshvault" "$PREFIX/sshvault-se" "$LINK_BIN" "$LINK_SOCKET" "$PLIST"; do
-    [[ -e "$f" || -L "$f" ]] && echo "ok      $f" || echo "fehlt   $f"
+    [[ -e "$f" || -L "$f" ]] && echo "ok      $f" || echo "missing $f"
   done
   if [[ -z "$NO_LAUNCHD" ]] && launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
     echo "Agent:  $(launchctl print "$DOMAIN/$LABEL" | awk '/^\tstate/ {print $3; exit}')"
   else
-    echo "Agent:  nicht geladen"
+    echo "Agent:  not loaded"
   fi
   grep -n -i 'IdentityAgent' "$HOME/.ssh/config" 2>/dev/null | sed 's/^/ssh\/config: /' || true
   ;;

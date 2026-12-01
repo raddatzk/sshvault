@@ -70,13 +70,13 @@ func TestListReturnsPublicKeysWithComments(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 2 {
-		t.Fatalf("List: %d Schlüssel, erwartet 2", len(got))
+		t.Fatalf("List: %d keys, want 2", len(got))
 	}
 	if string(got[0].Marshal()) != string(ed.PublicKey().Marshal()) || got[0].Comment != "ed" {
-		t.Errorf("erster Schlüssel falsch: %s %q", got[0].Format, got[0].Comment)
+		t.Errorf("first key wrong: %s %q", got[0].Format, got[0].Comment)
 	}
 	if got[1].Format != ssh.KeyAlgoRSA || got[1].Comment != "rsa" {
-		t.Errorf("zweiter Schlüssel falsch: %s %q", got[1].Format, got[1].Comment)
+		t.Errorf("second key wrong: %s %q", got[1].Format, got[1].Comment)
 	}
 }
 
@@ -90,7 +90,7 @@ func TestSignEd25519Verifies(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := ed.PublicKey().Verify(data, sig); err != nil {
-		t.Fatalf("Signatur ungültig: %v", err)
+		t.Fatalf("invalid signature: %v", err)
 	}
 }
 
@@ -108,10 +108,10 @@ func TestSignRSAHonoursHashFlags(t *testing.T) {
 			t.Fatalf("flags %d: %v", flags, err)
 		}
 		if sig.Format != format {
-			t.Errorf("flags %d: Format %s, erwartet %s", flags, sig.Format, format)
+			t.Errorf("flags %d: format %s, want %s", flags, sig.Format, format)
 		}
 		if err := r.PublicKey().Verify(data, sig); err != nil {
-			t.Errorf("flags %d: Signatur ungültig: %v", flags, err)
+			t.Errorf("flags %d: invalid signature: %v", flags, err)
 		}
 	}
 }
@@ -120,32 +120,32 @@ func TestSignUnknownKeyFails(t *testing.T) {
 	s, _ := newSession(t, AllowAll{}, newEd25519(t))
 	other := newEd25519(t).PublicKey()
 	if _, err := s.Sign(other, authData([]byte("sid"), "git", other, nil)); err == nil {
-		t.Fatal("Signatur mit unbekanntem Schlüssel erwartet Fehler")
+		t.Fatal("signing with an unknown key must fail")
 	}
 }
 
 func TestApproverSeesPeerAndKeyAndCanDeny(t *testing.T) {
 	ed := newEd25519(t)
-	approver := &recordingApprover{err: errors.New("abgelehnt")}
+	approver := &recordingApprover{err: errors.New("denied")}
 	s, _ := newSession(t, approver, ed)
 
 	if _, err := s.Sign(ed.PublicKey(), authData([]byte("sid"), "git", ed.PublicKey(), nil)); err == nil {
-		t.Fatal("abgelehnte Freigabe muss die Signatur verhindern")
+		t.Fatal("a denied approval must prevent the signature")
 	}
 	if len(approver.requests) != 1 {
-		t.Fatalf("Approver %d-mal gefragt, erwartet 1", len(approver.requests))
+		t.Fatalf("approver asked %d times, want 1", len(approver.requests))
 	}
 	req := approver.requests[0]
 	if req.Peer.PID != 4242 || req.Peer.UID != 501 {
-		t.Errorf("Peer falsch: %+v", req.Peer)
+		t.Errorf("wrong peer: %+v", req.Peer)
 	}
 	if req.Comment != "ed" || req.Fingerprint != ssh.FingerprintSHA256(ed.PublicKey()) {
-		t.Errorf("Schlüssel falsch: %q %s", req.Comment, req.Fingerprint)
+		t.Errorf("wrong key: %q %s", req.Comment, req.Fingerprint)
 	}
 }
 
-// Der Approver muss vor dem Entschlüsseln fragen, sonst käme in M3 die Touch-ID-Abfrage
-// der Secure Enclave vor dem Dialog mit Programm und Zielhost.
+// The approver must ask before decrypting; otherwise in M3 the Secure Enclave's Touch ID
+// prompt would come before the dialog showing program and target host.
 func TestApprovalHappensBeforeDecrypt(t *testing.T) {
 	ed := newEd25519(t)
 	order := []string{}
@@ -153,13 +153,13 @@ func TestApprovalHappensBeforeDecrypt(t *testing.T) {
 	keys.Add(ed, "ed")
 	a := New(keys, ApproverFunc(func(Request) error {
 		order = append(order, "approve")
-		return errors.New("nein")
+		return errors.New("no")
 	}), quiet)
 	if _, err := a.Session(Peer{}).Sign(ed.PublicKey(), authData([]byte("sid"), "git", ed.PublicKey(), nil)); err == nil {
-		t.Fatal("abgelehnte Freigabe muss die Signatur verhindern")
+		t.Fatal("a denied approval must prevent the signature")
 	}
 	if len(order) != 1 || order[0] != "approve" {
-		t.Fatalf("Reihenfolge %v: bei abgelehnter Freigabe darf nichts entschlüsselt werden", order)
+		t.Fatalf("order %v: nothing may be decrypted when approval is denied", order)
 	}
 }
 
@@ -179,7 +179,7 @@ func TestApproverNotAskedForUnknownKey(t *testing.T) {
 	other := newEd25519(t).PublicKey()
 	_, _ = s.Sign(other, authData([]byte("sid"), "git", other, nil))
 	if len(approver.requests) != 0 {
-		t.Fatal("für unbekannte Schlüssel darf kein Dialog erscheinen")
+		t.Fatal("no dialog may appear for unknown keys")
 	}
 }
 
@@ -197,14 +197,14 @@ func TestMutationsAreRefused(t *testing.T) {
 	}
 	for name, err := range checks {
 		if !errors.Is(err, ErrRefused) {
-			t.Errorf("%s: %v, erwartet ErrRefused", name, err)
+			t.Errorf("%s: %v, want ErrRefused", name, err)
 		}
 	}
 	if list, _ := keys.List(); len(list) != 1 {
-		t.Errorf("Schlüsselliste verändert: %d Einträge", len(list))
+		t.Errorf("key list changed: %d entries", len(list))
 	}
 	if _, err := s.Signers(); err == nil {
-		t.Error("Signers darf keine privaten Schlüssel herausgeben")
+		t.Error("Signers must not hand out private keys")
 	}
 }
 
@@ -219,14 +219,14 @@ func TestAuditSeesResult(t *testing.T) {
 	if _, err := s.Sign(ed.PublicKey(), authData([]byte("sid"), "git", ed.PublicKey(), nil)); err != nil {
 		t.Fatal(err)
 	}
-	a.Approver = ApproverFunc(func(Request) error { return errors.New("nein") })
+	a.Approver = ApproverFunc(func(Request) error { return errors.New("no") })
 	_, _ = s.Sign(ed.PublicKey(), authData([]byte("sid"), "git", ed.PublicKey(), nil))
 	if len(events) != 2 || events[0].Err != nil || events[0].Alg != ssh.KeyAlgoED25519 || events[1].Err == nil {
 		t.Fatalf("Audit: %+v", events)
 	}
 	_, _ = s.Sign(ed.PublicKey(), []byte("SSHSIG-commit"))
 	if len(events) != 3 || !errors.Is(events[2].Err, ErrNotAuthRequest) || events[2].Request.Comment != "ed" {
-		t.Fatalf("abgelehnte Commit-Signatur nicht im Audit: %+v", events)
+		t.Fatalf("refused commit signature missing from audit: %+v", events)
 	}
 }
 
@@ -234,7 +234,7 @@ func TestExtensionsUnsupported(t *testing.T) {
 	s, _ := newSession(t, AllowAll{}, newEd25519(t))
 	for _, ext := range []string{"query", "foo@example.com"} {
 		if _, err := s.Extension(ext, nil); !errors.Is(err, sshagent.ErrExtensionUnsupported) {
-			t.Errorf("%s: %v, erwartet ErrExtensionUnsupported", ext, err)
+			t.Errorf("%s: %v, want ErrExtensionUnsupported", ext, err)
 		}
 	}
 }

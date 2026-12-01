@@ -8,7 +8,7 @@ let package = Package(
         .executable(name: "sshvault-se", targets: ["sshvault-se"]),
     ],
     targets: [
-        // Hardware-unabhängiger Kern: ECIES-Entpacken, Dateiablage. Testbar ohne Secure Enclave.
+        // Hardware-independent core: ECIES unwrapping, file storage. Testable without Secure Enclave.
         .target(name: "SECore"),
         .executableTarget(name: "sshvault-se", dependencies: ["SECore"]),
         .testTarget(name: "SECoreTests", dependencies: ["SECore"]),

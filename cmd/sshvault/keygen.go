@@ -10,13 +10,13 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// sshvault keygen NAME: neuen Schlüssel im Tresor erzeugen. Auf stdout nur der öffentliche
-// Schlüssel (für pbcopy oder authorized_keys), Hinweise auf stderr.
+// sshvault keygen NAME: create a new key in the vault. Only the public key goes to stdout
+// (for pbcopy or authorized_keys), notes go to stderr.
 func cmdKeygen(args []string) error {
 	fs := flag.NewFlagSet("keygen", flag.ExitOnError)
-	typ := fs.String("type", "ed25519", "Schlüsseltyp: ed25519 oder ecdsa (P-256)")
-	comment := fs.String("comment", "", "Kommentar im öffentlichen Schlüssel (Standard: NAME)")
-	pubFile := fs.String("pub", "", "öffentlichen Schlüssel zusätzlich in diese Datei schreiben")
+	typ := fs.String("type", "ed25519", "key type: ed25519 or ecdsa (P-256)")
+	comment := fs.String("comment", "", "comment in the public key (default: NAME)")
+	pubFile := fs.String("pub", "", "also write the public key to this file")
 	pos := parse(fs, args)
 	if len(pos) != 1 {
 		usage()
@@ -27,14 +27,14 @@ func cmdKeygen(args []string) error {
 	}
 	if *pubFile != "" {
 		if _, err := os.Stat(*pubFile); err == nil {
-			return fmt.Errorf("sshvault: %s existiert schon", *pubFile)
+			return fmt.Errorf("sshvault: %s already exists", *pubFile)
 		}
 	}
 	_, v, err := boundVault()
 	if err != nil {
 		return err
 	}
-	u, err := v.Unlock(fmt.Sprintf("einen neuen Schlüssel „%s“ im Tresor erzeugen", name))
+	u, err := v.Unlock(fmt.Sprintf("create a new key “%s” in the vault", name))
 	if err != nil {
 		return err
 	}
@@ -47,10 +47,10 @@ func cmdKeygen(args []string) error {
 	fmt.Println(line)
 	if *pubFile != "" {
 		if err := os.WriteFile(*pubFile, []byte(line+"\n"), 0o644); err != nil {
-			return errors.Join(fmt.Errorf("sshvault: Schlüssel ist im Tresor, aber %s ließ sich nicht schreiben", *pubFile), err)
+			return errors.Join(fmt.Errorf("sshvault: the key is in the vault, but %s could not be written", *pubFile), err)
 		}
 	}
-	fmt.Fprintf(os.Stderr, "Erzeugt: %s (%s %s). Den öffentlichen Schlüssel oben beim Dienst oder in authorized_keys eintragen.\n",
+	fmt.Fprintf(os.Stderr, "Created: %s (%s %s). Add the public key above to the service or to authorized_keys.\n",
 		info.Name, info.PublicKey.Type(), ssh.FingerprintSHA256(info.PublicKey))
 	return nil
 }

@@ -12,13 +12,13 @@ public enum SEError: Error, CustomStringConvertible {
         case .io(let message): return message
         case .security(let call, let error):
             if let error { return "\(call): \(error.localizedDescription)" }
-            return "\(call) fehlgeschlagen"
+            return "\(call) failed"
         }
     }
 }
 
 public enum Files {
-    /// Schreibt atomar mit Rechten 0600. Für Schlüsselblobs und Klartext im Spike.
+    /// Writes atomically with permissions 0600. For key blobs and plaintext in the spike.
     public static func writePrivate(_ data: Data, to url: URL) throws {
         let dir = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(
@@ -26,10 +26,10 @@ public enum Files {
         let tmp = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString)")
         guard FileManager.default.createFile(
             atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600])
-        else { throw SEError.io("Kann \(tmp.path) nicht schreiben") }
+        else { throw SEError.io("cannot write \(tmp.path)") }
         if rename(tmp.path, url.path) != 0 {
             try? FileManager.default.removeItem(at: tmp)
-            throw SEError.io("Kann \(url.path) nicht ersetzen: \(String(cString: strerror(errno)))")
+            throw SEError.io("cannot replace \(url.path): \(String(cString: strerror(errno)))")
         }
     }
 }
@@ -38,8 +38,8 @@ public func sha256Hex(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
 }
 
-/// Startzeit des Systems (Sekunden seit 1970). Ändert sich mit jedem Neustart;
-/// der Selbsttest weist damit „Entpacken klappt nach Neustart“ nach.
+/// System boot time (seconds since 1970). Changes with every reboot;
+/// the self-test uses it to show that “unwrapping works after a reboot”.
 public func systemBootTime() -> Int {
     var tv = timeval()
     var size = MemoryLayout<timeval>.size

@@ -1,5 +1,5 @@
-// Package server stellt den Agent auf einem Unix-Socket bereit (DESIGN.md, „Socket & Konfiguration“):
-// Ordner 0700, Socket 0600, Verbindungen fremder UIDs werden sofort getrennt.
+// Package server serves the agent on a Unix socket (DESIGN.md, “Socket & configuration”):
+// directory 0700, socket 0600, connections from other UIDs are dropped immediately.
 package server
 
 import (
@@ -18,17 +18,17 @@ import (
 	"sshvault/internal/agent"
 )
 
-// sockaddr_un.sun_path hat auf macOS 104 Byte inklusive abschließender Null.
+// sockaddr_un.sun_path has 104 bytes on macOS including the terminating null.
 const maxSocketPath = 103
 
-var ErrAlreadyRunning = errors.New("sshvault: auf diesem Socket läuft bereits ein Agent")
+var ErrAlreadyRunning = errors.New("sshvault: an agent is already running on this socket")
 
-// Listen legt den Socket an. Der Ordner wird mit 0700 angelegt oder darauf verschärft,
-// der Socket bekommt 0600. Ein verwaister Socket (niemand lauscht) wird ersetzt,
-// eine andere Datei am Pfad nie.
+// Listen creates the socket. The directory is created with 0700 or tightened to it,
+// the socket gets 0600. A stale socket (nobody listening) is replaced,
+// any other file at the path never is.
 func Listen(path string) (net.Listener, error) {
 	if len(path) > maxSocketPath {
-		return nil, fmt.Errorf("sshvault: Socket-Pfad zu lang (%d Byte, macOS erlaubt %d): %s", len(path), maxSocketPath, path)
+		return nil, fmt.Errorf("sshvault: socket path too long (%d bytes, macOS allows %d): %s", len(path), maxSocketPath, path)
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -44,7 +44,7 @@ func Listen(path string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Zwischen bind und chmod schützt der 0700-Ordner.
+	// Between bind and chmod the 0700 directory protects the socket.
 	if err := os.Chmod(path, 0o600); err != nil {
 		l.Close()
 		return nil, err
@@ -61,7 +61,7 @@ func removeStale(path string) error {
 		return err
 	}
 	if fi.Mode()&fs.ModeSocket == 0 {
-		return fmt.Errorf("sshvault: %s existiert und ist kein Socket", path)
+		return fmt.Errorf("sshvault: %s exists and is not a socket", path)
 	}
 	if c, err := net.Dial("unix", path); err == nil {
 		c.Close()
@@ -70,15 +70,15 @@ func removeStale(path string) error {
 	return os.Remove(path)
 }
 
-// Server nimmt Verbindungen an und bedient jede mit einer eigenen Agent-Session.
+// Server accepts connections and serves each with its own agent session.
 type Server struct {
 	Agent *agent.Agent
 	Log   *slog.Logger
-	// PeerCred ermittelt UID und PID des Gegenübers; nil = PeerCredentials. Für Tests austauschbar.
+	// PeerCred determines UID and PID of the peer; nil = PeerCredentials. Replaceable for tests.
 	PeerCred func(*net.UnixConn) (agent.Peer, error)
 }
 
-// Serve läuft, bis l geschlossen wird, und liefert dann nil.
+// Serve runs until l is closed and then returns nil.
 func (s *Server) Serve(l net.Listener) error {
 	peerCred := s.PeerCred
 	if peerCred == nil {
@@ -102,25 +102,25 @@ func (s *Server) handle(conn net.Conn, peerCred func(*net.UnixConn) (agent.Peer,
 	defer conn.Close()
 	uc, ok := conn.(*net.UnixConn)
 	if !ok {
-		s.Log.Warn("keine Unix-Verbindung, getrennt")
+		s.Log.Warn("not a Unix connection, dropped")
 		return
 	}
 	peer, err := peerCred(uc)
 	if errors.Is(err, syscall.ENOTCONN) {
-		// Gegenüber hat schon wieder aufgelegt, z. B. die Prüfung „läuft bereits?“ eines Zweitstarts.
-		s.Log.Debug("Verbindung sofort geschlossen")
+		// The peer already hung up again, e.g. the “already running?” check of a second start.
+		s.Log.Debug("connection closed immediately")
 		return
 	}
 	if err != nil {
-		s.Log.Warn("Peer unbekannt, getrennt", "err", err)
+		s.Log.Warn("peer unknown, dropped", "err", err)
 		return
 	}
 	if peer.UID != uid {
-		s.Log.Warn("fremde UID, getrennt", "uid", peer.UID, "pid", peer.PID)
+		s.Log.Warn("foreign UID, dropped", "uid", peer.UID, "pid", peer.PID)
 		return
 	}
 	if err := sshagent.ServeAgent(s.Agent.Session(peer), conn); err != nil && !isEOF(err) {
-		s.Log.Debug("Verbindung beendet", "pid", peer.PID, "err", err)
+		s.Log.Debug("connection ended", "pid", peer.PID, "err", err)
 	}
 }
 

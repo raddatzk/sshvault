@@ -8,17 +8,17 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// session-bind@openssh.com und Prüfung der zu signierenden Daten (DESIGN.md, M3).
+// session-bind@openssh.com and checking the data to be signed (DESIGN.md, M3).
 //
-// OpenSSH (ab 8.9) bindet jede Agent-Verbindung an eine SSH-Sitzung: Es schickt den
-// Host-Key des Servers, die Session-ID und die Signatur des Servers über die Session-ID.
-// Der Agent prüft die Signatur, merkt sich Host und Session und signiert danach nur
-// Anmeldungen genau dieser Sitzung. Datei- und Commit-Signaturen (SSHSIG) und beliebige
-// andere Daten lehnt er ab.
+// OpenSSH (8.9 and later) binds every agent connection to an SSH session: it sends the
+// server's host key, the session ID and the server's signature over the session ID.
+// The agent verifies the signature, remembers host and session and from then on only signs
+// user authentications of exactly this session. It refuses file and commit signatures (SSHSIG)
+// and any other data.
 
 var (
-	ErrForwarded      = errors.New("sshvault: weitergeleitete Agent-Verbindung, Signatur verweigert")
-	ErrNotAuthRequest = errors.New("sshvault: nur SSH-Anmeldungen werden signiert")
+	ErrForwarded      = errors.New("sshvault: forwarded agent connection, signature refused")
+	ErrNotAuthRequest = errors.New("sshvault: only SSH logins are signed")
 )
 
 const (
@@ -41,36 +41,36 @@ func (s *session) handleSessionBind(contents []byte) error {
 		Forwarding bool
 	}
 	if err := ssh.Unmarshal(contents, &msg); err != nil {
-		return fmt.Errorf("session-bind unlesbar: %w", err)
+		return fmt.Errorf("session-bind unreadable: %w", err)
 	}
 	hostKey, err := ssh.ParsePublicKey(msg.HostKey)
 	if err != nil {
-		return fmt.Errorf("session-bind: Host-Key: %w", err)
+		return fmt.Errorf("session-bind: host key: %w", err)
 	}
 	var sig ssh.Signature
 	if err := ssh.Unmarshal(msg.Signature, &sig); err != nil {
-		return fmt.Errorf("session-bind: Signatur: %w", err)
+		return fmt.Errorf("session-bind: signature: %w", err)
 	}
 	if err := hostKey.Verify(msg.SessionID, &sig); err != nil {
-		return fmt.Errorf("session-bind: Host-Signatur ungültig: %w", err)
+		return fmt.Errorf("session-bind: invalid host signature: %w", err)
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if msg.Forwarding {
-		// Kein Agent-Forwarding in Version 1: Verbindung für Signaturen sperren.
+		// No agent forwarding in version 1: block the connection for signatures.
 		s.forwarded = true
 		return ErrForwarded
 	}
 	if s.binding != nil {
-		return errors.New("session-bind: Verbindung ist schon gebunden")
+		return errors.New("session-bind: connection is already bound")
 	}
 	s.binding = &sessionBinding{hostKey: hostKey, sessionID: msg.SessionID}
 	s.log.Debug("session-bind", "host", ssh.FingerprintSHA256(hostKey))
 	return nil
 }
 
-// authRequest sind die Felder einer publickey-Anmeldung (RFC 4252 §7).
+// authRequest holds the fields of a publickey user authentication (RFC 4252 §7).
 type authRequest struct {
 	SessionID []byte
 	Type      [1]byte
@@ -83,8 +83,8 @@ type authRequest struct {
 	Rest      []byte `ssh:"rest"`
 }
 
-// checkAuthData prüft, dass data eine Anmeldung mit key ist, passend zur gebundenen Sitzung.
-// Liefert Host-Key (nil, wenn der Client kein session-bind geschickt hat) und Benutzername.
+// checkAuthData checks that data is a user authentication with key, matching the bound session.
+// Returns the host key (nil if the client sent no session-bind) and the user name.
 func (s *session) checkAuthData(key ssh.PublicKey, data []byte) (ssh.PublicKey, string, error) {
 	s.mu.Lock()
 	forwarded, binding := s.forwarded, s.binding
@@ -93,23 +93,23 @@ func (s *session) checkAuthData(key ssh.PublicKey, data []byte) (ssh.PublicKey, 
 		return nil, "", ErrForwarded
 	}
 	if bytes.HasPrefix(data, []byte("SSHSIG")) {
-		return nil, "", fmt.Errorf("%w (SSHSIG: Datei- oder Commit-Signatur)", ErrNotAuthRequest)
+		return nil, "", fmt.Errorf("%w (SSHSIG: file or commit signature)", ErrNotAuthRequest)
 	}
 	var req authRequest
 	if err := ssh.Unmarshal(data, &req); err != nil {
 		return nil, "", fmt.Errorf("%w (%v)", ErrNotAuthRequest, err)
 	}
 	if req.Type[0] != msgUserAuthRequest || !req.HasSig || req.Service != "ssh-connection" {
-		return nil, "", fmt.Errorf("%w (keine publickey-Anmeldung)", ErrNotAuthRequest)
+		return nil, "", fmt.Errorf("%w (not a publickey login)", ErrNotAuthRequest)
 	}
 	if !bytes.Equal(req.PubKey, key.Marshal()) {
-		return nil, "", fmt.Errorf("%w (Schlüssel in den Daten ist nicht der angefragte)", ErrNotAuthRequest)
+		return nil, "", fmt.Errorf("%w (key in the data is not the requested one)", ErrNotAuthRequest)
 	}
 	var hostInData ssh.PublicKey
 	switch req.Method {
 	case methodPublicKey:
 		if len(req.Rest) != 0 {
-			return nil, "", fmt.Errorf("%w (Daten nach der Anmeldung)", ErrNotAuthRequest)
+			return nil, "", fmt.Errorf("%w (data after the login request)", ErrNotAuthRequest)
 		}
 	case methodPublicKeyHostbound:
 		var h struct {
@@ -124,19 +124,19 @@ func (s *session) checkAuthData(key ssh.PublicKey, data []byte) (ssh.PublicKey, 
 		}
 		hostInData = k
 	default:
-		return nil, "", fmt.Errorf("%w (Methode %q)", ErrNotAuthRequest, req.Method)
+		return nil, "", fmt.Errorf("%w (method %q)", ErrNotAuthRequest, req.Method)
 	}
 
 	if binding == nil {
-		// Client ohne session-bind: Anmeldung erlaubt, Zielhost unbekannt. Ein Host-Key aus
-		// hostbound-Daten ist hier nicht von einem Server bestätigt und wird nicht angezeigt.
+		// Client without session-bind: login allowed, target host unknown. A host key from
+		// hostbound data is not confirmed by a server here and is not shown.
 		return nil, req.User, nil
 	}
 	if !bytes.Equal(req.SessionID, binding.sessionID) {
-		return nil, "", fmt.Errorf("%w (andere Sitzung als per session-bind gebunden)", ErrNotAuthRequest)
+		return nil, "", fmt.Errorf("%w (different session than bound via session-bind)", ErrNotAuthRequest)
 	}
 	if hostInData != nil && !bytes.Equal(hostInData.Marshal(), binding.hostKey.Marshal()) {
-		return nil, "", fmt.Errorf("%w (anderer Host als per session-bind gebunden)", ErrNotAuthRequest)
+		return nil, "", fmt.Errorf("%w (different host than bound via session-bind)", ErrNotAuthRequest)
 	}
 	return binding.hostKey, req.User, nil
 }

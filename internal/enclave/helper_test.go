@@ -7,12 +7,12 @@ import (
 	"testing"
 )
 
-// Läuft nur mit echtem Helfer und Secure Enclave: SSHVAULT_SE=bin/sshvault-se go test ./internal/enclave
-// Policy "none", damit kein Touch-ID-Dialog erscheint.
+// Runs only with the real helper and Secure Enclave: SSHVAULT_SE=bin/sshvault-se go test ./internal/enclave
+// Policy "none", so that no Touch ID dialog appears.
 func TestHelperRoundTrip(t *testing.T) {
 	path := os.Getenv("SSHVAULT_SE")
 	if path == "" {
-		t.Skip("SSHVAULT_SE nicht gesetzt")
+		t.Skip("SSHVAULT_SE not set")
 	}
 	abs, _ := filepath.Abs(path)
 	h := &Helper{Path: abs, KeyPath: filepath.Join(t.TempDir(), "device.key")}
@@ -22,7 +22,7 @@ func TestHelperRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(pub) != 65 || pub[0] != 4 {
-		t.Fatalf("öffentlicher Schlüssel: %d Byte", len(pub))
+		t.Fatalf("public key: %d bytes", len(pub))
 	}
 	again, err := h.PublicKey()
 	if err != nil || !bytes.Equal(again, pub) {
@@ -39,11 +39,11 @@ func TestHelperRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(got, secret) {
-		t.Fatal("entpackt != verpackt")
+		t.Fatal("unwrapped != wrapped")
 	}
 
 	blob[len(blob)-1] ^= 1
 	if _, err := h.Unwrap(blob, "Test"); err == nil {
-		t.Fatal("verändertes Chiffrat muss fehlschlagen")
+		t.Fatal("modified ciphertext must fail")
 	}
 }

@@ -15,13 +15,13 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// Geräte (DESIGN.md, „Gerätekopplung“): Kopplung mit zwei Prüfungen, Entfernen, Rotation.
+// Devices (DESIGN.md, “Device Pairing & iCloud Sync”): pairing with two checks, removal, rotation.
 //
-//  1. Neues Gerät legt pairing/<id>.json an und zeigt den Prüfcode der Anfrage.
-//  2. Altes Gerät zeigt denselben Code, der Nutzer vergleicht und bestätigt; das alte Gerät
-//     verpackt den Vault Key für das neue und zeigt den Tresor-Fingerprint.
-//  3. Neues Gerät entsperrt ohne Bindung (Inspect), zeigt den Fingerprint, der Nutzer
-//     vergleicht, erst dann bindet es sich (Bind).
+//  1. The new device creates pairing/<id>.json and shows the request's pairing code.
+//  2. The old device shows the same code, the user compares and confirms; the old device
+//     wraps the vault key for the new one and shows the vault fingerprint.
+//  3. The new device unlocks without a binding (Inspect), shows the fingerprint, the user
+//     compares, and only then does it bind itself (Bind).
 
 const (
 	pairingDirName = "pairing"
@@ -30,10 +30,10 @@ const (
 
 func ecdhP256() ecdh.Curve { return ecdh.P256() }
 
-// Fingerprint zeigt eine Key-ID vergleichbar: 16 Zeichen Crockford-Base32 (80 Bit), z. B.
-// „7K2Q-DM9X-TF4B-8WQ1“. Der Fingerprint ist langlebig und wird angezeigt; ein Angreifer
-// könnte offline nach einem passenden Vault Key suchen. 2^80 Versuche sind dafür zu viele
-// (Review M4; 60 Bit wären mit viel Rechenleistung erreichbar).
+// Fingerprint renders a key ID in a comparable form: 16 characters of Crockford Base32
+// (80 bits), e.g. “7K2Q-DM9X-TF4B-8WQ1”. The fingerprint is long-lived and displayed; an
+// attacker could search offline for a matching vault key. 2^80 attempts are too many for
+// that (review M4; 60 bits would be reachable with a lot of computing power).
 func Fingerprint(keyID string) string {
 	raw, err := hex.DecodeString(keyID)
 	if err != nil {
@@ -63,8 +63,8 @@ func groupBase32(raw []byte, chars, group int) string {
 
 func (u *Unlocked) Fingerprint() string { return Fingerprint(u.keys.keyID) }
 
-// BoundFingerprint liefert den Fingerprint des Tresors, an den dieses Gerät gebunden ist,
-// ohne zu entsperren (aus dem lokalen Zustand).
+// BoundFingerprint returns the fingerprint of the vault this device is bound to,
+// without unlocking (from the local state).
 func (v *Vault) BoundFingerprint() (string, error) {
 	b, err := v.State.bound()
 	if err != nil || b == nil {
@@ -73,10 +73,9 @@ func (v *Vault) BoundFingerprint() (string, error) {
 	return Fingerprint(b.KeyID), nil
 }
 
-// Bind bindet dieses Gerät an den entsperrten Tresor. Nur nach bestätigtem Fingerprint.
-// Ist das Gerät schon gebunden (rebind nach Rotation), muss es derselbe Tresor sein und der
-// Zähler darf nicht sinken: Ein rebind ist kein Weg, einen anderen oder älteren Tresor
-// unterzuschieben.
+// Bind binds this device to the unlocked vault. Only after the fingerprint was confirmed.
+// If the device is already bound (rebind after rotation), it must be the same vault and the
+// counter must not decrease: a rebind is no way to substitute a different or older vault.
 func (u *Unlocked) Bind() error {
 	m, err := u.v.readManifest()
 	if err != nil {
@@ -101,7 +100,7 @@ func (u *Unlocked) Bind() error {
 	return u.v.State.bind(binding{VaultID: m.VaultID, KeyID: u.keys.keyID, Counter: m.Counter})
 }
 
-// --- Kopplung
+// --- Pairing
 
 type PairingRequest struct {
 	Format    int    `json:"format"`
@@ -112,8 +111,8 @@ type PairingRequest struct {
 	Created   string `json:"created"`
 }
 
-// PairingCode bindet alle Felder der Anfrage: 12 Zeichen (60 Bit), z. B. „ABCD-EFGH-JKMN“.
-// Kürzer wäre gefährlich, weil ein Angreifer Name und ID frei variieren kann.
+// PairingCode binds all fields of the request: 12 characters (60 bits), e.g. “ABCD-EFGH-JKMN”.
+// Shorter would be dangerous, because an attacker can vary the name and ID freely.
 func PairingCode(r PairingRequest) string {
 	sum := sha256.Sum256(ssh.Marshal(struct {
 		Magic     string
@@ -130,7 +129,7 @@ func (v *Vault) pairingPath(id string) string {
 	return filepath.Join(v.Dir, pairingDirName, id+".json")
 }
 
-// WritePairingRequest legt die Anfrage dieses (noch ungebundenen) Geräts an.
+// WritePairingRequest creates the request of this (not yet bound) device.
 func (v *Vault) WritePairingRequest() (PairingRequest, error) {
 	if b, err := v.State.bound(); err != nil {
 		return PairingRequest{}, err
@@ -154,35 +153,39 @@ func (v *Vault) WritePairingRequest() (PairingRequest, error) {
 	return r, writeFileAtomic(v.pairingPath(r.ID), raw)
 }
 
-// RemovePairingRequest entfernt eine eigene Anfrage (z. B. nach Abbruch).
+// RemovePairingRequest removes this device's own request (e.g. after cancelling).
 func (v *Vault) RemovePairingRequest(id string) {
 	if uuidPattern.MatchString(id) {
 		os.Remove(v.pairingPath(id))
 	}
 }
 
+// errPairingExpired marks a pairing request that is too old (or from the future);
+// PairingRequests deletes such requests.
+var errPairingExpired = errors.New("expired")
+
 func (r PairingRequest) validate(now time.Time) error {
 	if r.Format != formatVersion || !uuidPattern.MatchString(r.ID) || !uuidPattern.MatchString(r.DeviceID) {
-		return errors.New("Format, ID oder Geräte-ID ungültig")
+		return errors.New("invalid format, ID or device ID")
 	}
 	if r.Name == "" || printable(r.Name) != r.Name || len(r.Name) > 100 {
-		return errors.New("Gerätename leer, zu lang oder mit Steuerzeichen")
+		return errors.New("device name empty, too long or containing control characters")
 	}
 	if _, err := ecdhP256().NewPublicKey(r.PublicKey); err != nil {
-		return fmt.Errorf("öffentlicher Schlüssel ungültig: %v", err)
+		return fmt.Errorf("invalid public key: %v", err)
 	}
 	created, err := time.Parse(time.RFC3339, r.Created)
 	if err != nil {
-		return fmt.Errorf("Zeitstempel: %v", err)
+		return fmt.Errorf("timestamp: %v", err)
 	}
 	if now.Sub(created) > pairingTTL || created.Sub(now) > time.Minute {
-		return fmt.Errorf("abgelaufen (älter als %v) oder aus der Zukunft", pairingTTL)
+		return fmt.Errorf("%w (older than %v) or from the future", errPairingExpired, pairingTTL)
 	}
 	return nil
 }
 
-// PairingRequests liefert gültige, nicht abgelaufene Anfragen. Ungültige werden gemeldet,
-// abgelaufene gelöscht.
+// PairingRequests returns valid, unexpired requests. Invalid ones are reported,
+// expired ones deleted.
 func (v *Vault) PairingRequests() ([]PairingRequest, []error) {
 	files, err := filepath.Glob(filepath.Join(v.Dir, pairingDirName, "*.json"))
 	if err != nil {
@@ -203,13 +206,13 @@ func (v *Vault) PairingRequests() ([]PairingRequest, []error) {
 		}
 		if err := r.validate(time.Now()); err != nil {
 			problems = append(problems, fmt.Errorf("%s: %v", filepath.Base(f), err))
-			if strings.Contains(err.Error(), "abgelaufen") {
+			if errors.Is(err, errPairingExpired) {
 				os.Remove(f)
 			}
 			continue
 		}
 		if filepath.Base(f) != r.ID+".json" {
-			problems = append(problems, fmt.Errorf("%s: Dateiname passt nicht zur ID", filepath.Base(f)))
+			problems = append(problems, fmt.Errorf("%s: file name does not match the ID", filepath.Base(f)))
 			continue
 		}
 		reqs = append(reqs, r)
@@ -217,11 +220,11 @@ func (v *Vault) PairingRequests() ([]PairingRequest, []error) {
 	return reqs, problems
 }
 
-// ApprovePairing verpackt den Vault Key für das Gerät aus der Anfrage und trägt es ein.
-// Nur nach bestätigtem Prüfcode aufrufen.
+// ApprovePairing wraps the vault key for the device from the request and registers it.
+// Call only after the pairing code was confirmed.
 func (u *Unlocked) ApprovePairing(r PairingRequest) error {
 	if err := r.validate(time.Now()); err != nil {
-		return fmt.Errorf("sshvault: Kopplungsanfrage: %w", err)
+		return fmt.Errorf("sshvault: pairing request: %w", err)
 	}
 	m, err := u.load()
 	if err != nil {
@@ -229,7 +232,7 @@ func (u *Unlocked) ApprovePairing(r PairingRequest) error {
 	}
 	for _, d := range m.Devices {
 		if d.ID == r.DeviceID || string(d.PublicKey) == string(r.PublicKey) {
-			return fmt.Errorf("sshvault: Gerät %q ist schon eingetragen", d.Name)
+			return fmt.Errorf("sshvault: device %q is already registered", d.Name)
 		}
 	}
 	wrapped, err := u.v.Enclave.Wrap(r.PublicKey, u.vaultKey)
@@ -246,8 +249,8 @@ func (u *Unlocked) ApprovePairing(r PairingRequest) error {
 	return nil
 }
 
-// HasDevice prüft (ohne Entsperren), ob dieses Gerät im Manifest steht: für das Warten auf
-// die Freigabe. Nicht authentisiert; die Prüfung folgt mit Inspect und Fingerprint.
+// HasDevice checks (without unlocking) whether this device is listed in the manifest: for
+// waiting on the approval. Not authenticated; the check follows with Inspect and Fingerprint.
 func (v *Vault) HasDevice() (bool, error) {
 	m, err := v.readManifest()
 	if err != nil {
@@ -258,7 +261,7 @@ func (v *Vault) HasDevice() (bool, error) {
 	}), nil
 }
 
-// --- Geräte anzeigen und entfernen
+// --- Listing and removing devices
 
 func (u *Unlocked) Devices() ([]DeviceRecord, error) {
 	m, err := u.load()
@@ -268,14 +271,14 @@ func (u *Unlocked) Devices() ([]DeviceRecord, error) {
 	return m.Devices, nil
 }
 
-// HasRecovery meldet, ob eine Recovery eingerichtet ist (geprüftes Manifest).
+// HasRecovery reports whether recovery is set up (verified manifest).
 func (u *Unlocked) HasRecovery() (bool, error) {
 	m, err := u.load()
 	return m.Recovery != nil, err
 }
 
-// RemoveDevice entfernt ein anderes Gerät. Es kennt den Vault Key danach weiterhin, falls es
-// ihn schon entpackt oder kopiert hat: gegen ein gestohlenes Gerät hilft nur Rotate.
+// RemoveDevice removes another device. It still knows the vault key afterwards if it has
+// already unwrapped or copied it: against a stolen device only Rotate helps.
 func (u *Unlocked) RemoveDevice(nameOrID string) (DeviceRecord, error) {
 	m, err := u.load()
 	if err != nil {
@@ -295,12 +298,12 @@ func (u *Unlocked) RemoveDevice(nameOrID string) (DeviceRecord, error) {
 		case 1:
 			i = matches[0]
 		default:
-			return DeviceRecord{}, fmt.Errorf("sshvault: mehrere Geräte heißen %q; mit der ID entfernen (sshvault status)", nameOrID)
+			return DeviceRecord{}, fmt.Errorf("sshvault: multiple devices are named %q; remove by ID (sshvault status)", nameOrID)
 		}
 	}
 	d := m.Devices[i]
 	if d.ID == u.v.Device.ID {
-		return DeviceRecord{}, errors.New("sshvault: das eigene Gerät lässt sich nicht entfernen (von einem anderen Gerät aus tun)")
+		return DeviceRecord{}, errors.New("sshvault: this device cannot remove itself (do it from another device)")
 	}
 	m.Devices = slices.Delete(m.Devices, i, i+1)
 	return d, u.commit(m)
@@ -308,22 +311,22 @@ func (u *Unlocked) RemoveDevice(nameOrID string) (DeviceRecord, error) {
 
 // --- Rotation
 
-// Rotate erzeugt einen neuen Vault Key, verschlüsselt alle Einträge neu (unter neuen IDs)
-// und verpackt den Key für alle eingetragenen Geräte. Mit newRecoveryPass bekommt der Tresor
-// eine NEUE Recovery; die alte Passphrase gilt nicht mehr (sie würde sonst alte, zurück-
-// gespielte Manifeste mit dem kompromittierten Key öffnen). Ohne entfällt die Recovery.
+// Rotate creates a new vault key, re-encrypts all entries (under new IDs) and wraps the
+// key for all registered devices. With newRecoveryPass the vault gets a NEW recovery; the
+// old passphrase is no longer valid (otherwise it would open old, rolled-back manifests
+// with the compromised key). Without it, recovery is dropped.
 //
-// Vorher wird der alte Stand lokal gesichert (state-Ordner/backups/rotate-…): Schreibt ein
-// Gerät mit älterer iCloud-Kopie das alte Manifest zurück, sind die Einträge nicht verloren.
-// Reihenfolge: Sicherung, neue Dateien, Manifest, alte Dateien löschen.
-// Andere Geräte müssen danach den neuen Fingerprint bestätigen (rebind). Liefert ihn.
+// Beforehand the old state is backed up locally (state directory/backups/rotate-…): if a
+// device with an older iCloud copy writes the old manifest back, the entries are not lost.
+// Order: backup, new files, manifest, delete old files.
+// Other devices must then confirm the new fingerprint (rebind). Returns it.
 func (u *Unlocked) Rotate(newRecoveryPass []byte) (string, error) {
 	m, err := u.load()
 	if err != nil {
 		return "", err
 	}
 	if err := u.backup(m); err != nil {
-		return "", fmt.Errorf("sshvault: Sicherung vor der Rotation: %w", err)
+		return "", fmt.Errorf("sshvault: backup before rotation: %w", err)
 	}
 
 	newKey := randomBytes(vaultKeySize)
@@ -392,7 +395,7 @@ func (u *Unlocked) Rotate(newRecoveryPass []byte) (string, error) {
 	if err := u.v.writeManifest(m, newKeys.mac); err != nil {
 		return fail(err, written)
 	}
-	// Ab hier gilt der neue Tresor.
+	// From here on the new vault applies.
 	u.keys.clear()
 	clear(u.vaultKey)
 	u.keys, u.vaultKey = newKeys, newKey
@@ -405,8 +408,8 @@ func (u *Unlocked) Rotate(newRecoveryPass []byte) (string, error) {
 	return u.Fingerprint(), nil
 }
 
-// backup kopiert Manifest und Einträge in einen lokalen Ordner (nicht iCloud). Die Dateien
-// sind verschlüsselt wie im Tresor; zurückkopieren und rebind stellt den alten Stand her.
+// backup copies the manifest and entries to a local directory (not iCloud). The files are
+// encrypted as in the vault; copying them back and rebinding restores the old state.
 func (u *Unlocked) backup(m Manifest) error {
 	dir := filepath.Join(filepath.Dir(u.v.State.path), "backups",
 		fmt.Sprintf("rotate-%s-%d", time.Now().UTC().Format("20060102T150405Z"), m.Counter))
@@ -429,7 +432,7 @@ func (u *Unlocked) backup(m Manifest) error {
 	return nil
 }
 
-// Status fasst das Manifest zusammen, ohne zu entsperren (nicht authentisiert, nur Anzeige).
+// Status summarizes the manifest without unlocking (not authenticated, display only).
 type Status struct {
 	VaultID  string
 	Counter  uint64
@@ -443,7 +446,7 @@ func (v *Vault) Status() (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	for i := range m.Devices { // aus iCloud, ungeprüft: nicht roh ins Terminal
+	for i := range m.Devices { // from iCloud, unverified: not raw to the terminal
 		m.Devices[i].Name = printable(m.Devices[i].Name)
 		m.Devices[i].Added = printable(m.Devices[i].Added)
 		m.Devices[i].ID = printable(m.Devices[i].ID)

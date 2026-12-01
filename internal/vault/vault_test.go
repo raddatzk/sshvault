@@ -21,8 +21,8 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// fakeEnclave ersetzt die Secure Enclave in Tests: verpackt mit AES-GCM unter einem
-// aus dem öffentlichen Geräteschlüssel abgeleiteten Schlüssel. Nur Testdouble, nicht sicher.
+// fakeEnclave replaces the Secure Enclave in tests: wraps with AES-GCM under a key derived
+// from the public device key. Test double only, not secure.
 type fakeEnclave struct {
 	pub        []byte
 	unwraps    int
@@ -58,7 +58,7 @@ func (f *fakeEnclave) Unwrap(blob []byte, reason string) ([]byte, error) {
 	}
 	a := fakeAEAD(f.pub)
 	if len(blob) < a.NonceSize() {
-		return nil, errors.New("blob zu kurz")
+		return nil, errors.New("blob too short")
 	}
 	return a.Open(nil, blob[:a.NonceSize()], blob[a.NonceSize():], nil)
 }
@@ -142,7 +142,7 @@ func (f *fixture) expectVerify(want error) {
 		u.Close()
 	}
 	if !errors.Is(err, want) {
-		f.t.Fatalf("erwartet %v, bekam %v", want, err)
+		f.t.Fatalf("expected %v, got %v", want, err)
 	}
 }
 
@@ -160,7 +160,7 @@ func genKeys(t *testing.T) map[string]crypto.PrivateKey {
 	return map[string]crypto.PrivateKey{"ed25519": ed, "ecdsa": ec, "rsa": r}
 }
 
-// --- Grundfunktionen
+// --- Basic functions
 
 func TestInitCreatesManifestAndRefusesSecondInit(t *testing.T) {
 	f := newFixture(t)
@@ -168,11 +168,11 @@ func TestInitCreatesManifestAndRefusesSecondInit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.vault.Init(false); !errors.Is(err, ErrExists) {
-		t.Fatalf("zweites Init: %v, erwartet ErrExists", err)
+		t.Fatalf("second Init: %v, expected ErrExists", err)
 	}
 	raw, _ := os.ReadFile(f.path("manifest.json"))
 	if strings.Contains(string(raw), "vault_key") {
-		t.Fatal("Manifest darf keinen Klartext-Vault-Key enthalten")
+		t.Fatal("manifest must not contain a plaintext vault key")
 	}
 }
 
@@ -192,7 +192,7 @@ func TestImportSignRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := info.PublicKey.Verify(data, sig); err != nil {
-			t.Errorf("%s: Signatur passt nicht zum gelisteten öffentlichen Schlüssel: %v", name, err)
+			t.Errorf("%s: signature does not match the listed public key: %v", name, err)
 		}
 		release()
 		u.Close()
@@ -201,7 +201,7 @@ func TestImportSignRoundTrip(t *testing.T) {
 	defer u.Close()
 	infos, err := u.Verify()
 	if err != nil || len(infos) != 3 {
-		t.Fatalf("Verify: %d Einträge, %v", len(infos), err)
+		t.Fatalf("Verify: %d entries, %v", len(infos), err)
 	}
 }
 
@@ -216,7 +216,7 @@ func TestPrivateKeyNeverOnDiskInPlaintext(t *testing.T) {
 		}
 		raw, _ := os.ReadFile(p)
 		if strings.Contains(string(raw), seed) || strings.Contains(string(raw), "PRIVATE KEY") {
-			t.Errorf("%s enthält Klartext des privaten Schlüssels", p)
+			t.Errorf("%s contains the private key in plaintext", p)
 		}
 		return nil
 	})
@@ -232,7 +232,7 @@ func TestListDoesNotUnlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	if f.enclave.unwraps != before {
-		t.Fatal("List darf den Vault Key nicht entpacken (kein Touch ID für ssh-add -L)")
+		t.Fatal("List must not unwrap the vault key (no Touch ID for ssh-add -L)")
 	}
 	if len(list) != 1 || list[0].Name != "gh" || list[0].Comment != "gh@test" ||
 		string(list[0].PublicKey.Marshal()) != string(info.PublicKey.Marshal()) {
@@ -246,7 +246,7 @@ func TestDuplicateNameRejected(t *testing.T) {
 	u := f.unlock()
 	defer u.Close()
 	if _, err := u.Import(genKeys(t)["ed25519"], "gh", ""); !errors.Is(err, ErrDuplicate) {
-		t.Fatalf("gleicher Name: %v, erwartet ErrDuplicate", err)
+		t.Fatalf("same name: %v, expected ErrDuplicate", err)
 	}
 }
 
@@ -257,7 +257,7 @@ func TestDuplicateKeyRejected(t *testing.T) {
 	u := f.unlock()
 	defer u.Close()
 	if _, err := u.Import(key, "gh2", ""); !errors.Is(err, ErrDuplicate) {
-		t.Fatalf("gleicher Schlüssel: %v, erwartet ErrDuplicate", err)
+		t.Fatalf("same key: %v, expected ErrDuplicate", err)
 	}
 }
 
@@ -272,36 +272,36 @@ func TestRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := u.Remove("a"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("zweites Remove: %v, erwartet ErrNotFound", err)
+		t.Fatalf("second Remove: %v, expected ErrNotFound", err)
 	}
 	u.Close()
 
 	if _, err := os.Stat(f.entryPath(a)); !os.IsNotExist(err) {
-		t.Error("Eintragsdatei sollte gelöscht sein")
+		t.Error("entry file should be deleted")
 	}
 	list, _ := f.vault.List()
 	if len(list) != 1 || list[0].Name != "b" {
-		t.Fatalf("nach Remove: %+v", list)
+		t.Fatalf("after Remove: %+v", list)
 	}
 	f.expectVerify(nil)
 }
 
 func TestDeniedUnwrapFails(t *testing.T) {
 	f := newFixture(t)
-	f.enclave.deny = errors.New("Touch ID abgebrochen")
+	f.enclave.deny = errors.New("Touch ID canceled")
 	if _, err := f.vault.Unlock("test"); err == nil {
-		t.Fatal("Unlock muss fehlschlagen, wenn die Secure Enclave ablehnt")
+		t.Fatal("Unlock must fail when the Secure Enclave refuses")
 	}
 }
 
-// --- Manipulation (DESIGN.md, STRIDE „Tampering“)
+// --- Tampering (DESIGN.md, STRIDE “Tampering”)
 
 func TestTamperedCiphertextDetected(t *testing.T) {
 	f := newFixture(t)
 	info := f.importKey("gh", genKeys(t)["ed25519"])
 	f.editJSON(f.entryPath(info), func(m map[string]any) {
 		ct := []byte(m["ciphertext"].(string))
-		ct[10] ^= 1 // ein Base64-Zeichen ändern
+		ct[10] ^= 1 // change one Base64 character
 		m["ciphertext"] = string(ct)
 	})
 	f.expectVerify(ErrTampered)
@@ -328,20 +328,20 @@ func TestTamperedEntryMetadataDetected(t *testing.T) {
 	}
 }
 
-// Ein kaputter Eintrag darf die anderen nicht blockieren; Signieren bleibt trotzdem strikt.
+// A broken entry must not block the others; signing still stays strict.
 func TestBrokenEntryDoesNotHideOthers(t *testing.T) {
 	f := newFixture(t)
 	keys := genKeys(t)
 	bad := f.importKey("bad", keys["ed25519"])
 	f.importKey("good", keys["ecdsa"])
-	os.Remove(f.entryPath(bad)) // z. B. von iCloud noch nicht geliefert
+	os.Remove(f.entryPath(bad)) // e.g. not yet delivered by iCloud
 
 	list, err := f.vault.List()
 	if !errors.Is(err, ErrTampered) {
-		t.Fatalf("List: Fehler %v, erwartet ErrTampered für den kaputten Eintrag", err)
+		t.Fatalf("List: error %v, expected ErrTampered for the broken entry", err)
 	}
 	if len(list) != 1 || list[0].Name != "good" {
-		t.Fatalf("List: %+v, erwartet nur good", list)
+		t.Fatalf("List: %+v, expected only good", list)
 	}
 
 	var warned []error
@@ -349,12 +349,12 @@ func TestBrokenEntryDoesNotHideOthers(t *testing.T) {
 	k.Warn = func(err error) { warned = append(warned, err) }
 	entries, err := k.List()
 	if err != nil || len(entries) != 1 || len(warned) != 1 {
-		t.Fatalf("Keys.List: %d Einträge, err %v, %d Warnungen", len(entries), err, len(warned))
+		t.Fatalf("Keys.List: %d entries, err %v, %d warnings", len(entries), err, len(warned))
 	}
 	u := f.unlock()
 	defer u.Close()
 	if _, _, err := u.Signer(bad.ID); !errors.Is(err, ErrTampered) {
-		t.Fatalf("Signer für kaputten Eintrag: %v", err)
+		t.Fatalf("Signer for broken entry: %v", err)
 	}
 }
 
@@ -372,7 +372,7 @@ func TestSwappedEntryFilesDetected(t *testing.T) {
 	u := f.unlock()
 	defer u.Close()
 	if _, _, err := u.Signer(a.ID); !errors.Is(err, ErrTampered) {
-		t.Fatalf("Signer nach Vertauschen: %v, erwartet ErrTampered", err)
+		t.Fatalf("Signer after swapping: %v, expected ErrTampered", err)
 	}
 }
 
@@ -387,20 +387,20 @@ func TestUnlistedEntryFileReported(t *testing.T) {
 	f := newFixture(t)
 	info := f.importKey("gh", genKeys(t)["ed25519"])
 	raw, _ := os.ReadFile(f.entryPath(info))
-	// z. B. eine iCloud-Konfliktkopie oder ein eingeschleuster Eintrag
+	// e.g. an iCloud conflict copy or an injected entry
 	os.WriteFile(f.path("keys", "gh 2.json"), raw, 0o600)
 	f.expectVerify(ErrTampered)
 
 	list, err := f.vault.List()
 	if err != nil || len(list) != 1 {
-		t.Fatalf("List darf nur Einträge aus dem Manifest zeigen: %d, %v", len(list), err)
+		t.Fatalf("List must only show entries from the manifest: %d, %v", len(list), err)
 	}
 }
 
 func TestEntryFromOtherVaultRejected(t *testing.T) {
 	f := newFixture(t)
 	g := newFixture(t)
-	g.vault.Enclave, g.vault.Device = f.vault.Enclave, f.vault.Device // gleiches Gerät, anderer Tresor
+	g.vault.Enclave, g.vault.Device = f.vault.Enclave, f.vault.Device // same device, different vault
 	os.RemoveAll(g.dir)
 	if err := g.vault.Init(true); err != nil {
 		t.Fatal(err)
@@ -416,9 +416,9 @@ func TestEntryFromOtherVaultRejected(t *testing.T) {
 func TestManifestEditDetected(t *testing.T) {
 	cases := map[string]func(map[string]any){
 		"counter":     func(m map[string]any) { m["counter"] = m["counter"].(float64) + 5 },
-		"mac fehlt":   func(m map[string]any) { delete(m, "mac") },
-		"eintrag weg": func(m map[string]any) { m["entries"] = map[string]any{} },
-		"fremdes feld": func(m map[string]any) {
+		"mac missing": func(m map[string]any) { delete(m, "mac") },
+		"entry gone":  func(m map[string]any) { m["entries"] = map[string]any{} },
+		"foreign field": func(m map[string]any) {
 			m["extra"] = true
 		},
 	}
@@ -439,14 +439,14 @@ func TestOldManifestDetected(t *testing.T) {
 	old, _ := os.ReadFile(f.path("manifest.json"))
 
 	u := f.unlock()
-	if _, err := u.Remove(gh.Name); err != nil { // z. B. nach Schlüsseltausch entfernt
+	if _, err := u.Remove(gh.Name); err != nil { // e.g. removed after a key change
 		t.Fatal(err)
 	}
 	u.Close()
-	os.WriteFile(f.path("manifest.json"), old, 0o600) // Angreifer spielt alte Version zurück
+	os.WriteFile(f.path("manifest.json"), old, 0o600) // attacker rolls back to the old version
 
 	if _, err := f.vault.Unlock("test"); !errors.Is(err, ErrRollback) {
-		t.Fatalf("altes Manifest: %v, erwartet ErrRollback", err)
+		t.Fatalf("old manifest: %v, expected ErrRollback", err)
 	}
 }
 
@@ -454,7 +454,7 @@ func TestSubstitutedVaultDetected(t *testing.T) {
 	f := newFixture(t)
 	f.importKey("gh", genKeys(t)["ed25519"])
 
-	// Angreifer kennt den öffentlichen Geräteschlüssel und baut einen eigenen Tresor dafür.
+	// The attacker knows the public device key and builds a vault of their own for it.
 	evil := &Vault{
 		Dir:     filepath.Join(t.TempDir(), "evil"),
 		State:   OpenState(filepath.Join(t.TempDir(), "state.json")),
@@ -469,12 +469,12 @@ func TestSubstitutedVaultDetected(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.vault.Unlock("test"); !errors.Is(err, ErrVaultMismatch) {
-		t.Fatalf("untergeschobener Tresor: %v, erwartet ErrVaultMismatch", err)
+		t.Fatalf("substituted vault: %v, expected ErrVaultMismatch", err)
 	}
 }
 
-// Wie oben, aber der Angreifer übernimmt auch die Tresor-ID. Erkennbar nur an der Key-ID,
-// die das Gerät sich beim Binden gemerkt hat.
+// As above, but the attacker also reuses the vault ID. Detectable only by the key ID the
+// device remembered when binding.
 func TestSubstitutedVaultWithSameIDDetected(t *testing.T) {
 	f := newFixture(t)
 	orig, err := f.vault.readManifest()
@@ -493,40 +493,40 @@ func TestSubstitutedVaultWithSameIDDetected(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.vault.Unlock("test"); !errors.Is(err, ErrVaultMismatch) {
-		t.Fatalf("fremder Vault Key unter gleicher ID: %v, erwartet ErrVaultMismatch", err)
+		t.Fatalf("foreign vault key under the same ID: %v, expected ErrVaultMismatch", err)
 	}
 }
 
-// Review-Befund 1: Ohne Bindung darf ein Gerät keinem Tresor vertrauen (kein TOFU).
+// Review finding 1: without a binding a device must not trust any vault (no TOFU).
 func TestUnboundDeviceRefusesUnlock(t *testing.T) {
 	f := newFixture(t)
-	f.vault.State = OpenState(filepath.Join(t.TempDir(), "leer.json")) // z. B. state.json verloren
+	f.vault.State = OpenState(filepath.Join(t.TempDir(), "empty.json")) // e.g. state.json lost
 	before := f.enclave.unwraps
 	if _, err := f.vault.Unlock("test"); !errors.Is(err, ErrNotBound) {
-		t.Fatalf("ungebundenes Gerät: %v, erwartet ErrNotBound", err)
+		t.Fatalf("unbound device: %v, expected ErrNotBound", err)
 	}
 	if f.enclave.unwraps != before {
-		t.Fatal("ohne Bindung darf gar nicht erst entpackt werden")
+		t.Fatal("without a binding nothing may be unwrapped at all")
 	}
 }
 
-// Review-Befund 3: gelöschtes Manifest fällt auf, und init überschreibt die Bindung nicht still.
+// Review finding 3: a deleted manifest is detected, and init does not silently overwrite the binding.
 func TestDeletedManifestIsTamperingNotFreshStart(t *testing.T) {
 	f := newFixture(t)
 	f.importKey("gh", genKeys(t)["ed25519"])
 	os.Remove(f.path("manifest.json"))
 	if _, err := f.vault.List(); !errors.Is(err, ErrTampered) {
-		t.Fatalf("List ohne Manifest: %v, erwartet ErrTampered", err)
+		t.Fatalf("List without manifest: %v, expected ErrTampered", err)
 	}
 	if err := f.vault.Init(false); !errors.Is(err, ErrAlreadyBound) {
-		t.Fatalf("Init bei bestehender Bindung: %v, erwartet ErrAlreadyBound", err)
+		t.Fatalf("Init with existing binding: %v, expected ErrAlreadyBound", err)
 	}
 	if err := f.vault.Init(true); err != nil {
-		t.Fatalf("Init mit replace: %v", err)
+		t.Fatalf("Init with replace: %v", err)
 	}
 }
 
-// Review-Befund 4: IDs aus dem Manifest landen in Dateipfaden.
+// Review finding 4: IDs from the manifest end up in file paths.
 func TestInvalidEntryIDRejected(t *testing.T) {
 	f := newFixture(t)
 	f.importKey("gh", genKeys(t)["ed25519"])
@@ -541,8 +541,8 @@ func TestInvalidEntryIDRejected(t *testing.T) {
 	}
 	u.Close()
 	list, err := f.vault.List()
-	if !errors.Is(err, ErrTampered) || !strings.Contains(err.Error(), "ungültige Eintrags-ID") || len(list) != 1 {
-		t.Fatalf("List: %d Einträge, %v", len(list), err)
+	if !errors.Is(err, ErrTampered) || !strings.Contains(err.Error(), "invalid entry ID") || len(list) != 1 {
+		t.Fatalf("List: %d entries, %v", len(list), err)
 	}
 	f.expectVerify(ErrTampered)
 }
@@ -552,22 +552,22 @@ func TestControlCharactersNeutralised(t *testing.T) {
 	u := f.unlock()
 	defer u.Close()
 	if _, err := u.Import(genKeys(t)["ed25519"], "gh\x1b[2J", ""); err == nil {
-		t.Fatal("Name mit Steuerzeichen muss abgelehnt werden")
+		t.Fatal("name with control characters must be rejected")
 	}
 	info, err := u.Import(genKeys(t)["ed25519"], "gh", "evil\x1b]0;title\x07\u202e")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.ContainsAny(info.Comment, "\x1b\x07\u202e") {
-		t.Fatalf("Kommentar nicht bereinigt: %q", info.Comment)
+		t.Fatalf("comment not sanitized: %q", info.Comment)
 	}
 }
 
 func TestUnknownDevice(t *testing.T) {
 	f := newFixture(t)
-	f.vault.Device = Device{ID: "dev-2", Name: "Anderer Mac", PublicKey: []byte("x")}
+	f.vault.Device = Device{ID: "dev-2", Name: "Other Mac", PublicKey: []byte("x")}
 	if _, err := f.vault.Unlock("test"); !errors.Is(err, ErrUnknownDevice) {
-		t.Fatalf("fremdes Gerät: %v, erwartet ErrUnknownDevice", err)
+		t.Fatalf("foreign device: %v, expected ErrUnknownDevice", err)
 	}
 }
 
@@ -577,18 +577,18 @@ func TestEvictedFileReported(t *testing.T) {
 	f := newFixture(t)
 	os.Rename(f.path("manifest.json"), f.path(".manifest.json.icloud"))
 	if _, err := f.vault.List(); !errors.Is(err, ErrEvicted) {
-		t.Fatalf("ausgelagertes Manifest: %v, erwartet ErrEvicted", err)
+		t.Fatalf("evicted manifest: %v, expected ErrEvicted", err)
 	}
 }
 
 func TestNotInitialized(t *testing.T) {
-	v := &Vault{Dir: filepath.Join(t.TempDir(), "nix"), State: OpenState(filepath.Join(t.TempDir(), "s.json"))}
+	v := &Vault{Dir: filepath.Join(t.TempDir(), "none"), State: OpenState(filepath.Join(t.TempDir(), "s.json"))}
 	if _, err := v.List(); !errors.Is(err, ErrNotInitialized) {
-		t.Fatalf("leerer Ordner: %v, erwartet ErrNotInitialized", err)
+		t.Fatalf("empty directory: %v, expected ErrNotInitialized", err)
 	}
 }
 
-// --- OpenSSH-Import
+// --- OpenSSH import
 
 func TestParseOpenSSH(t *testing.T) {
 	_, ed, _ := ed25519.GenerateKey(rand.Reader)
@@ -596,7 +596,7 @@ func TestParseOpenSSH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enc, err := ssh.MarshalPrivateKeyWithPassphrase(ed, "c", []byte("geheim"))
+	enc, err := ssh.MarshalPrivateKeyWithPassphrase(ed, "c", []byte("secret"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -606,18 +606,18 @@ func TestParseOpenSSH(t *testing.T) {
 	}
 
 	if _, err := ParseOpenSSH(pem.EncodeToMemory(plain), pass("unused")); err != nil || asked != 0 {
-		t.Fatalf("unverschlüsselt: %v, Passphrase %d-mal gefragt", err, asked)
+		t.Fatalf("unencrypted: %v, passphrase asked %d times", err, asked)
 	}
-	key, err := ParseOpenSSH(pem.EncodeToMemory(enc), pass("geheim"))
+	key, err := ParseOpenSSH(pem.EncodeToMemory(enc), pass("secret"))
 	if err != nil {
-		t.Fatalf("verschlüsselt: %v", err)
+		t.Fatalf("encrypted: %v", err)
 	}
 	signer, err := ssh.NewSignerFromKey(key)
 	if err != nil || string(signer.PublicKey().Marshal()) != string(mustPub(t, ed).Marshal()) {
-		t.Fatalf("falscher Schlüssel: %v", err)
+		t.Fatalf("wrong key: %v", err)
 	}
-	if _, err := ParseOpenSSH(pem.EncodeToMemory(enc), pass("falsch")); err == nil {
-		t.Fatal("falsche Passphrase muss fehlschlagen")
+	if _, err := ParseOpenSSH(pem.EncodeToMemory(enc), pass("wrong")); err == nil {
+		t.Fatal("wrong passphrase must fail")
 	}
 }
 

@@ -11,13 +11,12 @@ import (
 	"sshvault/internal/agent"
 )
 
-// Keys stellt den Tresor dem Agent bereit (agent.Keys). Der Vault Key wird beim ersten
-// Signieren entpackt und bleibt bis Lock im Speicher; ab M3 leeren Bildschirmsperre und
-// Ruhezustand ihn.
+// Keys provides the vault to the agent (agent.Keys). The vault key is unwrapped on the first
+// signature and stays in memory until Lock; from M3 on, screen lock and sleep clear it.
 type Keys struct {
 	v      *Vault
 	reason string
-	// Warn erhält Probleme mit einzelnen Einträgen; die übrigen Schlüssel bleiben verfügbar.
+	// Warn receives problems with individual entries; the remaining keys stay available.
 	Warn func(error)
 	mu   sync.Mutex
 	u    *Unlocked
@@ -25,8 +24,8 @@ type Keys struct {
 
 func NewKeys(v *Vault, reason string) *Keys { return &Keys{v: v, reason: reason} }
 
-// List liefert vor dem Entsperren die unauthentisierte Liste (nur zum Anzeigen), danach
-// die aus dem geprüften Manifest.
+// List returns the unauthenticated list (display only) before unlocking, and afterwards
+// the one from the verified manifest.
 func (k *Keys) List() ([]agent.Entry, error) {
 	k.mu.Lock()
 	u := k.u
@@ -36,8 +35,8 @@ func (k *Keys) List() ([]agent.Entry, error) {
 	if u != nil {
 		infos, err = u.List()
 		if staleUnlock(err) {
-			// Nicht auf die ungeprüfte Liste ausweichen: Eingeschleuste Einträge sollen nach dem
-			// Entsperren nicht in ssh-add -L erscheinen. Neu entsperrt wird bei der nächsten Signatur.
+			// Do not fall back to the unverified list: injected entries must not appear in
+			// ssh-add -L after unlocking. The next signature unlocks again.
 			k.dropUnlocked(u)
 			return nil, err
 		}
@@ -78,37 +77,37 @@ func (k *Keys) Signer(e agent.Entry) (ssh.Signer, func(), error) {
 	}
 	signer, info, release, err := k.u.signerWithInfo(e.ID)
 	if staleUnlock(err) {
-		// Vault Key passt nicht mehr (z. B. von anderem Prozess rotiert) oder Manipulation:
-		// verwerfen, die nächste Anfrage entsperrt neu und prüft dabei die Bindung.
+		// Vault key no longer matches (e.g. rotated by another process) or tampering:
+		// discard it; the next request unlocks again and checks the binding in doing so.
 		k.u.Close()
 		k.u = nil
 	}
 	if err != nil {
 		return nil, nil, err
 	}
-	// Lookup kann aus unauthentisierten Daten stammen (vor dem Entsperren): Nur signieren,
-	// wenn der entschlüsselte Schlüssel der angefragte ist und der Name, den der
-	// Freigabedialog gezeigt hat, der geprüfte Name ist.
+	// Lookup may stem from unauthenticated data (before unlocking): only sign if the
+	// decrypted key is the requested one and the name shown by the approval dialog is
+	// the verified name.
 	if string(signer.PublicKey().Marshal()) != string(e.PublicKey.Marshal()) {
 		release()
-		return nil, nil, tampered("Eintrag %s gehört nicht zum angefragten Schlüssel", e.ID)
+		return nil, nil, tampered("entry %s does not belong to the requested key", e.ID)
 	}
 	if info.Name != e.Comment {
 		release()
-		return nil, nil, tampered("Eintrag %s: Name im Dialog (%q) ist nicht der geprüfte (%q)", e.ID, e.Comment, info.Name)
+		return nil, nil, tampered("entry %s: name in the dialog (%q) is not the verified one (%q)", e.ID, e.Comment, info.Name)
 	}
 	return signer, release, nil
 }
 
-// Unlocked meldet, ob der Vault Key im Speicher ist.
+// Unlocked reports whether the vault key is in memory.
 func (k *Keys) Unlocked() bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.u != nil
 }
 
-// Unlock entsperrt mit dem Text des Freigabedialogs (approve.Vault): ein einziger
-// Touch-ID-Dialog für Freigabe und Secure Enclave.
+// Unlock unlocks with the text of the approval dialog (approve.Vault): a single
+// Touch ID dialog for approval and the Secure Enclave.
 func (k *Keys) Unlock(reason string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -140,7 +139,7 @@ func (k *Keys) dropUnlocked(u *Unlocked) {
 	}
 }
 
-// Lock verwirft den Vault Key aus dem Speicher.
+// Lock discards the vault key from memory.
 func (k *Keys) Lock() {
 	k.mu.Lock()
 	defer k.mu.Unlock()

@@ -1,8 +1,8 @@
-// Package agent implementiert den SSH-Agent von sshvault (DESIGN.md, „Agent-Protokoll & Freigabe“).
+// Package agent implements the sshvault SSH agent (DESIGN.md, “Agent Protocol & Approval”).
 //
-// Der Agent beherrscht nur REQUEST_IDENTITIES und SIGN_REQUEST. Schlüssel hinzufügen, entfernen,
-// sperren und private Schlüssel herausgeben lehnt er ab; Schlüssel kommen nur über die CLI in den Tresor.
-// Jede Verbindung bekommt eine eigene Session, die weiß, wer am anderen Ende sitzt (Peer).
+// The agent only handles REQUEST_IDENTITIES and SIGN_REQUEST. It refuses adding, removing and
+// locking keys as well as handing out private keys; keys only enter the vault through the CLI.
+// Every connection gets its own session, which knows who is at the other end (peer).
 package agent
 
 import (
@@ -16,74 +16,74 @@ import (
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
 
-// ErrRefused: Operation, die sshvault über das Agent-Protokoll grundsätzlich nicht anbietet.
-var ErrRefused = errors.New("sshvault: über das Agent-Protokoll nicht erlaubt; Schlüssel nur über die sshvault-CLI verwalten")
+// ErrRefused: an operation sshvault never offers over the agent protocol.
+var ErrRefused = errors.New("sshvault: not allowed over the agent protocol; manage keys only with the sshvault CLI")
 
-// Peer ist der Prozess am anderen Ende des Sockets.
+// Peer is the process at the other end of the socket.
 type Peer struct {
 	UID int
 	PID int
 }
 
-// Request beschreibt eine Signaturanfrage für die Freigabe.
+// Request describes a signature request for approval.
 type Request struct {
 	Peer        Peer
-	Comment     string // Name des Schlüssels im Tresor
-	Fingerprint string // des Schlüssels
-	// HostKey ist der per session-bind bestätigte Zielhost, nil wenn der Client keinen schickt.
+	Comment     string // name of the key in the vault
+	Fingerprint string // of the key
+	// HostKey is the target host confirmed via session-bind, nil if the client sends none.
 	HostKey ssh.PublicKey
-	User    string // Benutzername auf dem Zielhost
+	User    string // user name on the target host
 }
 
-// Event meldet das Ergebnis einer Signaturanfrage (Log, Mitteilung).
+// Event reports the outcome of a signature request (log, notification).
 type Event struct {
 	Request Request
-	Err     error  // nil = signiert
-	Alg     string // Signaturalgorithmus bei Erfolg
+	Err     error  // nil = signed
+	Alg     string // signature algorithm on success
 }
 
-// Approver entscheidet über eine Signatur. Ab M3: Touch ID über den Swift-Helfer.
+// Approver decides on a signature. From M3 on: Touch ID via the Swift helper.
 type Approver interface {
 	Approve(Request) error
 }
 
-// ApproverFunc macht aus einer Funktion einen Approver.
+// ApproverFunc turns a function into an Approver.
 type ApproverFunc func(Request) error
 
 func (f ApproverFunc) Approve(r Request) error { return f(r) }
 
-// AllowAll gibt jede Signatur frei. Nur für M1 und Tests.
+// AllowAll approves every signature. Only for M1 and tests.
 type AllowAll struct{}
 
 func (AllowAll) Approve(Request) error { return nil }
 
-// Entry ist ein angebotener öffentlicher Schlüssel.
+// Entry is an offered public key.
 type Entry struct {
 	ID        string
 	PublicKey ssh.PublicKey
 	Comment   string
 }
 
-// Keys liefert die Schlüssel. M1: im Speicher; ab M2: aus dem Tresor.
+// Keys provides the keys. M1: in memory; from M2 on: from the vault.
 //
-// Nachschlagen und Entschlüsseln sind getrennt, damit die Freigabe dazwischen liegt:
-// Lookup braucht kein Entsperren, Signer erst nach der Freigabe.
+// Lookup and decryption are separate so that approval sits in between:
+// Lookup needs no unlocking, Signer is called only after approval.
 type Keys interface {
 	List() ([]Entry, error)
-	// Lookup findet den Eintrag zu pub, ohne zu entsperren, oder liefert ErrUnknownKey.
+	// Lookup finds the entry for pub without unlocking, or returns ErrUnknownKey.
 	Lookup(pub ssh.PublicKey) (Entry, error)
-	// Signer entschlüsselt den Eintrag. release verwirft den Klartext so gut wie möglich.
+	// Signer decrypts the entry. release discards the plaintext as well as possible.
 	Signer(e Entry) (signer ssh.Signer, release func(), err error)
 }
 
-var ErrUnknownKey = errors.New("sshvault: Schlüssel nicht im Tresor")
+var ErrUnknownKey = errors.New("sshvault: key not in the vault")
 
-// Agent hält, was alle Verbindungen teilen.
+// Agent holds what all connections share.
 type Agent struct {
 	Keys     Keys
 	Approver Approver
 	Log      *slog.Logger
-	// Audit erhält jede Signaturanfrage, die bis zur Freigabe kam, mit Ergebnis. Optional.
+	// Audit receives every signature request that reached approval, with its outcome. Optional.
 	Audit func(Event)
 }
 
@@ -91,7 +91,7 @@ func New(keys Keys, approver Approver, log *slog.Logger) *Agent {
 	return &Agent{Keys: keys, Approver: approver, Log: log}
 }
 
-// Session liefert den Agent für eine einzelne Verbindung.
+// Session returns the agent for a single connection.
 func (a *Agent) Session(peer Peer) sshagent.ExtendedAgent {
 	return &session{agent: a, peer: peer, log: a.Log.With("pid", peer.PID)}
 }
@@ -131,9 +131,9 @@ func (s *session) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.S
 	fp := ssh.FingerprintSHA256(key)
 	hostKey, user, err := s.checkAuthData(key, data)
 	if err != nil {
-		s.log.Warn("sign abgelehnt", "key", fp, "err", err)
+		s.log.Warn("sign refused", "key", fp, "err", err)
 		if s.agent.Audit != nil {
-			// Auch Versuche, z. B. Commit-Signaturen, gehören ins Log: Wer hat es versucht?
+			// Attempts such as commit signatures belong in the log too: who tried it?
 			entry, _ := s.agent.Keys.Lookup(key)
 			s.agent.Audit(Event{Request: Request{Peer: s.peer, Comment: entry.Comment, Fingerprint: fp}, Err: err})
 		}
@@ -141,7 +141,7 @@ func (s *session) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.S
 	}
 	entry, err := s.agent.Keys.Lookup(key)
 	if err != nil {
-		s.log.Info("sign abgelehnt", "key", fp, "err", err)
+		s.log.Info("sign refused", "key", fp, "err", err)
 		return nil, err
 	}
 	req := Request{Peer: s.peer, Comment: entry.Comment, Fingerprint: fp, HostKey: hostKey, User: user}
@@ -158,21 +158,21 @@ func (s *session) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.S
 
 func (s *session) approveAndSign(req Request, entry Entry, data []byte, flags sshagent.SignatureFlags) (*ssh.Signature, error) {
 	if err := s.agent.Approver.Approve(req); err != nil {
-		s.log.Info("sign nicht freigegeben", "key", req.Fingerprint, "comment", entry.Comment, "err", err)
+		s.log.Info("sign not approved", "key", req.Fingerprint, "comment", entry.Comment, "err", err)
 		return nil, err
 	}
 	signer, release, err := s.agent.Keys.Signer(entry)
 	if err != nil {
-		s.log.Warn("Schlüssel nicht lesbar", "key", req.Fingerprint, "comment", entry.Comment, "err", err)
+		s.log.Warn("key not readable", "key", req.Fingerprint, "comment", entry.Comment, "err", err)
 		return nil, err
 	}
 	defer release()
 	sig, err := sign(signer, data, flags)
 	if err != nil {
-		s.log.Warn("sign fehlgeschlagen", "key", req.Fingerprint, "err", err)
+		s.log.Warn("sign failed", "key", req.Fingerprint, "err", err)
 		return nil, err
 	}
-	host := "unbekannt"
+	host := "unknown"
 	if req.HostKey != nil {
 		host = ssh.FingerprintSHA256(req.HostKey)
 	}
@@ -180,14 +180,14 @@ func (s *session) approveAndSign(req Request, entry Entry, data []byte, flags ss
 	return sig, nil
 }
 
-// sign wählt bei RSA den Hash nach den Flags aus der Anfrage (rsa-sha2-256/-512).
+// sign picks the hash for RSA according to the flags in the request (rsa-sha2-256/-512).
 func sign(signer ssh.Signer, data []byte, flags sshagent.SignatureFlags) (*ssh.Signature, error) {
 	if flags == 0 {
 		return signer.Sign(rand.Reader, data)
 	}
 	algSigner, ok := signer.(ssh.AlgorithmSigner)
 	if !ok {
-		return nil, fmt.Errorf("sshvault: %T unterstützt keine Algorithmuswahl", signer)
+		return nil, fmt.Errorf("sshvault: %T does not support choosing an algorithm", signer)
 	}
 	switch flags {
 	case sshagent.SignatureFlagRsaSha256:
@@ -195,12 +195,12 @@ func sign(signer ssh.Signer, data []byte, flags sshagent.SignatureFlags) (*ssh.S
 	case sshagent.SignatureFlagRsaSha512:
 		return algSigner.SignWithAlgorithm(rand.Reader, data, ssh.KeyAlgoRSASHA512)
 	default:
-		return nil, fmt.Errorf("sshvault: nicht unterstützte Signatur-Flags %d", flags)
+		return nil, fmt.Errorf("sshvault: unsupported signature flags %d", flags)
 	}
 }
 
 func (s *session) refuse(op string) error {
-	s.log.Warn("abgelehnt", "op", op)
+	s.log.Warn("refused", "op", op)
 	return ErrRefused
 }
 
@@ -211,12 +211,12 @@ func (s *session) Lock([]byte) error              { return s.refuse("lock") }
 func (s *session) Unlock([]byte) error            { return s.refuse("unlock") }
 func (s *session) Signers() ([]ssh.Signer, error) { return nil, ErrRefused }
 
-// Extension: x/crypto reicht Erweiterungen roh durch; session-bind@openssh.com wertet der
-// Agent selbst aus (bind.go), alle anderen sind nicht unterstützt.
+// Extension: x/crypto passes extensions through raw; the agent handles session-bind@openssh.com
+// itself (bind.go), all others are unsupported.
 func (s *session) Extension(extensionType string, contents []byte) ([]byte, error) {
 	if extensionType == extSessionBind {
 		if err := s.handleSessionBind(contents); err != nil {
-			s.log.Warn("session-bind abgelehnt", "err", err)
+			s.log.Warn("session-bind refused", "err", err)
 			return nil, err
 		}
 		return nil, nil

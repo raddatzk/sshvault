@@ -12,10 +12,10 @@ import (
 	"time"
 )
 
-// Config ist ~/Library/Application Support/sshvault/config (lokal, nicht in iCloud: sonst
-// könnte ein Angreifer mit iCloud-Zugriff die Freigabedauer hochsetzen). Syntax wie ssh_config:
+// Config is ~/Library/Application Support/sshvault/config (local, not in iCloud: otherwise
+// an attacker with iCloud access could raise the approval duration). Syntax like ssh_config:
 //
-//	approve-for 1m          # Standard
+//	approve-for 1m          # default
 //	notify yes
 //
 //	host github.com *.github.com
@@ -24,8 +24,8 @@ import (
 //	key prod
 //	  approve-for 0
 //
-// Treffen eine host- und eine key-Regel zu, gilt der kürzere Wert. Innerhalb von host bzw.
-// key gilt die erste passende Regel. Obergrenze 15 Minuten.
+// If both a host and a key rule match, the shorter value applies. Within host or key
+// rules, the first matching rule applies. Upper limit 15 minutes.
 type Config struct {
 	ApproveFor time.Duration
 	Notify     bool
@@ -46,7 +46,7 @@ const (
 
 func DefaultConfig() *Config { return &Config{ApproveFor: DefaultApproveFor, Notify: true} }
 
-// LoadConfig liest die Datei; fehlt sie, gelten die Standardwerte.
+// LoadConfig reads the file; if it is missing, the defaults apply.
 func LoadConfig(file string) (*Config, error) {
 	f, err := os.Open(file)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -80,7 +80,7 @@ func ParseConfig(r io.Reader) (*Config, error) {
 		switch kw {
 		case "host", "key":
 			if len(args) == 0 {
-				return nil, fmt.Errorf("Zeile %d: %s ohne Muster", n, kw)
+				return nil, fmt.Errorf("line %d: %s without pattern", n, kw)
 			}
 			r := rule{patterns: args}
 			if kw == "host" {
@@ -97,11 +97,11 @@ func ParseConfig(r io.Reader) (*Config, error) {
 			}
 		case "approve-for":
 			if len(args) != 1 {
-				return nil, fmt.Errorf("Zeile %d: approve-for braucht genau einen Wert", n)
+				return nil, fmt.Errorf("line %d: approve-for needs exactly one value", n)
 			}
 			d, err := parseDuration(args[0])
 			if err != nil {
-				return nil, fmt.Errorf("Zeile %d: %w", n, err)
+				return nil, fmt.Errorf("line %d: %w", n, err)
 			}
 			if block != nil {
 				block.approveFor, block.set = d, true
@@ -110,14 +110,14 @@ func ParseConfig(r io.Reader) (*Config, error) {
 			}
 		case "notify":
 			if block != nil {
-				return nil, fmt.Errorf("Zeile %d: notify nur global, nicht in host/key", n)
+				return nil, fmt.Errorf("line %d: notify only globally, not in host/key", n)
 			}
 			if len(args) != 1 || (args[0] != "yes" && args[0] != "no") {
-				return nil, fmt.Errorf("Zeile %d: notify yes|no", n)
+				return nil, fmt.Errorf("line %d: notify yes|no", n)
 			}
 			c.Notify = args[0] == "yes"
 		default:
-			return nil, fmt.Errorf("Zeile %d: unbekannte Angabe %q", n, fields[0])
+			return nil, fmt.Errorf("line %d: unknown keyword %q", n, fields[0])
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -126,7 +126,7 @@ func ParseConfig(r io.Reader) (*Config, error) {
 	for _, rs := range [][]rule{c.hosts, c.keys} {
 		for _, r := range rs {
 			if !r.set {
-				return nil, fmt.Errorf("Regel %q ohne approve-for", strings.Join(r.patterns, " "))
+				return nil, fmt.Errorf("rule %q without approve-for", strings.Join(r.patterns, " "))
 			}
 		}
 	}
@@ -139,16 +139,16 @@ func parseDuration(s string) (time.Duration, error) {
 	}
 	d, err := time.ParseDuration(s)
 	if err != nil {
-		return 0, fmt.Errorf("Dauer %q: z. B. 0, 30s, 1m, 5m", s)
+		return 0, fmt.Errorf("duration %q: e.g. 0, 30s, 1m, 5m", s)
 	}
 	if d < 0 || d > MaxApproveFor {
-		return 0, fmt.Errorf("Dauer %q: erlaubt 0 bis %v", s, MaxApproveFor)
+		return 0, fmt.Errorf("duration %q: allowed 0 to %v", s, MaxApproveFor)
 	}
 	return d, nil
 }
 
-// ApproveFor liefert, wie lange eine Freigabe gilt. hostNames aus known_hosts, hostFP der
-// Fingerprint des Host-Keys (leer bei unbekanntem Host), keyName der Name im Tresor.
+// ApproveForRequest returns how long an approval stays valid. hostNames from known_hosts, hostFP
+// the fingerprint of the host key (empty for an unknown host), keyName the name in the vault.
 func (c *Config) ApproveForRequest(hostNames []string, hostFP, keyName string) time.Duration {
 	hostRule := c.firstHost(hostNames, hostFP)
 	keyRule := c.firstKey(keyName)
@@ -166,7 +166,7 @@ func (c *Config) ApproveForRequest(hostNames []string, hostFP, keyName string) t
 
 func (c *Config) firstHost(names []string, fp string) *rule {
 	if fp == "" {
-		return nil // unbekannter Host: nur Standard und key-Regeln
+		return nil // unknown host: only default and key rules
 	}
 	for i, r := range c.hosts {
 		for _, p := range r.patterns {

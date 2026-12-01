@@ -14,7 +14,7 @@ import (
 
 func TestParseConfig(t *testing.T) {
 	c, err := ParseConfig(strings.NewReader(`
-# Kommentar
+# comment
 approve-for 2m
 notify no
 
@@ -39,38 +39,38 @@ key github
 		key   string
 		want  time.Duration
 	}{
-		{[]string{"github.com"}, "SHA256:x", "work", 5 * time.Minute},    // nur host
-		{[]string{"github.com"}, "SHA256:x", "github", 30 * time.Second}, // host 5m, key 30s: kürzer gewinnt
-		{[]string{"db.prod.example.com"}, "SHA256:x", "work", 0},         // Muster
-		{nil, "SHA256:abc", "work", 0},                                   // per Fingerprint
-		{[]string{"other.org"}, "SHA256:x", "work", 2 * time.Minute},     // Standard
-		{[]string{"other.org"}, "SHA256:x", "prod-db", 0},                // nur key
-		{nil, "", "work", 2 * time.Minute},                               // unbekannter Host
-		{[]string{"github.com"}, "", "work", 2 * time.Minute},            // ohne session-bind keine host-Regel
+		{[]string{"github.com"}, "SHA256:x", "work", 5 * time.Minute},    // host only
+		{[]string{"github.com"}, "SHA256:x", "github", 30 * time.Second}, // host 5m, key 30s: shorter wins
+		{[]string{"db.prod.example.com"}, "SHA256:x", "work", 0},         // pattern
+		{nil, "SHA256:abc", "work", 0},                                   // by fingerprint
+		{[]string{"other.org"}, "SHA256:x", "work", 2 * time.Minute},     // default
+		{[]string{"other.org"}, "SHA256:x", "prod-db", 0},                // key only
+		{nil, "", "work", 2 * time.Minute},                               // unknown host
+		{[]string{"github.com"}, "", "work", 2 * time.Minute},            // no host rule without session-bind
 	}
 	for _, tc := range cases {
 		if got := c.ApproveForRequest(tc.names, tc.fp, tc.key); got != tc.want {
-			t.Errorf("%v %s %s: %v, erwartet %v", tc.names, tc.fp, tc.key, got, tc.want)
+			t.Errorf("%v %s %s: %v, want %v", tc.names, tc.fp, tc.key, got, tc.want)
 		}
 	}
 }
 
 func TestConfigDefaultsAndErrors(t *testing.T) {
-	c, err := LoadConfig(filepath.Join(t.TempDir(), "fehlt"))
+	c, err := LoadConfig(filepath.Join(t.TempDir(), "missing"))
 	if err != nil || c.ApproveFor != time.Minute || !c.Notify {
-		t.Fatalf("Standard: %+v %v", c, err)
+		t.Fatalf("defaults: %+v %v", c, err)
 	}
 	for name, text := range map[string]string{
-		"zu lang":          "approve-for 1h",
-		"negativ":          "approve-for -1m",
-		"unlesbar":         "approve-for bald",
-		"unbekannt":        "approve-forever 1m",
-		"regel ohne wert":  "host a.example\n",
-		"notify im block":  "host a\n approve-for 1m\n notify yes",
-		"host ohne muster": "host\n approve-for 1m",
+		"too long":             "approve-for 1h",
+		"negative":             "approve-for -1m",
+		"unreadable":           "approve-for soon",
+		"unknown":              "approve-forever 1m",
+		"rule without value":   "host a.example\n",
+		"notify in block":      "host a\n approve-for 1m\n notify yes",
+		"host without pattern": "host\n approve-for 1m",
 	} {
 		if _, err := ParseConfig(strings.NewReader(text)); err == nil {
-			t.Errorf("%s: Fehler erwartet", name)
+			t.Errorf("%s: want an error", name)
 		}
 	}
 }
@@ -94,29 +94,29 @@ func TestHostNamesFromKnownHosts(t *testing.T) {
 	f2 := filepath.Join(dir, "global")
 	os.WriteFile(f2, []byte(line("[git.example.com]:2222", key)), 0o600)
 
-	got := HostNames(key, f1, f2, filepath.Join(dir, "fehlt"))
+	got := HostNames(key, f1, f2, filepath.Join(dir, "missing"))
 	want := []string{"github.com", "git.example.com", "140.82.121.4"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("HostNames: %v, erwartet %v", got, want)
+		t.Fatalf("HostNames: %v, want %v", got, want)
 	}
 	if HostNames(nil, f1) != nil {
-		t.Fatal("ohne Host-Key keine Namen")
+		t.Fatal("no names without a host key")
 	}
 }
 
 func TestProcessChainOfThisProcess(t *testing.T) {
 	chain := ProcessChain(os.Getpid(), 10)
 	if len(chain) < 2 {
-		t.Fatalf("Kette zu kurz: %+v", chain)
+		t.Fatalf("chain too short: %+v", chain)
 	}
 	exe, _ := os.Executable()
 	exe, _ = filepath.EvalSymlinks(exe)
 	got, _ := filepath.EvalSymlinks(chain[0].Path)
 	if chain[0].PID != os.Getpid() || got != exe {
-		t.Fatalf("erstes Glied: %+v, erwartet %s", chain[0], exe)
+		t.Fatalf("first link: %+v, want %s", chain[0], exe)
 	}
 	if chain[1].PID != os.Getppid() {
-		t.Fatalf("Eltern: %d, erwartet %d", chain[1].PID, os.Getppid())
+		t.Fatalf("parent: %d, want %d", chain[1].PID, os.Getppid())
 	}
 }
 
@@ -133,41 +133,41 @@ func TestDescribe(t *testing.T) {
 	}
 	d = Describe([]Proc{ssh, zsh, login, iterm})
 	if d.Program != "ssh" || d.ProgramPath != "/usr/bin/ssh" || d.App != "iTerm" {
-		t.Errorf("ssh direkt: %+v", d)
+		t.Errorf("direct ssh: %+v", d)
 	}
 	d = Describe([]Proc{ssh, Proc{Name: "launchd-helper", Path: "/usr/local/bin/tool"}})
 	if d.Program != "launchd-helper" || d.App != "" {
-		t.Errorf("ohne App: %+v", d)
+		t.Errorf("without app: %+v", d)
 	}
-	// Echte Kette vom 1. Dez. 2026: git aus Xcode ist ein Kommandozeilenwerkzeug im Bundle,
-	// keine App. Erwartet: Programm git, App IntelliJ IDEA.
+	// Real chain from 1 Dec 2026: git from Xcode is a command line tool inside the bundle,
+	// not an app. Expected: program git, app IntelliJ IDEA.
 	xcodeGit := Proc{Name: "git", Path: "/Applications/Xcode.app/Contents/Developer/usr/bin/git"}
 	idea := Proc{Name: "idea", Path: "/Applications/IntelliJ IDEA.app/Contents/MacOS/idea"}
 	d = Describe([]Proc{ssh, xcodeGit, zsh, idea})
 	if d.Program != "git" || d.App != "IntelliJ IDEA" || d.AppPath != "/Applications/IntelliJ IDEA.app" {
-		t.Errorf("git aus Xcode in IntelliJ: Programm %q, App %q (%s)", d.Program, d.App, d.AppPath)
+		t.Errorf("git from Xcode in IntelliJ: program %q, app %q (%s)", d.Program, d.App, d.AppPath)
 	}
-	// Verschachtelte Helfer-Bundles: die äußere App zählt.
+	// Nested helper bundles: the outer app counts.
 	helper := Proc{Name: "Code Helper (Plugin)", Path: "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)"}
 	d = Describe([]Proc{ssh, git, helper})
 	if d.Program != "git" || d.App != "Visual Studio Code" {
-		t.Errorf("VS Code: Programm %q, App %q", d.Program, d.App)
+		t.Errorf("VS Code: program %q, app %q", d.Program, d.App)
 	}
-	// Review M4: Programme außerhalb der System- und Homebrew-Ordner mit Pfad zeigen, Apps
-	// außerhalb von /Applications ebenso; ein direkter Agent-Client (nicht ssh) wird benannt.
+	// Review M4: show programs outside the system and Homebrew directories with their path,
+	// likewise apps outside /Applications; a direct agent client (not ssh) is named.
 	home, _ := os.UserHomeDir()
 	fakeGit := Proc{Name: "git", Path: home + "/x/git"}
 	fakeApp := Proc{Name: "iTerm2", Path: home + "/Evil/iTerm.app/Contents/MacOS/iTerm2"}
 	d = Describe([]Proc{ssh, fakeGit, zsh, fakeApp})
 	if d.Program != "~/x/git" || d.App != "~/Evil/iTerm.app" {
-		t.Errorf("verdächtige Pfade: Programm %q, App %q", d.Program, d.App)
+		t.Errorf("suspicious paths: program %q, app %q", d.Program, d.App)
 	}
 	python := Proc{Name: "python3", Path: "/usr/bin/python3"}
 	d = Describe([]Proc{python, git, zsh, iterm})
 	if d.Program != "python3" || d.ProgramPath != "/usr/bin/python3" {
-		t.Errorf("direkter Agent-Client: Programm %q", d.Program)
+		t.Errorf("direct agent client: program %q", d.Program)
 	}
 	if Describe(nil).Program == "" {
-		t.Error("leere Kette braucht einen Namen")
+		t.Error("an empty chain needs a name")
 	}
 }

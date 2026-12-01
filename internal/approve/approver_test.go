@@ -120,44 +120,44 @@ func TestDialogText(t *testing.T) {
 	if err := f.a.Approve(f.req("github")); err != nil {
 		t.Fatal(err)
 	}
-	want := "für git (iTerm) den Schlüssel „github“ für git@github.com verwenden"
+	want := "use the key “github” for git@github.com from git (iTerm)"
 	if f.prompt.reasons[0] != want {
-		t.Fatalf("Dialog:\n %q\nerwartet\n %q", f.prompt.reasons[0], want)
+		t.Fatalf("dialog:\n %q\nwant\n %q", f.prompt.reasons[0], want)
 	}
 
 	r := f.req("github")
 	r.HostKey = nil
 	r.User = ""
 	f.a.Approve(r)
-	if got := f.prompt.reasons[1]; !strings.Contains(got, "einen unbekannten Host") {
-		t.Errorf("ohne session-bind: %q", got)
+	if got := f.prompt.reasons[1]; !strings.Contains(got, "for an unknown host") {
+		t.Errorf("without session-bind: %q", got)
 	}
 	r = f.req("github")
-	r.HostKey = pubKey(t) // nicht in known_hosts
+	r.HostKey = pubKey(t) // not in known_hosts
 	f.a.Approve(r)
-	if got := f.prompt.reasons[2]; !strings.Contains(got, "für git@Host SHA256:") {
-		t.Errorf("Host ohne Namen: %q", got)
+	if got := f.prompt.reasons[2]; !strings.Contains(got, "for git@host SHA256:") {
+		t.Errorf("host without name: %q", got)
 	}
 	r = f.req("evil\x1b[2J‮")
 	f.a.Approve(r)
 	if got := f.prompt.reasons[3]; strings.ContainsAny(got, "\x1b‮") {
-		t.Errorf("Steuerzeichen im Dialog: %q", got)
+		t.Errorf("control characters in dialog: %q", got)
 	}
 }
 
 func TestCacheWithinApproveFor(t *testing.T) {
-	f := newFixture(t, "") // Standard 1m
+	f := newFixture(t, "") // default 1m
 	req := f.req("github")
 	f.a.Approve(req)
 	f.clock.advance(59 * time.Second)
 	f.a.Approve(req)
 	if f.prompt.count() != 1 {
-		t.Fatalf("innerhalb einer Minute %d Dialoge, erwartet 1", f.prompt.count())
+		t.Fatalf("within one minute %d dialogs, want 1", f.prompt.count())
 	}
 	f.clock.advance(2 * time.Second)
 	f.a.Approve(req)
 	if f.prompt.count() != 2 {
-		t.Fatalf("nach Ablauf %d Dialoge, erwartet 2", f.prompt.count())
+		t.Fatalf("after expiry %d dialogs, want 2", f.prompt.count())
 	}
 }
 
@@ -165,18 +165,18 @@ func TestCacheIsPerProgramHostAndKey(t *testing.T) {
 	f := newFixture(t, "approve-for 5m")
 	f.a.Approve(f.req("github"))
 
-	f.a.Approve(f.req("prod")) // anderer Schlüssel
+	f.a.Approve(f.req("prod")) // different key
 	other := f.req("github")
-	other.HostKey = pubKey(t) // anderer Host
+	other.HostKey = pubKey(t) // different host
 	f.a.Approve(other)
-	f.chain[1] = Proc{PID: 99, Name: "python3", Path: "/usr/bin/python3"} // anderes Programm
+	f.chain[1] = Proc{PID: 99, Name: "python3", Path: "/usr/bin/python3"} // different program
 	f.a.Approve(f.req("github"))
 	root := f.req("github")
-	root.User = "root" // anderer Benutzer auf demselben Host (Review M4)
+	root.User = "root" // different user on the same host (review M4)
 	f.a.Approve(root)
 
 	if f.prompt.count() != 5 {
-		t.Fatalf("%d Dialoge, erwartet 5 (jede Abweichung fragt neu)", f.prompt.count())
+		t.Fatalf("%d dialogs, want 5 (every difference asks again)", f.prompt.count())
 	}
 }
 
@@ -185,41 +185,41 @@ func TestZeroMeansAlwaysAsk(t *testing.T) {
 	f.a.Approve(f.req("github"))
 	f.a.Approve(f.req("github"))
 	if f.prompt.count() != 2 {
-		t.Fatalf("approve-for 0: %d Dialoge, erwartet 2", f.prompt.count())
+		t.Fatalf("approve-for 0: %d dialogs, want 2", f.prompt.count())
 	}
 }
 
 func TestDeniedIsNotCached(t *testing.T) {
 	f := newFixture(t, "")
-	f.prompt.err = errors.New("abgebrochen")
+	f.prompt.err = errors.New("canceled")
 	if err := f.a.Approve(f.req("github")); err == nil {
-		t.Fatal("abgelehnter Dialog muss die Freigabe verweigern")
+		t.Fatal("a denied dialog must refuse the approval")
 	}
 	f.prompt.err = nil
 	f.a.Approve(f.req("github"))
 	if f.prompt.count() != 2 {
-		t.Fatal("eine Ablehnung darf nicht im Cache landen")
+		t.Fatal("a denial must not end up in the cache")
 	}
 }
 
 func TestClearAndDegraded(t *testing.T) {
 	f := newFixture(t, "approve-for 5m")
 	f.a.Approve(f.req("github"))
-	f.a.Clear() // Bildschirmsperre
+	f.a.Clear() // screen lock
 	f.a.Approve(f.req("github"))
 	if f.prompt.count() != 2 {
-		t.Fatal("nach Clear muss erneut gefragt werden")
+		t.Fatal("after Clear it must ask again")
 	}
-	f.a.SetDegraded(true) // Sperr-Überwachung läuft nicht: nichts merken
+	f.a.SetDegraded(true) // lock watcher not running: remember nothing
 	f.a.Approve(f.req("github"))
 	f.a.Approve(f.req("github"))
 	if f.prompt.count() != 4 {
-		t.Fatalf("ohne Sperr-Überwachung %d Dialoge, erwartet 4", f.prompt.count())
+		t.Fatalf("without lock watcher %d dialogs, want 4", f.prompt.count())
 	}
 }
 
-// Ist der Tresor gesperrt, erledigt das Entsperren die Freigabe: ein Dialog mit dem
-// Freigabetext statt zweier (Touch ID für die Freigabe, dann für die Secure Enclave).
+// If the vault is locked, unlocking takes care of the approval: one dialog with the
+// approval text instead of two (Touch ID for the approval, then for the Secure Enclave).
 func TestLockedVaultUnlocksWithApprovalText(t *testing.T) {
 	f := newFixture(t, "")
 	f.vault.unlocked = false
@@ -227,17 +227,17 @@ func TestLockedVaultUnlocksWithApprovalText(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(f.vault.reasons) != 1 || f.prompt.count() != 0 {
-		t.Fatalf("Entsperren %d, Dialoge %d; erwartet 1 und 0", len(f.vault.reasons), f.prompt.count())
+		t.Fatalf("unlocks %d, dialogs %d; want 1 and 0", len(f.vault.reasons), f.prompt.count())
 	}
-	// Option 1 (Review M4): Das Entsperren sagt ausdrücklich, dass der ganze Tresor aufgeht.
-	if !strings.HasPrefix(f.vault.reasons[0], "den SSH-Tresor entsperren und ") ||
-		!strings.Contains(f.vault.reasons[0], "„github“ für git@github.com") {
-		t.Errorf("Entsperr-Text: %q", f.vault.reasons[0])
+	// Option 1 (review M4): unlocking says explicitly that the whole vault opens.
+	if !strings.HasPrefix(f.vault.reasons[0], "unlock the SSH vault and ") ||
+		!strings.Contains(f.vault.reasons[0], "“github” for git@github.com") {
+		t.Errorf("unlock text: %q", f.vault.reasons[0])
 	}
 	f.vault.unlocked = false
-	f.vault.err = errors.New("abgebrochen")
+	f.vault.err = errors.New("canceled")
 	if err := f.a.Approve(f.req("prod")); err == nil {
-		t.Fatal("fehlgeschlagenes Entsperren muss die Freigabe verweigern")
+		t.Fatal("a failed unlock must refuse the approval")
 	}
 }
 
@@ -251,7 +251,7 @@ func TestConcurrentRequestsShareOneDialog(t *testing.T) {
 	}
 	wg.Wait()
 	if f.prompt.count() != 1 {
-		t.Fatalf("%d gleichzeitige Dialoge, erwartet 1 (der Rest aus dem Cache)", f.prompt.count())
+		t.Fatalf("%d concurrent dialogs, want 1 (the rest from the cache)", f.prompt.count())
 	}
 }
 
@@ -264,7 +264,7 @@ func TestAuditLogAndNotification(t *testing.T) {
 	}, Log: quiet}
 
 	au.Record(agent.Event{Request: f.req("github"), Alg: "ssh-ed25519"})
-	au.Record(agent.Event{Request: f.req("prod"), Err: errors.New("abgebrochen")})
+	au.Record(agent.Event{Request: f.req("prod"), Err: errors.New("canceled")})
 
 	raw, err := os.ReadFile(logFile)
 	if err != nil {
@@ -272,31 +272,31 @@ func TestAuditLogAndNotification(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
 	if len(lines) != 2 {
-		t.Fatalf("%d Logzeilen", len(lines))
+		t.Fatalf("%d log lines", len(lines))
 	}
 	var first map[string]any
 	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil {
 		t.Fatal(err)
 	}
-	for k, v := range map[string]any{"result": "signiert", "key": "github", "host": "github.com", "user": "git", "program": "git", "app": "iTerm"} {
+	for k, v := range map[string]any{"result": "signed", "key": "github", "host": "github.com", "user": "git", "program": "git", "app": "iTerm"} {
 		if first[k] != v {
-			t.Errorf("Log %s = %v, erwartet %v", k, first[k], v)
+			t.Errorf("log %s = %v, want %v", k, first[k], v)
 		}
 	}
-	if !strings.Contains(lines[1], `"result":"abgelehnt"`) {
-		t.Errorf("zweite Zeile: %s", lines[1])
+	if !strings.Contains(lines[1], `"result":"denied"`) {
+		t.Errorf("second line: %s", lines[1])
 	}
 	if fi, _ := os.Stat(logFile); fi.Mode().Perm() != 0o600 {
-		t.Errorf("Log-Rechte %v", fi.Mode().Perm())
+		t.Errorf("log permissions %v", fi.Mode().Perm())
 	}
 	if len(notes) != 1 || !strings.Contains(notes[0], "github") || !strings.Contains(notes[0], "github.com") {
-		t.Fatalf("Mitteilungen: %v (nur nach erfolgreicher Signatur)", notes)
+		t.Fatalf("notifications: %v (only after a successful signature)", notes)
 	}
 
 	f.a.Config.Notify = false
 	au.Record(agent.Event{Request: f.req("github"), Alg: "ssh-ed25519"})
 	if len(notes) != 1 {
-		t.Fatal("notify no muss Mitteilungen abschalten")
+		t.Fatal("notify no must turn off notifications")
 	}
 }
 
@@ -312,20 +312,20 @@ func TestLockWatcher(t *testing.T) {
 				events("unlocked")
 				events("locked")
 				events("sleep")
-				return errors.New("Helfer abgestürzt")
+				return errors.New("helper crashed")
 			}
 			cancel()
 			return context.Canceled
 		},
 		OnLock:      func() { log = append(log, "lock") },
-		SetDegraded: func(on bool) { log = append(log, map[bool]string{true: "sicher", false: "normal"}[on]) },
+		SetDegraded: func(on bool) { log = append(log, map[bool]string{true: "safe", false: "normal"}[on]) },
 		Log:         quiet,
 		Backoff:     time.Millisecond,
 	}
 	w.Run(ctx)
-	want := "sicher normal lock lock sicher lock sicher sicher lock"
+	want := "safe normal lock lock safe lock safe safe lock"
 	if got := strings.Join(log, " "); got != want {
-		t.Fatalf("Ablauf:\n %s\nerwartet\n %s", got, want)
+		t.Fatalf("sequence:\n %s\nwant\n %s", got, want)
 	}
 }
 

@@ -7,7 +7,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// MemoryKeys hält Schlüssel im Klartext im Speicher. Nur M1; ab M2 ersetzt durch den Tresor.
+// MemoryKeys holds keys in plaintext in memory. Only M1; replaced by the vault from M2 on.
 type MemoryKeys struct {
 	mu   sync.RWMutex
 	keys []memoryKey

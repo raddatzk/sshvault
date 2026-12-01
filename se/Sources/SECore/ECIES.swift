@@ -2,20 +2,20 @@ import CryptoKit
 import Foundation
 import Security
 
-/// Verpacken des Vault Keys für einen Geräteschlüssel (DESIGN.md, „Vault Key pro Gerät verpacken“).
+/// Wrapping the vault key for a device key (DESIGN.md, section on wrapping the vault key per device).
 ///
-/// Format und Verfahren sind exakt `kSecKeyAlgorithmECIESEncryptionCofactorVariableIVX963SHA256AESGCM`
-/// für P-256:
+/// Format and procedure are exactly `kSecKeyAlgorithmECIESEncryptionCofactorVariableIVX963SHA256AESGCM`
+/// for P-256:
 ///
-///     blob = ephemeralPublicKey (65 Byte, X9.63 unkomprimiert) || ciphertext || tag (16 Byte)
+///     blob = ephemeralPublicKey (65 bytes, X9.63 uncompressed) || ciphertext || tag (16 bytes)
 ///     z    = ECDH(devicePrivateKey, ephemeralPublicKey)
-///     k||iv = X9.63-KDF-SHA256(z, sharedInfo: ephemeralPublicKey, 32 Byte)   // AES-128-Key + 16-Byte-IV
+///     k||iv = X9.63-KDF-SHA256(z, sharedInfo: ephemeralPublicKey, 32 bytes)   // AES-128 key + 16-byte IV
 ///     plaintext = AES-GCM-Open(k, iv, ciphertext, tag)
 ///
-/// Verpackt wird mit Security.framework (Referenzimplementierung, braucht nur den öffentlichen Schlüssel).
-/// Entpackt wird mit CryptoKit-Bausteinen, weil sich ein Secure-Enclave-Schlüssel, der als
-/// `dataRepresentation`-Datei statt im Schlüsselbund liegt, nur über CryptoKit ansprechen lässt.
-/// Die Tests prüfen, dass beide Seiten bitgenau zu Security.framework passen.
+/// Wrapping uses Security.framework (reference implementation, needs only the public key).
+/// Unwrapping uses CryptoKit building blocks, because a Secure Enclave key that lives in a
+/// `dataRepresentation` file instead of the keychain can only be used through CryptoKit.
+/// The tests check that both sides match Security.framework bit for bit.
 public enum ECIES {
     public static let algorithm = SecKeyAlgorithm.eciesEncryptionCofactorVariableIVX963SHA256AESGCM
 
@@ -24,7 +24,7 @@ public enum ECIES {
     static let aesKeyLength = 16
     static let ivLength = 16
 
-    /// Verpackt `plaintext` für den Inhaber des privaten Schlüssels zu `publicKeyX963`.
+    /// Wraps `plaintext` for the holder of the private key belonging to `publicKeyX963`.
     public static func wrap(_ plaintext: Data, forPublicKey publicKeyX963: Data) throws -> Data {
         let attributes: [String: Any] = [
             kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
@@ -36,7 +36,7 @@ public enum ECIES {
             throw SEError.security("SecKeyCreateWithData", error?.takeRetainedValue())
         }
         guard SecKeyIsAlgorithmSupported(key, .encrypt, algorithm) else {
-            throw SEError.invalidInput("ECIES-Algorithmus für diesen Schlüssel nicht unterstützt")
+            throw SEError.invalidInput("ECIES algorithm not supported for this key")
         }
         guard let blob = SecKeyCreateEncryptedData(key, algorithm, plaintext as CFData, &error) else {
             throw SEError.security("SecKeyCreateEncryptedData", error?.takeRetainedValue())
@@ -44,16 +44,16 @@ public enum ECIES {
         return blob as Data
     }
 
-    /// Entpackt `blob`. `agree` führt den ECDH-Schritt mit dem privaten Geräteschlüssel aus
-    /// (Secure Enclave im Betrieb, Software-Schlüssel in Tests). Löst bei SE-Schlüsseln mit
-    /// Zugriffsregel die Touch-ID-Abfrage aus.
+    /// Unwraps `blob`. `agree` performs the ECDH step with the private device key
+    /// (Secure Enclave in production, software key in tests). For SE keys with an
+    /// access policy this triggers the Touch ID prompt.
     public static func unwrap(
         _ blob: Data,
         agree: (P256.KeyAgreement.PublicKey) throws -> SharedSecret
     ) throws -> Data {
         let bytes = [UInt8](blob)
         guard bytes.count >= ephemeralKeyLength + tagLength else {
-            throw SEError.invalidInput("Chiffrat zu kurz (\(bytes.count) Byte)")
+            throw SEError.invalidInput("ciphertext too short (\(bytes.count) bytes)")
         }
         let ephemeral = Data(bytes[0..<ephemeralKeyLength])
         let ciphertext = Data(bytes[ephemeralKeyLength..<(bytes.count - tagLength)])

@@ -10,14 +10,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Proc ist ein Prozess in der Elternkette des anfragenden Programms.
+// Proc is a process in the process chain of the requesting program.
 type Proc struct {
 	PID  int
-	Path string // Programmpfad laut Kernel; leer, wenn nicht lesbar
+	Path string // program path according to the kernel; empty if not readable
 	Name string
 }
 
-// ProcessChain liest die Kette pid → Eltern → … bis launchd (höchstens max Glieder) vom Kernel.
+// ProcessChain reads the chain pid → parent → … up to launchd (at most max links) from the kernel.
 func ProcessChain(pid, max int) []Proc {
 	var chain []Proc
 	for pid > 1 && len(chain) < max {
@@ -37,7 +37,7 @@ func ProcessChain(pid, max int) []Proc {
 	return chain
 }
 
-// execPath liest den Programmpfad aus KERN_PROCARGS2: int32 argc, dann der Pfad mit NUL.
+// execPath reads the program path from KERN_PROCARGS2: int32 argc, then the NUL-terminated path.
 func execPath(pid int) string {
 	raw, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil || len(raw) < 5 {
@@ -51,17 +51,17 @@ func execPath(pid int) string {
 	return ""
 }
 
-// Programme, die nur weiterreichen: Für den Dialog zählt, wer darüber steht.
+// Programs that only pass things through: for the dialog, what counts is who is above them.
 var passThrough = map[string]bool{
 	"ssh": true, "sh": true, "bash": true, "zsh": true, "fish": true, "dash": true,
 	"env": true, "login": true, "sudo": false, "nohup": true, "xargs": true,
 }
 
-// Description fasst die Kette für Dialog, Cache und Log zusammen.
+// Description summarises the chain for dialog, cache and log.
 type Description struct {
-	Program     string // z. B. "git"; bei direktem ssh "ssh"
+	Program     string // e.g. "git"; "ssh" for direct ssh
 	ProgramPath string
-	App         string // z. B. "iTerm"; leer, wenn keine App in der Kette
+	App         string // e.g. "iTerm"; empty if there is no app in the chain
 	AppPath     string
 	Chain       []Proc
 }
@@ -69,7 +69,7 @@ type Description struct {
 func Describe(chain []Proc) Description {
 	d := Description{Chain: chain}
 	if len(chain) == 0 {
-		d.Program = "unbekanntes Programm"
+		d.Program = "unknown program"
 		return d
 	}
 	for _, p := range chain {
@@ -77,18 +77,18 @@ func Describe(chain []Proc) Description {
 			d.AppPath = appPath
 			d.App = strings.TrimSuffix(filepath.Base(appPath), ".app")
 			if !trustedApp(appPath) {
-				d.App = shortPath(appPath) // z. B. ~/Evil/iTerm.app statt „iTerm“
+				d.App = shortPath(appPath) // e.g. ~/Evil/iTerm.app instead of “iTerm”
 			}
 			break
 		}
 	}
 	prog := chain[0]
-	// Nur wenn ssh selbst fragt, zählt das Programm darüber (git, scp, …). Spricht ein anderes
-	// Programm den Agent direkt an, wird es selbst genannt.
+	// Only if ssh itself is asking does the program above it count (git, scp, …). If another
+	// program talks to the agent directly, that program itself is named.
 	if chain[0].Name == "ssh" {
 		for _, p := range chain[1:] {
 			if strings.HasPrefix(p.Path, d.AppPath) && d.AppPath != "" {
-				break // bis zur App nur Shells: das Programm ist ssh selbst
+				break // only shells up to the app: the program is ssh itself
 			}
 			if !passThrough[p.Name] {
 				prog = p
@@ -98,12 +98,12 @@ func Describe(chain []Proc) Description {
 	}
 	d.Program, d.ProgramPath = prog.Name, prog.Path
 	if !trustedProgram(prog.Path) {
-		d.Program = shortPath(prog.Path) // z. B. ~/x/git statt „git“
+		d.Program = shortPath(prog.Path) // e.g. ~/x/git instead of “git”
 	}
 	return d
 }
 
-// Ordner, deren Programme nur root oder Homebrew schreiben: dort reicht der Name.
+// Directories whose programs only root or Homebrew can write: there the name is enough.
 var trustedProgramDirs = []string{
 	"/usr/bin/", "/bin/", "/usr/sbin/", "/sbin/", "/usr/libexec/",
 	"/opt/homebrew/", "/usr/local/bin/", "/usr/local/Cellar/",
@@ -125,7 +125,7 @@ func trustedApp(appPath string) bool {
 
 func shortPath(path string) string {
 	if path == "" {
-		return "unbekanntes Programm"
+		return "unknown program"
 	}
 	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(path, home+"/") {
 		return "~" + path[len(home):]
@@ -133,9 +133,9 @@ func shortPath(path string) string {
 	return path
 }
 
-// appBundle liefert das äußerste .app-Bundle, wenn path ein App-Programm ist (liegt in
-// Contents/MacOS/). Werkzeuge im Bundle, z. B. git unter Xcode.app/Contents/Developer, sind
-// keine App; Helfer in verschachtelten Bundles zählen zur äußeren App.
+// appBundle returns the outermost .app bundle if path is an app executable (located in
+// Contents/MacOS/). Tools inside the bundle, e.g. git under Xcode.app/Contents/Developer, are
+// not an app; helpers in nested bundles count towards the outer app.
 func appBundle(path string) string {
 	if !strings.Contains(path, ".app/Contents/MacOS/") {
 		return ""
@@ -144,7 +144,7 @@ func appBundle(path string) string {
 	return path[:i+4]
 }
 
-// String liefert die Kette für das Log: ssh ← git ← zsh ← iTerm2.
+// String returns the chain for the log: ssh ← git ← zsh ← iTerm2.
 func (d Description) String() string {
 	names := make([]string, len(d.Chain))
 	for i, p := range d.Chain {

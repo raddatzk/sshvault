@@ -1,13 +1,13 @@
-// Package vault implementiert den Tresor in iCloud Drive (DESIGN.md, „Kryptografie &
-// Schlüsselhierarchie“ und „Dateiformat“).
+// Package vault implements the vault in iCloud Drive (DESIGN.md, “Cryptography & Key
+// hierarchy” and “File format”).
 //
-//	<Dir>/manifest.json      Tresor-ID, Zähler, Geräte mit verpacktem Vault Key,
-//	                         Hash jeder Eintragsdatei, HMAC über alles
-//	<Dir>/keys/<id>.json     Name, Kommentar, öffentlicher Schlüssel, Nonce, Chiffrat
+//	<Dir>/manifest.json      vault ID, counter, devices with wrapped vault key,
+//	                         hash of every entry file, HMAC over everything
+//	<Dir>/keys/<id>.json     name, comment, public key, nonce, ciphertext
 //
-// Was ohne Entsperren lesbar ist (List), ist nicht authentisiert: Es dient nur dem Anzeigen
-// öffentlicher Schlüssel. Alles, was zu einer Signatur führt, geht über Unlock und prüft
-// HMAC, Zähler, Tresor-Bindung, Datei-Hash und AEAD.
+// What is readable without unlocking (List) is not authenticated: it only serves to display
+// public keys. Everything that leads to a signature goes through Unlock and checks the
+// HMAC, counter, vault binding, file hash and AEAD.
 package vault
 
 import (
@@ -33,47 +33,47 @@ const (
 )
 
 var (
-	ErrNotInitialized = errors.New("sshvault: kein Tresor in diesem Ordner (sshvault init)")
-	ErrExists         = errors.New("sshvault: in diesem Ordner gibt es schon einen Tresor")
-	ErrTampered       = errors.New("sshvault: Tresor manipuliert oder beschädigt")
-	ErrRollback       = errors.New("sshvault: Manifest ist älter als zuletzt gesehen, wurde es zurückgespielt?")
-	ErrVaultMismatch  = errors.New("sshvault: Tresor oder Vault Key passen nicht zur Bindung dieses Geräts. Wurde auf einem anderen Mac rotiert: sshvault rebind und den Fingerprint dort vergleichen; sonst nicht neu binden")
-	ErrUnknownDevice  = errors.New("sshvault: dieses Gerät ist im Tresor nicht eingetragen")
-	ErrNotFound       = errors.New("sshvault: Eintrag nicht gefunden")
-	ErrDuplicate      = errors.New("sshvault: Name oder Schlüssel ist schon im Tresor")
-	ErrEvicted        = errors.New("sshvault: Datei ist von iCloud ausgelagert (herunterladen: brctl download <Pfad>)")
-	ErrNotBound       = errors.New("sshvault: dieses Gerät ist an keinen Tresor gebunden (sshvault init, später pair/recover)")
-	ErrAlreadyBound   = errors.New("sshvault: dieses Gerät ist schon an einen Tresor gebunden; neu anlegen nur mit --replace")
+	ErrNotInitialized = errors.New("sshvault: no vault in this directory (sshvault init)")
+	ErrExists         = errors.New("sshvault: this directory already contains a vault")
+	ErrTampered       = errors.New("sshvault: vault tampered with or damaged")
+	ErrRollback       = errors.New("sshvault: manifest is older than the last one seen; was it rolled back?")
+	ErrVaultMismatch  = errors.New("sshvault: vault or vault key does not match this device's binding. If it was rotated on another Mac: run sshvault rebind and compare the fingerprint there; otherwise do not rebind")
+	ErrUnknownDevice  = errors.New("sshvault: this device is not registered in the vault")
+	ErrNotFound       = errors.New("sshvault: entry not found")
+	ErrDuplicate      = errors.New("sshvault: name or key is already in the vault")
+	ErrEvicted        = errors.New("sshvault: file has been evicted by iCloud (download: brctl download <path>)")
+	ErrNotBound       = errors.New("sshvault: this device is not bound to any vault (sshvault init, later pair/recover)")
+	ErrAlreadyBound   = errors.New("sshvault: this device is already bound to a vault; create a new one only with --replace")
 )
 
 func tampered(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrTampered}, args...)...)
 }
 
-// Enclave verpackt und entpackt den Vault Key. Im Betrieb der Swift-Helfer mit der
-// Secure Enclave (internal/enclave), in Tests ein Double.
+// Enclave wraps and unwraps the vault key. In production the Swift helper with the
+// Secure Enclave (internal/enclave), in tests a double.
 type Enclave interface {
-	// Wrap verpackt für einen öffentlichen Geräteschlüssel (X9.63, 65 Byte).
+	// Wrap wraps for a public device key (X9.63, 65 bytes).
 	Wrap(devicePublicKey, plaintext []byte) ([]byte, error)
-	// Unwrap entpackt mit dem Geräteschlüssel dieses Macs; kann Touch ID auslösen.
+	// Unwrap unwraps with this Mac's device key; may trigger Touch ID.
 	Unwrap(blob []byte, reason string) ([]byte, error)
 }
 
-// Device ist dieser Mac.
+// Device is this Mac.
 type Device struct {
 	ID        string
 	Name      string
 	PublicKey []byte
 }
 
-// Manifest ist manifest.json. Feldreihenfolge und Typen bestimmen die kanonische Form für den MAC.
+// Manifest is manifest.json. Field order and types determine the canonical form for the MAC.
 type Manifest struct {
 	Format  int               `json:"format"`
 	VaultID string            `json:"vault_id"`
 	Counter uint64            `json:"counter"`
 	Devices []DeviceRecord    `json:"devices"`
-	Entries map[string]string `json:"entries"` // Eintrags-ID → SHA-256 der Eintragsdatei
-	// Recovery ist optional (omitempty): Manifeste ohne Recovery behalten ihre kanonische Form.
+	Entries map[string]string `json:"entries"` // entry ID → SHA-256 of the entry file
+	// Recovery is optional (omitempty): manifests without recovery keep their canonical form.
 	Recovery *RecoveryRecord `json:"recovery,omitempty"`
 	MAC      []byte          `json:"mac"`
 }
@@ -91,13 +91,13 @@ type entryFile struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
 	Comment    string `json:"comment"`
-	PublicKey  string `json:"public_key"` // authorized_keys-Zeile ohne Kommentar
+	PublicKey  string `json:"public_key"` // authorized_keys line without comment
 	Created    string `json:"created"`
 	Nonce      []byte `json:"nonce"`
 	Ciphertext []byte `json:"ciphertext"`
 }
 
-// Info beschreibt einen Eintrag ohne Geheimnisse.
+// Info describes an entry without secrets.
 type Info struct {
 	ID        string
 	Name      string
@@ -116,13 +116,13 @@ type Vault struct {
 func (v *Vault) manifestPath() string       { return filepath.Join(v.Dir, manifestName) }
 func (v *Vault) entryPath(id string) string { return filepath.Join(v.Dir, keysDirName, id+".json") }
 
-// readManifest liest manifest.json ohne Prüfung des MAC.
+// readManifest reads manifest.json without checking the MAC.
 func (v *Vault) readManifest() (Manifest, error) {
 	var m Manifest
 	raw, err := readFile(v.manifestPath())
 	if errors.Is(err, os.ErrNotExist) {
 		if b, berr := v.State.bound(); berr == nil && b != nil {
-			return m, tampered("manifest.json fehlt, das Gerät ist aber an Tresor %s gebunden", b.VaultID)
+			return m, tampered("manifest.json is missing, but the device is bound to vault %s", b.VaultID)
 		}
 		return m, ErrNotInitialized
 	}
@@ -133,7 +133,7 @@ func (v *Vault) readManifest() (Manifest, error) {
 		return m, tampered("manifest.json: %v", err)
 	}
 	if m.Format != formatVersion {
-		return m, fmt.Errorf("sshvault: Tresor-Format %d wird nicht unterstützt", m.Format)
+		return m, fmt.Errorf("sshvault: vault format %d is not supported", m.Format)
 	}
 	if m.Entries == nil {
 		m.Entries = map[string]string{}
@@ -154,9 +154,9 @@ func (v *Vault) writeManifest(m Manifest, macKey []byte) error {
 	return writeFileAtomic(v.manifestPath(), raw)
 }
 
-// Init legt einen neuen Tresor mit diesem Gerät an und bindet das Gerät daran. Ist das
-// Gerät schon gebunden, nur mit replaceBinding: Sonst würde ein gelöschtes Manifest
-// unbemerkt durch einen neuen Tresor ersetzt.
+// Init creates a new vault with this device and binds the device to it. If the device is
+// already bound, only with replaceBinding: otherwise a deleted manifest would be silently
+// replaced by a new vault.
 func (v *Vault) Init(replaceBinding bool) error {
 	if _, err := readFile(v.manifestPath()); err == nil || errors.Is(err, ErrEvicted) {
 		return ErrExists
@@ -169,13 +169,13 @@ func (v *Vault) Init(replaceBinding bool) error {
 		return ErrAlreadyBound
 	}
 	if len(v.Device.PublicKey) == 0 || v.Device.ID == "" {
-		return errors.New("sshvault: Gerät ohne Schlüssel oder ID")
+		return errors.New("sshvault: device without key or ID")
 	}
 	vaultKey := randomBytes(vaultKeySize)
 	defer clear(vaultKey)
 	wrapped, err := v.Enclave.Wrap(v.Device.PublicKey, vaultKey)
 	if err != nil {
-		return fmt.Errorf("sshvault: Vault Key verpacken: %w", err)
+		return fmt.Errorf("sshvault: wrapping vault key: %w", err)
 	}
 	m := Manifest{
 		Format:  formatVersion,
@@ -201,10 +201,10 @@ func (v *Vault) Init(replaceBinding bool) error {
 	return v.State.bind(binding{VaultID: m.VaultID, KeyID: keys.keyID, Counter: m.Counter})
 }
 
-// List liest die öffentlichen Teile der Einträge aus dem Manifest, ohne zu entsperren.
-// Nicht authentisiert; prüft nur, dass die Dateien zu den Hashes im Manifest passen.
-// Fehlerhafte Einträge fehlen in der Liste und stehen im Fehler (errors.Join); die
-// übrigen bleiben nutzbar, z. B. wenn iCloud das Manifest vor der Eintragsdatei liefert.
+// List reads the public parts of the entries from the manifest without unlocking.
+// Not authenticated; only checks that the files match the hashes in the manifest.
+// Faulty entries are missing from the list and reported in the error (errors.Join); the
+// rest remain usable, e.g. when iCloud delivers the manifest before the entry file.
 func (v *Vault) List() ([]Info, error) {
 	m, err := v.readManifest()
 	if err != nil {
@@ -238,23 +238,23 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 func (v *Vault) readEntry(id, hash string) (entryFile, error) {
 	var e entryFile
 	if !uuidPattern.MatchString(id) {
-		return e, tampered("ungültige Eintrags-ID %q", id)
+		return e, tampered("invalid entry ID %q", id)
 	}
 	raw, err := readFile(v.entryPath(id))
 	if errors.Is(err, os.ErrNotExist) {
-		return e, tampered("Eintrag %s fehlt", id)
+		return e, tampered("entry %s is missing", id)
 	}
 	if err != nil {
 		return e, err
 	}
 	if fileHash(raw) != hash {
-		return e, tampered("Eintrag %s wurde verändert", id)
+		return e, tampered("entry %s has been modified", id)
 	}
 	if err := decodeStrict(raw, &e); err != nil {
-		return e, tampered("Eintrag %s: %v", id, err)
+		return e, tampered("entry %s: %v", id, err)
 	}
 	if e.ID != id || e.Format != formatVersion {
-		return e, tampered("Eintrag %s gehört nicht an diese Stelle", id)
+		return e, tampered("entry %s does not belong here", id)
 	}
 	return e, nil
 }
@@ -262,13 +262,13 @@ func (v *Vault) readEntry(id, hash string) (entryFile, error) {
 func (e entryFile) info() (Info, error) {
 	pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(e.PublicKey))
 	if err != nil {
-		return Info{}, tampered("Eintrag %s: öffentlicher Schlüssel: %v", e.ID, err)
+		return Info{}, tampered("entry %s: public key: %v", e.ID, err)
 	}
 	return Info{ID: e.ID, Name: printable(e.Name), Comment: printable(e.Comment), PublicKey: pub, Created: e.Created}, nil
 }
 
-// printable ersetzt Steuerzeichen: Namen und Kommentare stammen aus iCloud und landen im
-// Terminal (sshvault list, ssh-add -L) und später im Freigabedialog.
+// printable replaces control characters: names and comments come from iCloud and end up in
+// the terminal (sshvault list, ssh-add -L) and later in the approval dialog.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
@@ -278,15 +278,15 @@ func printable(s string) string {
 	}, s)
 }
 
-// Unlock entpackt den Vault Key über die Secure Enclave und prüft das Manifest, die
-// Bindung an Tresor-ID und Key-ID und den Zähler.
+// Unlock unwraps the vault key via the Secure Enclave and checks the manifest, the
+// binding to vault ID and key ID, and the counter.
 func (v *Vault) Unlock(reason string) (*Unlocked, error) {
 	return v.unlock(reason, true)
 }
 
-// Inspect entsperrt wie Unlock, aber ohne Bindung: für die Kopplung und nach einer Rotation.
-// Der Aufrufer muss den Fingerprint vom Nutzer bestätigen lassen, bevor er Bind aufruft –
-// sonst könnte ein Angreifer mit iCloud-Zugriff einen eigenen Tresor unterschieben.
+// Inspect unlocks like Unlock, but without a binding: for pairing and after a rotation.
+// The caller must have the user confirm the fingerprint before calling Bind –
+// otherwise an attacker with iCloud access could substitute a vault of their own.
 func (v *Vault) Inspect(reason string) (*Unlocked, error) {
 	return v.unlock(reason, false)
 }
@@ -302,9 +302,9 @@ func (v *Vault) unlock(reason string, requireBinding bool) (*Unlocked, error) {
 	}
 	if requireBinding {
 		if bound == nil {
-			// Kein Vertrauen beim ersten Kontakt: Ein Angreifer mit Schreibzugriff auf iCloud
-			// kann für den öffentlichen Geräteschlüssel einen eigenen Tresor bauen. Gebunden
-			// wird nur ausdrücklich (init, pair, rebind, recover).
+			// No trust on first use: an attacker with write access to iCloud can build a
+			// vault of their own for the public device key. Binding happens only
+			// explicitly (init, pair, rebind, recover).
 			return nil, ErrNotBound
 		}
 		if bound.VaultID != m.VaultID {
@@ -317,7 +317,7 @@ func (v *Vault) unlock(reason string, requireBinding bool) (*Unlocked, error) {
 	}
 	vaultKey, err := v.Enclave.Unwrap(m.Devices[i].WrappedKey, reason)
 	if err != nil {
-		return nil, fmt.Errorf("sshvault: Vault Key entpacken: %w", err)
+		return nil, fmt.Errorf("sshvault: unwrapping vault key: %w", err)
 	}
 	u, err := v.newUnlocked(vaultKey, m)
 	if err != nil {
@@ -337,11 +337,11 @@ func (v *Vault) unlock(reason string, requireBinding bool) (*Unlocked, error) {
 	return u, nil
 }
 
-// newUnlocked übernimmt vaultKey (wird bei Close überschrieben) und prüft den MAC von m.
+// newUnlocked takes ownership of vaultKey (overwritten on Close) and checks the MAC of m.
 func (v *Vault) newUnlocked(vaultKey []byte, m Manifest) (*Unlocked, error) {
 	if len(vaultKey) != vaultKeySize {
 		clear(vaultKey)
-		return nil, tampered("Vault Key hat %d Byte", len(vaultKey))
+		return nil, tampered("vault key has %d bytes", len(vaultKey))
 	}
 	keys, err := deriveKeys(vaultKey, m.VaultID)
 	if err != nil {
@@ -356,13 +356,13 @@ func (v *Vault) newUnlocked(vaultKey []byte, m Manifest) (*Unlocked, error) {
 	return u, nil
 }
 
-// Unlocked hält Vault Key und abgeleitete Schlüssel im Speicher. Jede Operation liest und
-// prüft das Manifest neu, weil iCloud es jederzeit ändern kann.
+// Unlocked holds the vault key and derived keys in memory. Every operation re-reads and
+// re-checks the manifest, because iCloud can change it at any time.
 type Unlocked struct {
 	v        *Vault
 	vaultID  string
 	keys     derivedKeys
-	vaultKey []byte // für Kopplung, Recovery und Rotation
+	vaultKey []byte // for pairing, recovery and rotation
 }
 
 func (u *Unlocked) Close() {
@@ -376,12 +376,12 @@ func (u *Unlocked) verifyMAC(m Manifest) error {
 		return err
 	}
 	if len(m.MAC) == 0 || !hmacEqual(m.MAC, want) {
-		return tampered("HMAC des Manifests stimmt nicht")
+		return tampered("manifest HMAC does not match")
 	}
 	return nil
 }
 
-// load liest das Manifest und prüft MAC, Tresor-ID und Zähler.
+// load reads the manifest and checks the MAC, vault ID and counter.
 func (u *Unlocked) load() (Manifest, error) {
 	m, err := u.v.readManifest()
 	if err != nil {
@@ -396,7 +396,7 @@ func (u *Unlocked) load() (Manifest, error) {
 	return m, u.v.State.observe(m.VaultID, m.Counter)
 }
 
-// commit schreibt ein geändertes Manifest mit erhöhtem Zähler.
+// commit writes a modified manifest with an incremented counter.
 func (u *Unlocked) commit(m Manifest) error {
 	m.Counter++
 	if err := u.v.writeManifest(m, u.keys.mac); err != nil {
@@ -405,7 +405,7 @@ func (u *Unlocked) commit(m Manifest) error {
 	return u.v.State.observe(m.VaultID, m.Counter)
 }
 
-// List wie Vault.List, aber aus dem geprüften Manifest (HMAC, Zähler).
+// List is like Vault.List, but from the verified manifest (HMAC, counter).
 func (u *Unlocked) List() ([]Info, error) {
 	m, err := u.load()
 	if err != nil {
@@ -414,18 +414,18 @@ func (u *Unlocked) List() ([]Info, error) {
 	return u.v.listFrom(m)
 }
 
-// Import verschlüsselt einen privaten Schlüssel in den Tresor.
+// Import encrypts a private key into the vault.
 func (u *Unlocked) Import(key crypto.PrivateKey, name, comment string) (Info, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || printable(name) != name {
-		return Info{}, errors.New("sshvault: Name fehlt oder enthält Steuerzeichen")
+		return Info{}, errors.New("sshvault: name is missing or contains control characters")
 	}
 	comment = printable(comment)
 	signer, release, err := newSigner(key)
 	if err != nil {
 		return Info{}, err
 	}
-	release = func() {} // der Aufrufer besitzt key; hier nichts überschreiben
+	release = func() {} // the caller owns key; do not overwrite anything here
 	defer release()
 	pub := signer.PublicKey()
 
@@ -471,8 +471,8 @@ func (u *Unlocked) Import(key crypto.PrivateKey, name, comment string) (Info, er
 	if err != nil {
 		return Info{}, err
 	}
-	// Erst die Eintragsdatei, dann das Manifest: bricht es dazwischen ab, bleibt nur eine
-	// verwaiste Datei, die Verify meldet.
+	// First the entry file, then the manifest: if it aborts in between, only an orphaned
+	// file remains, which Verify reports.
 	if err := writeFileAtomic(u.v.entryPath(e.ID), raw); err != nil {
 		return Info{}, err
 	}
@@ -483,7 +483,7 @@ func (u *Unlocked) Import(key crypto.PrivateKey, name, comment string) (Info, er
 	return e.info()
 }
 
-// Remove entfernt einen Eintrag nach Name oder ID.
+// Remove removes an entry by name or ID.
 func (u *Unlocked) Remove(nameOrID string) (Info, error) {
 	m, err := u.load()
 	if err != nil {
@@ -494,7 +494,7 @@ func (u *Unlocked) Remove(nameOrID string) (Info, error) {
 		e, err := u.v.readEntry(id, hash)
 		if err != nil {
 			if id == nameOrID && uuidPattern.MatchString(id) {
-				// Kaputter Eintrag: per ID trotzdem entfernbar.
+				// Broken entry: still removable by ID.
 				target = &Info{ID: id}
 				break
 			}
@@ -519,13 +519,13 @@ func (u *Unlocked) Remove(nameOrID string) (Info, error) {
 	return *target, nil
 }
 
-// Signer entschlüsselt einen Eintrag. release überschreibt den Klartext, soweit möglich.
+// Signer decrypts an entry. release overwrites the plaintext as far as possible.
 func (u *Unlocked) Signer(id string) (ssh.Signer, func(), error) {
 	signer, _, release, err := u.signerWithInfo(id)
 	return signer, release, err
 }
 
-// signerWithInfo liefert zusätzlich die geprüften Metadaten des Eintrags.
+// signerWithInfo additionally returns the entry's verified metadata.
 func (u *Unlocked) signerWithInfo(id string) (ssh.Signer, Info, func(), error) {
 	m, err := u.load()
 	if err != nil {
@@ -547,7 +547,7 @@ func (u *Unlocked) signerWithInfo(id string) (ssh.Signer, Info, func(), error) {
 	return signer, info, release, err
 }
 
-// decryptPlain liefert den privaten Schlüssel im OpenSSH-Format; der Aufrufer überschreibt ihn.
+// decryptPlain returns the private key in OpenSSH format; the caller overwrites it.
 func (u *Unlocked) decryptPlain(e entryFile) ([]byte, Info, error) {
 	info, err := e.info()
 	if err != nil {
@@ -565,7 +565,7 @@ func (u *Unlocked) decrypt(e entryFile) (ssh.Signer, func(), error) {
 	defer clear(plaintext)
 	key, err := ssh.ParseRawPrivateKey(plaintext)
 	if err != nil {
-		return nil, nil, tampered("Eintrag %s: %v", e.ID, err)
+		return nil, nil, tampered("entry %s: %v", e.ID, err)
 	}
 	signer, release, err := newSigner(key)
 	if err != nil {
@@ -573,12 +573,12 @@ func (u *Unlocked) decrypt(e entryFile) (ssh.Signer, func(), error) {
 	}
 	if string(signer.PublicKey().Marshal()) != string(info.PublicKey.Marshal()) {
 		release()
-		return nil, nil, tampered("Eintrag %s: privater und öffentlicher Schlüssel passen nicht", e.ID)
+		return nil, nil, tampered("entry %s: private and public key do not match", e.ID)
 	}
 	return signer, release, nil
 }
 
-// Verify entschlüsselt jeden Eintrag und meldet Dateien in keys/, die das Manifest nicht kennt.
+// Verify decrypts every entry and reports files in keys/ that the manifest does not know.
 func (u *Unlocked) Verify() ([]Info, error) {
 	m, err := u.load()
 	if err != nil {
@@ -609,14 +609,14 @@ func (u *Unlocked) Verify() ([]Info, error) {
 		name := f.Name()
 		id, isJSON := strings.CutSuffix(name, ".json")
 		if strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".icloud") {
-			continue // ausgelagerter Eintrag, fällt beim Lesen auf
+			continue // evicted entry, detected on read
 		}
 		if _, known := m.Entries[id]; !isJSON || !known {
 			unknown = append(unknown, name)
 		}
 	}
 	if len(unknown) > 0 {
-		return infos, tampered("unbekannte Dateien in keys/: %s", strings.Join(unknown, ", "))
+		return infos, tampered("unknown files in keys/: %s", strings.Join(unknown, ", "))
 	}
 	return infos, nil
 }

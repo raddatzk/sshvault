@@ -1,5 +1,5 @@
-// Package enclave spricht mit dem Swift-Helfer sshvault-se (Secure Enclave, Touch ID).
-// Ein Aufruf pro Operation; Ein- und Ausgabe über Pipes, nie über Dateien.
+// Package enclave talks to the Swift helper sshvault-se (Secure Enclave, Touch ID).
+// One invocation per operation; input and output via pipes, never via files.
 package enclave
 
 import (
@@ -18,14 +18,14 @@ import (
 	"time"
 )
 
-// Prompt zeigt den Touch-ID-Dialog „„sshvault-se“ möchte <reason>“.
+// Prompt shows the Touch ID dialog “"sshvault-se" wants to <reason>”.
 func (h *Helper) Prompt(reason string) error {
 	_, err := h.run(nil, "prompt", "--reason", reason)
 	return err
 }
 
-// Watch startet `sshvault-se watch` und liefert dessen Ereignisse (locked, sleep, …) bis
-// der Helfer endet oder ctx abläuft. Der Helfer beendet sich selbst, wenn stdin schließt.
+// Watch starts `sshvault-se watch` and delivers its events (locked, sleep, …) until the
+// helper exits or ctx expires. The helper exits on its own when stdin closes.
 func (h *Helper) Watch(ctx context.Context, events func(string)) error {
 	cmd := exec.CommandContext(ctx, h.Path, "watch")
 	stdin, err := cmd.StdinPipe()
@@ -56,20 +56,20 @@ func readEvents(r io.Reader, events func(string)) {
 	}
 }
 
-// Helper ruft sshvault-se auf. KeyPath ist der Geräteschlüssel (Secure-Enclave-Blob,
-// nur auf diesem Mac verwendbar), nicht im iCloud-Tresor.
+// Helper invokes sshvault-se. KeyPath is the device key (Secure Enclave blob, usable only
+// on this Mac), not in the iCloud vault.
 type Helper struct {
 	Path    string
 	KeyPath string
-	// Preauth: vor dem Entpacken LAContext mit dem Text evaluieren und denselben Kontext an
-	// die Secure Enclave geben. Ein Dialog mit unserem Text statt des Standardtexts (M0).
+	// Preauth: before unwrapping, evaluate an LAContext with the text and pass the same
+	// context to the Secure Enclave. One dialog with our text instead of the default text (M0).
 	Preauth bool
-	// Timeout bricht Dialoge ab, die niemand beantwortet (0 = unbegrenzt).
+	// Timeout cancels dialogs that nobody answers (0 = unlimited).
 	Timeout time.Duration
 }
 
-// FindHelper sucht sshvault-se: $SSHVAULT_SE (Tests), sonst neben dem sshvault-Programm.
-// Nicht im PATH, damit kein beliebiges sshvault-se den Vault Key zu sehen bekommt.
+// FindHelper locates sshvault-se: $SSHVAULT_SE (tests), otherwise next to the sshvault binary.
+// Not in PATH, so that no arbitrary sshvault-se gets to see the vault key.
 func FindHelper() (string, error) {
 	if p := os.Getenv("SSHVAULT_SE"); p != "" {
 		return p, nil
@@ -82,7 +82,7 @@ func FindHelper() (string, error) {
 			}
 		}
 	}
-	return "", errors.New("sshvault: Helfer sshvault-se nicht neben sshvault gefunden (make build bzw. scripts/install.sh)")
+	return "", errors.New("sshvault: helper sshvault-se not found next to sshvault (make build or scripts/install.sh)")
 }
 
 type response struct {
@@ -92,12 +92,12 @@ type response struct {
 	Code       int    `json:"code"`
 	PublicKey  string `json:"publicKey"`
 	Blob       []byte `json:"blob"`
-	Plaintext  []byte `json:"plaintext"` // []byte: json dekodiert Base64 direkt, ohne Zwischen-String
+	Plaintext  []byte `json:"plaintext"` // []byte: json decodes Base64 directly, without an intermediate string
 	Underlying string `json:"underlying"`
 }
 
-// ErrCanceled: Touch-ID-Dialog abgebrochen oder abgelehnt.
-var ErrCanceled = errors.New("sshvault: Freigabe abgebrochen")
+// ErrCanceled: Touch ID dialog canceled or declined.
+var ErrCanceled = errors.New("sshvault: approval canceled")
 
 func (h *Helper) run(stdin []byte, args ...string) (*response, error) {
 	ctx := context.Background()
@@ -113,7 +113,7 @@ func (h *Helper) run(stdin []byte, args ...string) (*response, error) {
 	runErr := cmd.Run()
 	defer clear(stdout.Bytes())
 	if ctx.Err() == context.DeadlineExceeded {
-		return nil, fmt.Errorf("%w (keine Antwort nach %v)", ErrCanceled, h.Timeout)
+		return nil, fmt.Errorf("%w (no answer after %v)", ErrCanceled, h.Timeout)
 	}
 
 	var r response
@@ -121,11 +121,11 @@ func (h *Helper) run(stdin []byte, args ...string) (*response, error) {
 		if runErr != nil {
 			return nil, fmt.Errorf("sshvault-se %s: %v: %s", args[0], runErr, strings.TrimSpace(stderr.String()))
 		}
-		return nil, fmt.Errorf("sshvault-se %s: unlesbare Antwort: %v", args[0], err)
+		return nil, fmt.Errorf("sshvault-se %s: unreadable response: %v", args[0], err)
 	}
 	if !r.OK {
-		// LAErrorUserCancel (-2), SystemCancel (-4), AppCancel (-9); CryptoKit meldet
-		// abgebrochene Abfragen als errSecUserCanceled (-128) bzw. authenticationFailed.
+		// LAErrorUserCancel (-2), SystemCancel (-4), AppCancel (-9); CryptoKit reports
+		// canceled prompts as errSecUserCanceled (-128) or authenticationFailed.
 		if r.Domain == "com.apple.LocalAuthentication" && (r.Code == -2 || r.Code == -4 || r.Code == -9) ||
 			strings.Contains(r.Underlying, "-128") || strings.Contains(r.Error, "-128") {
 			return nil, fmt.Errorf("%w (%s)", ErrCanceled, r.Error)
@@ -135,8 +135,8 @@ func (h *Helper) run(stdin []byte, args ...string) (*response, error) {
 	return &r, nil
 }
 
-// Generate erzeugt den Geräteschlüssel. policy: biometry (Touch ID), presence (Touch ID
-// oder Passwort) oder none (nur für Tests).
+// Generate creates the device key. policy: biometry (Touch ID), presence (Touch ID
+// or password) or none (tests only).
 func (h *Helper) Generate(policy string) ([]byte, error) {
 	r, err := h.run(nil, "keygen", "--key", h.KeyPath, "--policy", policy)
 	if err != nil {
@@ -145,7 +145,7 @@ func (h *Helper) Generate(policy string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(r.PublicKey)
 }
 
-// PublicKey liest den öffentlichen Teil des Geräteschlüssels (ohne Touch ID).
+// PublicKey reads the public part of the device key (without Touch ID).
 func (h *Helper) PublicKey() ([]byte, error) {
 	r, err := h.run(nil, "pubkey", "--key", h.KeyPath)
 	if err != nil {

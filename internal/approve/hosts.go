@@ -9,9 +9,9 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// HostNames sucht den Host-Key in known_hosts-Dateien und liefert die Namen, unter denen
-// er eingetragen ist. session-bind liefert nur den Host-Key, nicht den eingetippten Namen.
-// Gehashte Einträge (|1|…) lassen sich nicht zurückrechnen und werden übersprungen.
+// HostNames looks up the host key in known_hosts files and returns the names it is
+// listed under. session-bind only provides the host key, not the name that was typed.
+// Hashed entries (|1|…) cannot be reversed and are skipped.
 func HostNames(hostKey ssh.PublicKey, files ...string) []string {
 	if hostKey == nil {
 		return nil
@@ -31,7 +31,7 @@ func HostNames(hostKey ssh.PublicKey, files ...string) []string {
 			}
 			raw = rest
 			if marker != "" || !bytes.Equal(pub.Marshal(), want) {
-				continue // @revoked / @cert-authority oder anderer Schlüssel
+				continue // @revoked / @cert-authority or a different key
 			}
 			for _, h := range hosts {
 				if strings.HasPrefix(h, "|") {
@@ -45,7 +45,7 @@ func HostNames(hostKey ssh.PublicKey, files ...string) []string {
 			}
 		}
 	}
-	// Namen vor IP-Adressen, damit der Dialog „github.com“ zeigt und nicht „140.82.…“.
+	// Names before IP addresses so the dialog shows “github.com” and not “140.82.…”.
 	sortNamesFirst(names)
 	return names
 }

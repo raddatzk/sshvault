@@ -12,12 +12,12 @@ import (
 	"sshvault/internal/agent"
 )
 
-// Audit schreibt jede Signaturanfrage ins lokale Log und meldet erfolgreiche per Mitteilung
-// (DESIGN.md, STRIDE „Repudiation“). Eine Signatur, die du nicht ausgelöst hast, fällt so auf.
+// Audit writes every signature request to the local log and reports successful ones via
+// notification (DESIGN.md, STRIDE “Repudiation”). A signature you did not trigger stands out.
 type Audit struct {
 	Approver *Approver
 	File     string                   // ~/Library/Application Support/sshvault/sign.log
-	Notify   func(title, text string) // nil = keine Mitteilungen
+	Notify   func(title, text string) // nil = no notifications
 	Log      *slog.Logger
 	mu       sync.Mutex
 }
@@ -41,7 +41,7 @@ func (au *Audit) Record(ev agent.Event) {
 	d := au.Approver.Describe(ev.Request)
 	line := auditLine{
 		Time:    time.Now().Format(time.RFC3339),
-		Result:  "signiert",
+		Result:  "signed",
 		Key:     printable(ev.Request.Comment),
 		KeyFP:   ev.Request.Fingerprint,
 		HostFP:  d.HostFP,
@@ -55,7 +55,7 @@ func (au *Audit) Record(ev agent.Event) {
 		line.Host = d.HostNames[0]
 	}
 	if ev.Err != nil {
-		line.Result = "abgelehnt"
+		line.Result = "denied"
 		line.Error = ev.Err.Error()
 	}
 	au.write(line)
@@ -63,7 +63,7 @@ func (au *Audit) Record(ev agent.Event) {
 	if ev.Err == nil && au.Notify != nil && au.Approver.Config.Notify {
 		target := line.Host
 		if target == "" {
-			target = "unbekannter Host"
+			target = "unknown host"
 			if line.HostFP != "" {
 				target = shortFP(line.HostFP)
 			}
@@ -82,16 +82,16 @@ func (au *Audit) write(line auditLine) {
 	defer au.mu.Unlock()
 	f, err := os.OpenFile(au.File, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
-		au.Log.Warn("Signatur-Log nicht schreibbar", "err", err)
+		au.Log.Warn("signature log not writable", "err", err)
 		return
 	}
 	defer f.Close()
 	f.Write(append(raw, '\n'))
 }
 
-// NotifyMacOS zeigt eine Mitteilung über osascript. Titel und Text gehen als Argumente
-// hinein, nicht in den Skripttext: keine AppleScript-Injektion über Schlüsselnamen.
-// Läuft im Hintergrund, damit die Signatur nicht auf die Mitteilung wartet.
+// NotifyMacOS shows a notification via osascript. Title and text are passed as arguments,
+// not in the script text: no AppleScript injection through key names.
+// Runs in the background so the signature does not wait for the notification.
 func NotifyMacOS(title, text string) {
 	go exec.Command("/usr/bin/osascript",
 		"-e", "on run argv",

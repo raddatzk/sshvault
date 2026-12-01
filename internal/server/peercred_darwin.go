@@ -8,8 +8,8 @@ import (
 	"sshvault/internal/agent"
 )
 
-// PeerCredentials liest UID (LOCAL_PEERCRED, was getpeereid auf macOS intern nutzt)
-// und PID (LOCAL_PEERPID) des verbundenen Prozesses vom Kernel.
+// PeerCredentials reads the UID (LOCAL_PEERCRED, which getpeereid uses internally on macOS)
+// and PID (LOCAL_PEERPID) of the connected process from the kernel.
 func PeerCredentials(c *net.UnixConn) (agent.Peer, error) {
 	raw, err := c.SyscallConn()
 	if err != nil {

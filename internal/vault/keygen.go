@@ -9,10 +9,10 @@ import (
 	"fmt"
 )
 
-// Generate erzeugt einen neuen SSH-Schlüssel direkt im Speicher und verschlüsselt ihn in den
-// Tresor. Der private Schlüssel berührt die Platte nie im Klartext (anders als mit ssh-keygen
-// und anschließendem Import: gelöschte Dateien bleiben auf SSDs, in Snapshots und Backups).
-// Typen: ed25519 (Standard), ecdsa (P-256) für Systeme ohne ed25519.
+// Generate creates a new SSH key directly in memory and encrypts it into the vault. The
+// private key never touches the disk in plaintext (unlike ssh-keygen followed by an import:
+// deleted files linger on SSDs, in snapshots and in backups).
+// Types: ed25519 (default), ecdsa (P-256) for systems without ed25519.
 func (u *Unlocked) Generate(typ, name, comment string) (Info, error) {
 	var key crypto.PrivateKey
 	switch typ {
@@ -30,7 +30,7 @@ func (u *Unlocked) Generate(typ, name, comment string) (Info, error) {
 		}
 		key = k
 	default:
-		return Info{}, fmt.Errorf("sshvault: Schlüsseltyp %q nicht unterstützt (ed25519, ecdsa)", typ)
+		return Info{}, fmt.Errorf("sshvault: key type %q not supported (ed25519, ecdsa)", typ)
 	}
 	return u.Import(key, name, comment)
 }

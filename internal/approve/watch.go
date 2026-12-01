@@ -6,10 +6,10 @@ import (
 	"time"
 )
 
-// LockWatcher hält `sshvault-se watch` am Laufen. Bei Sperre, Bildschirmschoner, Ruhezustand
-// und Benutzerwechsel ruft er OnLock (Freigaben und Vault Key verwerfen). Läuft der Helfer
-// nicht, ist der Agent im sicheren Modus (SetDegraded): Ohne Sperr-Überwachung merkt er sich
-// keine Freigaben, bis der Helfer wieder „ready“ meldet.
+// LockWatcher keeps `sshvault-se watch` running. On screen lock, screen saver, sleep
+// and user switch it calls OnLock (drop approvals and the vault key). If the helper is not
+// running, the agent is in safe mode (SetDegraded): without the lock watcher it remembers
+// no approvals until the helper reports “ready” again.
 type LockWatcher struct {
 	Start       func(ctx context.Context, events func(string)) error
 	OnLock      func()
@@ -25,10 +25,10 @@ func (w *LockWatcher) Run(ctx context.Context) {
 			switch ev {
 			case "ready":
 				w.SetDegraded(false)
-				w.Log.Debug("Sperr-Überwachung aktiv")
+				w.Log.Debug("lock watcher active")
 			case "unlocked":
 			default:
-				w.Log.Info("gesperrt: Freigaben und Vault Key verworfen", "ereignis", ev)
+				w.Log.Info("locked: approvals and vault key dropped", "event", ev)
 				w.OnLock()
 			}
 		})
@@ -37,7 +37,7 @@ func (w *LockWatcher) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		w.Log.Warn("Sperr-Überwachung beendet, sicherer Modus bis zum Neustart", "err", err)
+		w.Log.Warn("lock watcher stopped, safe mode until restart", "err", err)
 		select {
 		case <-ctx.Done():
 			return

@@ -17,7 +17,7 @@ import (
 	"sshvault/internal/vault"
 )
 
-// --- Eingaben: vom Terminal, ohne Terminal (Skripte, Tests) von stdin.
+// --- Input: from the terminal; without a terminal (scripts, tests) from stdin.
 
 var stdinReader = bufio.NewReader(os.Stdin)
 
@@ -27,7 +27,7 @@ func readLine(prompt string, secret bool) ([]byte, error) {
 		fmt.Fprint(os.Stderr, prompt)
 		line, err := stdinReader.ReadString('\n')
 		if err != nil && line == "" {
-			return nil, errors.New("sshvault: keine Eingabe")
+			return nil, errors.New("sshvault: no input")
 		}
 		return []byte(strings.TrimSpace(line)), nil
 	}
@@ -43,12 +43,12 @@ func readLine(prompt string, secret bool) ([]byte, error) {
 }
 
 func confirm(question string) bool {
-	answer, err := readLine(question+" [j/N] ", false)
+	answer, err := readLine(question+" [y/N] ", false)
 	if err != nil {
 		return false
 	}
 	switch strings.ToLower(string(answer)) {
-	case "j", "ja", "y", "yes":
+	case "y", "yes", "j", "ja": // "j"/"ja" still accepted for compatibility
 		return true
 	}
 	return false
@@ -74,37 +74,37 @@ func cmdStatus(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Tresor:     %s\n", e.vaultDir)
-	fmt.Printf("Gerät:      %s (%s)\n", v.Device.Name, v.Device.ID)
+	fmt.Printf("Vault:      %s\n", e.vaultDir)
+	fmt.Printf("Device:     %s (%s)\n", v.Device.Name, v.Device.ID)
 	if fp, err := v.BoundFingerprint(); err != nil {
 		return err
 	} else if fp == "" {
-		fmt.Println("Bindung:    keine (sshvault init, pair oder recover)")
+		fmt.Println("Binding:    none (sshvault init, pair or recover)")
 	} else {
-		fmt.Printf("Bindung:    Tresor-Fingerprint %s\n", fp)
+		fmt.Printf("Binding:    vault fingerprint %s\n", fp)
 	}
 	st, err := v.Status()
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Schlüssel:  %d\n", st.Entries)
-	recovery := "nicht eingerichtet (sshvault recovery setup)"
+	fmt.Printf("Keys:       %d\n", st.Entries)
+	recovery := "not set up (sshvault recovery setup)"
 	if st.Recovery {
-		recovery = "eingerichtet"
+		recovery = "set up"
 	}
 	fmt.Printf("Recovery:   %s\n", recovery)
-	fmt.Println("Geräte:")
+	fmt.Println("Devices:")
 	for _, d := range st.Devices {
 		mark := ""
 		if d.ID == v.Device.ID {
-			mark = "  ← dieser Mac"
+			mark = "  ← this Mac"
 		}
-		fmt.Printf("  %-24s %s  seit %s%s\n", d.Name, d.ID, d.Added, mark)
+		fmt.Printf("  %-24s %s  since %s%s\n", d.Name, d.ID, d.Added, mark)
 	}
 	if reqs, _ := v.PairingRequests(); len(reqs) > 0 {
-		fmt.Printf("Offene Kopplungsanfragen: %d (sshvault pair approve)\n", len(reqs))
+		fmt.Printf("Open pairing requests: %d (sshvault pair approve)\n", len(reqs))
 	}
-	fmt.Println("(ohne Entsperren gelesen, nicht geprüft)")
+	fmt.Println("(read without unlocking, not verified)")
 	return nil
 }
 
@@ -115,7 +115,7 @@ func cmdPair(args []string) error {
 		return cmdPairApprove(args[1:])
 	}
 	fs := flag.NewFlagSet("pair", flag.ExitOnError)
-	policy := fs.String("policy", "biometry", "Zugriffsregel des Geräteschlüssels: biometry, presence, none")
+	policy := fs.String("policy", "biometry", "access policy of the device key: biometry, presence, none")
 	if len(parse(fs, args)) != 0 {
 		usage()
 	}
@@ -138,11 +138,11 @@ func cmdPair(args []string) error {
 			v.RemovePairingRequest(req.ID)
 		}
 	}()
-	fmt.Printf("Kopplungsanfrage für „%s“ liegt im Tresor.\n\n", dev.Name)
-	fmt.Printf("    Prüfcode: %s\n\n", vault.PairingCode(req))
-	fmt.Println("Auf einem bereits gekoppelten Mac ausführen und den Code vergleichen:")
+	fmt.Printf("Pairing request for “%s” is in the vault.\n\n", dev.Name)
+	fmt.Printf("    Pairing code: %s\n\n", vault.PairingCode(req))
+	fmt.Println("Run this on an already paired Mac and compare the code:")
 	fmt.Println("    sshvault pair approve")
-	fmt.Println("\nWarte auf die Freigabe (iCloud kann etwas brauchen, Abbruch mit Ctrl-C) …")
+	fmt.Println("\nWaiting for approval (iCloud may take a while, cancel with Ctrl-C) …")
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -156,29 +156,29 @@ func cmdPair(args []string) error {
 			break
 		}
 		if time.Now().After(deadline) {
-			return errors.New("sshvault: keine Freigabe innerhalb von 15 Minuten")
+			return errors.New("sshvault: no approval within 15 minutes")
 		}
 		select {
 		case <-ctx.Done():
-			return errors.New("sshvault: abgebrochen")
+			return errors.New("sshvault: cancelled")
 		case <-time.After(2 * time.Second):
 		}
 	}
 	approved = true
 
-	u, err := v.Inspect("den neu gekoppelten Tresor prüfen")
+	u, err := v.Inspect("check the newly paired vault")
 	if err != nil {
 		return err
 	}
 	defer u.Close()
-	fmt.Printf("\nFreigegeben. Tresor-Fingerprint: %s\n", u.Fingerprint())
-	if !confirm("Zeigt der andere Mac denselben Tresor-Fingerprint?") {
-		return errors.New("sshvault: nicht bestätigt – dieser Mac bleibt ungebunden. Fingerprint passt nicht: Tresor möglicherweise untergeschoben")
+	fmt.Printf("\nApproved. Vault fingerprint: %s\n", u.Fingerprint())
+	if !confirm("Does the other Mac show the same vault fingerprint?") {
+		return errors.New("sshvault: not confirmed – this Mac stays unbound. Fingerprint does not match: the vault may have been substituted")
 	}
 	if err := u.Bind(); err != nil {
 		return err
 	}
-	fmt.Println("Dieser Mac ist gekoppelt.")
+	fmt.Println("This Mac is paired.")
 	return nil
 }
 
@@ -194,7 +194,7 @@ func cmdPairApprove(args []string) error {
 	}
 	reqs, problems := v.PairingRequests()
 	for _, p := range problems {
-		fmt.Fprintln(os.Stderr, "Hinweis: Anfrage übersprungen:", p)
+		fmt.Fprintln(os.Stderr, "Note: request skipped:", p)
 	}
 	var req *vault.PairingRequest
 	for i := range reqs {
@@ -204,24 +204,24 @@ func cmdPairApprove(args []string) error {
 	}
 	switch {
 	case len(pos) == 1 && req == nil:
-		return fmt.Errorf("sshvault: Anfrage %s nicht gefunden", pos[0])
+		return fmt.Errorf("sshvault: request %s not found", pos[0])
 	case len(pos) == 0 && len(reqs) == 1:
 		req = &reqs[0]
 	case len(pos) == 0 && len(reqs) == 0:
-		return errors.New("sshvault: keine Kopplungsanfrage gefunden (auf dem neuen Mac sshvault pair; iCloud schon synchronisiert?)")
+		return errors.New("sshvault: no pairing request found (run sshvault pair on the new Mac; has iCloud synced yet?)")
 	case len(pos) == 0:
-		fmt.Println("Mehrere Anfragen – eine auswählen mit sshvault pair approve ID:")
+		fmt.Println("Several requests – pick one with sshvault pair approve ID:")
 		for _, r := range reqs {
 			fmt.Printf("  %s  %s  (%s)\n", r.ID, r.Name, r.Created)
 		}
-		return errors.New("sshvault: mehrere Anfragen; unerwartete nicht freigeben")
+		return errors.New("sshvault: several requests; do not approve unexpected ones")
 	}
 
-	fmt.Printf("Gerät:    %s\nAngefragt: %s\n\n    Prüfcode: %s\n\n", req.Name, req.Created, vault.PairingCode(*req))
-	if !confirm("Zeigt der neue Mac genau diesen Prüfcode?") {
-		return errors.New("sshvault: nicht freigegeben")
+	fmt.Printf("Device:    %s\nRequested: %s\n\n    Pairing code: %s\n\n", req.Name, req.Created, vault.PairingCode(*req))
+	if !confirm("Does the new Mac show exactly this pairing code?") {
+		return errors.New("sshvault: not approved")
 	}
-	u, err := v.Unlock(fmt.Sprintf("das Gerät „%s“ mit dem Tresor koppeln", req.Name))
+	u, err := v.Unlock(fmt.Sprintf("pair the device “%s” with the vault", req.Name))
 	if err != nil {
 		return err
 	}
@@ -229,11 +229,11 @@ func cmdPairApprove(args []string) error {
 	if err := u.ApprovePairing(*req); err != nil {
 		return err
 	}
-	fmt.Printf("\nFreigegeben. Auf dem neuen Mac diesen Tresor-Fingerprint bestätigen:\n\n    %s\n\n", u.Fingerprint())
+	fmt.Printf("\nApproved. Confirm this vault fingerprint on the new Mac:\n\n    %s\n\n", u.Fingerprint())
 	return nil
 }
 
-// --- rebind (nach einer Rotation auf einem anderen Mac)
+// --- rebind (after a rotation on another Mac)
 
 func cmdRebind(args []string) error {
 	fs := flag.NewFlagSet("rebind", flag.ExitOnError)
@@ -245,23 +245,23 @@ func cmdRebind(args []string) error {
 		return err
 	}
 	old, _ := v.BoundFingerprint()
-	u, err := v.Inspect("den rotierten Tresor prüfen")
+	u, err := v.Inspect("check the rotated vault")
 	if err != nil {
 		return err
 	}
 	defer u.Close()
 	if old == u.Fingerprint() {
-		fmt.Println("Fingerprint unverändert, nichts zu tun.")
+		fmt.Println("Fingerprint unchanged, nothing to do.")
 		return nil
 	}
-	fmt.Printf("Bisher:  %s\nJetzt:   %s\n", old, u.Fingerprint())
-	if !confirm("Zeigt der Mac, auf dem rotiert wurde, den neuen Fingerprint?") {
-		return errors.New("sshvault: nicht bestätigt – Bindung unverändert")
+	fmt.Printf("Before:  %s\nNow:     %s\n", old, u.Fingerprint())
+	if !confirm("Does the Mac on which the key was rotated show the new fingerprint?") {
+		return errors.New("sshvault: not confirmed – binding unchanged")
 	}
 	if err := u.Bind(); err != nil {
 		return err
 	}
-	fmt.Println("Neu gebunden.")
+	fmt.Println("Bound again.")
 	return nil
 }
 
@@ -272,7 +272,7 @@ func cmdRecovery(args []string) error {
 		usage()
 	}
 	fs := flag.NewFlagSet("recovery setup", flag.ExitOnError)
-	replace := fs.Bool("replace", false, "bestehende Recovery-Passphrase ersetzen")
+	replace := fs.Bool("replace", false, "replace the existing recovery passphrase")
 	if len(parse(fs, args[1:])) != 0 {
 		usage()
 	}
@@ -280,12 +280,12 @@ func cmdRecovery(args []string) error {
 	if err != nil {
 		return err
 	}
-	want, err := askNewRecoveryPassphrase("Neue")
+	want, err := askNewRecoveryPassphrase("New")
 	if err != nil {
 		return err
 	}
 	defer clear(want)
-	u, err := v.Unlock("eine Recovery-Passphrase einrichten")
+	u, err := v.Unlock("set up a recovery passphrase")
 	if err != nil {
 		return err
 	}
@@ -293,13 +293,13 @@ func cmdRecovery(args []string) error {
 	if err := u.SetupRecovery(want, *replace); err != nil {
 		return err
 	}
-	fmt.Println("Recovery eingerichtet.")
+	fmt.Println("Recovery set up.")
 	return nil
 }
 
 func cmdRecover(args []string) error {
 	fs := flag.NewFlagSet("recover", flag.ExitOnError)
-	policy := fs.String("policy", "biometry", "Zugriffsregel des Geräteschlüssels: biometry, presence, none")
+	policy := fs.String("policy", "biometry", "access policy of the device key: biometry, presence, none")
 	if len(parse(fs, args)) != 0 {
 		usage()
 	}
@@ -317,7 +317,7 @@ func cmdRecover(args []string) error {
 	} else if fp != "" {
 		return vault.ErrAlreadyBound
 	}
-	typed, err := readLine("Recovery-Passphrase: ", true)
+	typed, err := readLine("Recovery passphrase: ", true)
 	if err != nil {
 		return err
 	}
@@ -327,13 +327,13 @@ func cmdRecover(args []string) error {
 		return err
 	}
 	defer clear(pass)
-	fmt.Fprintln(os.Stderr, "Prüfe (Argon2id, dauert einen Moment) …")
+	fmt.Fprintln(os.Stderr, "Checking (Argon2id, takes a moment) …")
 	u, err := v.Recover(pass)
 	if err != nil {
 		return err
 	}
 	defer u.Close()
-	fmt.Printf("„%s“ ist eingetragen und gebunden. Tresor-Fingerprint: %s\n", dev.Name, u.Fingerprint())
+	fmt.Printf("“%s” is registered and bound. Vault fingerprint: %s\n", dev.Name, u.Fingerprint())
 	return nil
 }
 
@@ -356,7 +356,7 @@ func cmdDevice(args []string) error {
 		if err != nil {
 			return err
 		}
-		u, err := v.Unlock(fmt.Sprintf("das Gerät „%s“ aus dem Tresor entfernen", pos[0]))
+		u, err := v.Unlock(fmt.Sprintf("remove the device “%s” from the vault", pos[0]))
 		if err != nil {
 			return err
 		}
@@ -365,9 +365,9 @@ func cmdDevice(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("entfernt: %s\n", d.Name)
-		fmt.Println("Kannte das Gerät den Vault Key schon (z. B. gestohlen), reicht das nicht: sshvault rotate,")
-		fmt.Println("und die betroffenen SSH-Schlüssel tauschen.")
+		fmt.Printf("removed: %s\n", d.Name)
+		fmt.Println("If the device already knew the vault key (e.g. stolen), this is not enough: sshvault rotate,")
+		fmt.Println("and replace the affected SSH keys.")
 		return nil
 	default:
 		usage()
@@ -386,19 +386,19 @@ func cmdRotate(args []string) error {
 	if err != nil {
 		return err
 	}
-	u, err := v.Unlock("den Vault Key rotieren")
+	u, err := v.Unlock("rotate the vault key")
 	if err != nil {
 		return err
 	}
 	defer u.Close()
 
-	// Die alte Recovery-Passphrase würde alte, zurückgespielte Manifeste mit dem
-	// kompromittierten Key öffnen. Deshalb gibt es bei jeder Rotation eine neue.
+	// The old recovery passphrase would open old, replayed manifests with the
+	// compromised key. That is why every rotation gets a new one.
 	var newPass []byte
 	if has, err := u.HasRecovery(); err != nil {
 		return err
 	} else if has {
-		pass, err := askNewRecoveryPassphrase("Die bisherige Recovery-Passphrase gilt nach der Rotation nicht mehr. Neue")
+		pass, err := askNewRecoveryPassphrase("The previous recovery passphrase is no longer valid after the rotation. New")
 		if err != nil {
 			return err
 		}
@@ -409,31 +409,31 @@ func cmdRotate(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("\nVault Key rotiert. Neuer Tresor-Fingerprint: %s\n", fp)
-	fmt.Println("Den alten Stand hat sshvault lokal gesichert (Application Support/sshvault/backups).")
-	fmt.Println("Auf jedem anderen gekoppelten Mac: sshvault rebind und diesen Fingerprint vergleichen.")
+	fmt.Printf("\nVault key rotated. New vault fingerprint: %s\n", fp)
+	fmt.Println("sshvault has backed up the previous state locally (Application Support/sshvault/backups).")
+	fmt.Println("On every other paired Mac: run sshvault rebind and compare this fingerprint.")
 	if newPass != nil {
-		fmt.Println("Alte Recovery-Passphrase vernichten; nur noch die neue gilt.")
+		fmt.Println("Destroy the old recovery passphrase; only the new one is valid now.")
 	} else {
-		fmt.Println("Keine Recovery eingerichtet: sshvault recovery setup")
+		fmt.Println("No recovery set up: sshvault recovery setup")
 	}
 	return nil
 }
 
-// askNewRecoveryPassphrase erzeugt eine Passphrase, zeigt sie einmal und lässt sie abtippen.
+// askNewRecoveryPassphrase creates a passphrase, shows it once and has the user type it back.
 func askNewRecoveryPassphrase(intro string) ([]byte, error) {
 	pass := vault.NewRecoveryPassphrase()
-	fmt.Printf(`%s Recovery-Passphrase (wird nur jetzt angezeigt):
+	fmt.Printf(`%s recovery passphrase (shown only now):
 
     %s
 
-Damit kommt ein neuer Mac ohne gekoppeltes Gerät an alle Schlüssel. Ablegen, wo du
-sie im Notfall findest und kein anderer: Papier im Tresor, Apple Passwörter oder beides.
-Nicht im selben iCloud-Konto wie der Tresor, wenn du dich gegen einen kompromittierten
-Apple-Account absichern willst.
+With it, a new Mac gets to all keys without a paired device. Store it where you will
+find it in an emergency and nobody else will: paper in a safe, Apple Passwords, or both.
+Not in the same iCloud account as the vault if you want to guard against a compromised
+Apple Account.
 
 `, intro, pass)
-	typed, err := readLine("Zur Bestätigung abtippen: ", true)
+	typed, err := readLine("Type it back to confirm: ", true)
 	if err != nil {
 		return nil, err
 	}
@@ -443,7 +443,7 @@ Apple-Account absichern willst.
 	if err != nil || string(got) != string(want) {
 		clear(got)
 		clear(want)
-		return nil, errors.New("sshvault: stimmt nicht überein – nichts geändert")
+		return nil, errors.New("sshvault: does not match – nothing changed")
 	}
 	clear(got)
 	return want, nil

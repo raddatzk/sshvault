@@ -13,14 +13,14 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// Kryptografie des Tresors (DESIGN.md, „Verfahren“). Nur zusammengesetzt aus
-// x/crypto/chacha20poly1305 und der Standardbibliothek (crypto/hkdf, crypto/hmac).
+// Vault cryptography (DESIGN.md, “Cryptography & Key Hierarchy”). Composed solely from
+// x/crypto/chacha20poly1305 and the standard library (crypto/hkdf, crypto/hmac).
 //
-// Aus dem Vault Key werden per HKDF-SHA256 (Salt = Tresor-ID) getrennte Schlüssel abgeleitet:
-//   entry  – XChaCha20-Poly1305 für die Einträge
-//   mac    – HMAC-SHA256 über das Manifest
-//   key-id – öffentlicher Fingerabdruck des Vault Keys; das Gerät merkt ihn sich lokal und
-//            erkennt so einen untergeschobenen Tresor
+// Separate keys are derived from the vault key via HKDF-SHA256 (salt = vault ID):
+//   entry  – XChaCha20-Poly1305 for the entries
+//   mac    – HMAC-SHA256 over the manifest
+//   key-id – public fingerprint of the vault key; the device remembers it locally and
+//            thereby detects a substituted vault
 
 const vaultKeySize = 32
 
@@ -55,12 +55,12 @@ func (d *derivedKeys) clear() {
 func randomBytes(n int) []byte {
 	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
-		panic(err) // crypto/rand schlägt auf macOS nicht fehl
+		panic(err) // crypto/rand does not fail on macOS
 	}
 	return b
 }
 
-// newID liefert eine zufällige UUID (Version 4) für Tresor, Einträge und Geräte.
+// newID returns a random UUID (version 4) for the vault, entries and devices.
 func newID() string {
 	b := randomBytes(16)
 	b[6] = b[6]&0x0f | 0x40
@@ -68,8 +68,8 @@ func newID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
-// entryAAD bindet das Chiffrat an Tresor, Eintrags-ID, Format und öffentlichen Schlüssel.
-// Längenpräfixierte SSH-Kodierung, damit keine zwei Werte dieselbe AAD ergeben.
+// entryAAD binds the ciphertext to the vault, entry ID, format and public key.
+// Length-prefixed SSH encoding, so that no two values yield the same AAD.
 func entryAAD(vaultID, entryID string, format int, pub ssh.PublicKey) []byte {
 	return ssh.Marshal(struct {
 		Magic     string
@@ -95,17 +95,17 @@ func open(key, aad, nonce, ciphertext []byte) ([]byte, error) {
 		return nil, err
 	}
 	if len(nonce) != chacha20poly1305.NonceSizeX {
-		return nil, tampered("Nonce hat %d Byte", len(nonce))
+		return nil, tampered("nonce has %d bytes", len(nonce))
 	}
 	pt, err := aead.Open(nil, nonce, ciphertext, aad)
 	if err != nil {
-		return nil, tampered("Eintrag lässt sich nicht entschlüsseln")
+		return nil, tampered("entry cannot be decrypted")
 	}
 	return pt, nil
 }
 
-// manifestMAC rechnet über die kanonische JSON-Form des Manifests ohne MAC. Alle Felder
-// sind Zahlen, Strings, Bytes oder Maps (sortiert), die Form ist also eindeutig.
+// manifestMAC is computed over the canonical JSON form of the manifest without the MAC. All
+// fields are numbers, strings, bytes or maps (sorted), so the form is unambiguous.
 func manifestMAC(macKey []byte, m Manifest) ([]byte, error) {
 	m.MAC = nil
 	canonical, err := json.Marshal(m)

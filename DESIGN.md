@@ -1,250 +1,250 @@
-# SSH-Agent mit iCloud-Tresor – Architektur & Bedrohungsmodell
+# SSH Agent with iCloud Vault – Architecture & Threat Model
 
-1. Dez. 2026 · Kevin Raddatz
+1 Dec 2026 · Kevin Raddatz
 
-## Ziel & Nicht-Ziele
+## Goals & Non-Goals
 
-sshvault (Arbeitstitel) ist ein eigener SSH-Agent für macOS: Die Schlüssel liegen verschlüsselt in iCloud Drive, jede Nutzung wird per Touch ID freigegeben. Das ist das 1Password-Modell ohne 1Password.
+sshvault (working title) is a custom SSH agent for macOS: the keys are stored encrypted in iCloud Drive, and every use is approved with Touch ID. It is the 1Password model without 1Password.
 
-### Ziele
+### Goals
 
-- SSH-Anmeldung für `ssh`, `scp` und Git über SSH mit Schlüsseln aus einem Tresor, der über iCloud Drive synchronisiert wird.
-- Freigabe pro Nutzung per Touch ID. Der Dialog zeigt, welcher Prozess welchen Schlüssel will. Optional gilt eine Freigabe einige Minuten.
-- Ein neues Gerät ist in wenigen Minuten einsatzbereit, ohne dass private Schlüssel kopiert werden.
-- Bestehende OpenSSH-Schlüssel lassen sich importieren (ed25519, ECDSA, RSA). Neue erzeugt `sshvault keygen` direkt im Tresor (ed25519 oder ECDSA P-256). Sie existieren nie als Datei; mit `ssh-keygen` und anschließendem Import blieben Klartextreste auf SSD, in Snapshots und in Backups.
-- Verlust eines Geräts sperrt dich nicht aus: Es gibt einen Recovery-Weg.
+- SSH login for `ssh`, `scp` and Git over SSH with keys from a vault that is synced via iCloud Drive.
+- Approval per use with Touch ID. The dialog shows which process wants which key. Optionally an approval stays valid for a few minutes.
+- A new device is ready to use within a few minutes, without copying private keys.
+- Existing OpenSSH keys can be imported (ed25519, ECDSA, RSA). New ones are generated directly in the vault by `sshvault keygen` (ed25519 or ECDSA P-256). They never exist as a file; with `ssh-keygen` followed by an import, plaintext remnants would remain on the SSD, in snapshots and in backups.
+- Losing a device does not lock you out: there is a recovery path.
 
-### Nicht-Ziele
+### Non-Goals
 
-- Commit-Signing: Das bleibt beim macOS-Agent mit dem eigenen `git_signing`-Key. Claude Code muss auch bei gesperrtem Bildschirm signieren können.
-- Passwörter, TOTP, Teilen von Schlüsseln mit anderen Personen.
-- Andere Plattformen als macOS auf Apple Silicon.
-- Agent-Forwarding und FIDO-/Smartcard-Funktionen in Version 1.
+- Commit signing: that stays with the macOS agent and its own `git_signing` key. Claude Code must be able to sign even while the screen is locked.
+- Passwords, TOTP, sharing keys with other people.
+- Platforms other than macOS on Apple Silicon.
+- Agent forwarding and FIDO/smartcard features in version 1.
 
-## Architektur-Überblick
+## Architecture Overview
 
-Vier Teile: ein Agent in Go, ein kleiner Swift-Helfer für Secure Enclave und Touch ID, eine CLI und der Tresor in iCloud Drive. Commit-Signing läuft daneben über den macOS-Agent und berührt sshvault nicht.
+Four parts: an agent in Go, a small Swift helper for the Secure Enclave and Touch ID, a CLI, and the vault in iCloud Drive. Commit signing runs alongside via the macOS agent and does not touch sshvault.
 
-### Ablauf einer Signatur
+### Flow of a signature
 
-1. `ssh` oder `git` verbindet sich über `IdentityAgent` mit dem Socket des Agents.
-2. Der Agent prüft UID, Programm und Zielhost und fragt den Swift-Helfer nach einer Freigabe per Touch ID.
-3. Ist der Vault Key nicht im Speicher, entpackt der Helfer ihn mit dem Geräteschlüssel aus der Secure Enclave.
-4. Der Agent liest den passenden Eintrag aus dem Tresor, entschlüsselt ihn, signiert und verwirft den Klartext.
+1. `ssh` or `git` connects to the agent's socket via `IdentityAgent`.
+2. The agent checks UID, program and target host and asks the Swift helper for an approval via Touch ID.
+3. If the vault key is not in memory, the helper unwraps it with the device key from the Secure Enclave.
+4. The agent reads the matching entry from the vault, decrypts it, signs and discards the plaintext.
 
-## Kryptografie & Schlüsselhierarchie
+## Cryptography & Key Hierarchy
 
-Ein zufälliger Vault Key verschlüsselt alle SSH-Schlüssel. Er selbst liegt nie im Klartext auf der Platte, sondern ist pro Gerät mit einem Schlüssel aus der Secure Enclave verpackt und zusätzlich mit einem Recovery Key.
+A random vault key encrypts all SSH keys. It never lies on disk in plaintext; instead it is wrapped per device with a key from the Secure Enclave and additionally with a recovery key.
 
-| Schlüssel | Liegt wo | Schützt | Verlust bedeutet |
+| Key | Stored where | Protects | Loss means |
 |---|---|---|---|
-| SSH-Schlüssel (privat) | Tresor-Datei in iCloud Drive, verschlüsselt mit dem Vault Key | Zugang zu GitHub, Servern | nichts, solange Vault Key erreichbar ist |
-| Vault Key (256 Bit, zufällig) | nur im Speicher des Agents, auf Platte nur verpackt | alle SSH-Schlüssel | Tresor unlesbar, wenn kein Gerät und kein Recovery Key mehr da ist |
-| Geräteschlüssel (P-256) | Secure Enclave des jeweiligen Macs, nicht exportierbar | den Vault Key auf diesem Gerät | nur dieses Gerät fällt aus |
-| Recovery Key | offline (Papier, Tresor), abgeleitet per Argon2id aus einer Passphrase | den Vault Key, geräteunabhängig | kein Notausgang mehr, sobald das letzte Gerät weg ist |
+| SSH key (private) | vault file in iCloud Drive, encrypted with the vault key | access to GitHub, servers | nothing, as long as the vault key is reachable |
+| Vault key (256 bit, random) | only in the agent's memory, on disk only wrapped | all SSH keys | vault unreadable once no device and no recovery key are left |
+| Device key (P-256) | Secure Enclave of the respective Mac, not exportable | the vault key on this device | only this device drops out |
+| Recovery key | offline (paper, safe), derived from a passphrase via Argon2id | the vault key, independent of devices | no emergency exit left once the last device is gone |
 
-### Verfahren
+### Algorithms
 
-- **Schlüssel ableiten:** HKDF-SHA256 (`crypto/hkdf` der Standardbibliothek) leitet aus dem Vault Key mit der Tresor-ID als Salt drei getrennte Werte ab: den Eintragsschlüssel, den MAC-Schlüssel und eine öffentliche Key-ID (Fingerabdruck des Vault Keys).
-- **Einträge verschlüsseln:** XChaCha20-Poly1305 (`golang.org/x/crypto/chacha20poly1305`), zufälliger Nonce pro Eintrag. Die AAD enthält Eintrags-ID, Format-Version, Tresor-ID und den öffentlichen Schlüssel, längenpräfixiert per `ssh.Marshal`. So lässt sich ein Eintrag weder umhängen noch einem anderen öffentlichen Schlüssel zuordnen. Der Klartext ist der private Schlüssel im OpenSSH-Format.
-- **Vault Key pro Gerät verpacken:** ECIES mit dem öffentlichen Geräteschlüssel (Security-Framework: `kSecKeyAlgorithmECIESEncryptionCofactorVariableIVX963SHA256AESGCM`). Entpacken kann nur die Secure Enclave dieses Macs.
-- **Recovery:** Argon2id (`golang.org/x/crypto/argon2`) leitet aus einer langen Passphrase einen Schlüssel ab, der den Vault Key ein zweites Mal verpackt. Parameter und Salt stehen im Manifest.
-- **Manifest schützen:** Das Manifest trägt einen Zähler, den SHA-256 jeder Eintragsdatei und einen HMAC-SHA256 über seine kanonische JSON-Form (`encoding/json` der Struktur, unbekannte Felder abgelehnt). So fällt jede Änderung an Manifest oder Einträgen auf, auch vertauschte oder gelöschte Dateien.
-- **Bindung und Rollback:** Jedes Gerät merkt sich lokal (`state.json`, nicht in iCloud) Tresor-ID, Key-ID und den höchsten gesehenen Zähler. Ein älteres Manifest, ein fremder Tresor (auch unter gleicher ID) und ein gelöschtes Manifest werden abgewiesen. Ohne Bindung entsperrt ein Gerät gar nicht, es gibt also kein Vertrauen beim ersten Kontakt: Ein Angreifer mit Schreibzugriff auf iCloud könnte sonst für den öffentlichen Geräteschlüssel einen eigenen Tresor bauen. Gebunden wird nur ausdrücklich: durch `init`, ab M4 durch `pair approve` (Tresor-ID und Key-ID im Prüfcode) und durch `recover`.
+- **Key derivation:** HKDF-SHA256 (`crypto/hkdf` from the standard library) derives three separate values from the vault key with the vault ID as salt: the entry key, the MAC key and a public key ID (fingerprint of the vault key).
+- **Encrypting entries:** XChaCha20-Poly1305 (`golang.org/x/crypto/chacha20poly1305`), random nonce per entry. The AAD contains entry ID, format version, vault ID and the public key, length-prefixed via `ssh.Marshal`. This way an entry can neither be moved nor assigned to a different public key. The plaintext is the private key in OpenSSH format.
+- **Wrapping the vault key per device:** ECIES with the public device key (Security framework: `kSecKeyAlgorithmECIESEncryptionCofactorVariableIVX963SHA256AESGCM`). Only the Secure Enclave of this Mac can unwrap it.
+- **Recovery:** Argon2id (`golang.org/x/crypto/argon2`) derives a key from a long passphrase, which wraps the vault key a second time. Parameters and salt are stored in the manifest.
+- **Protecting the manifest:** The manifest carries a counter, the SHA-256 of every entry file and an HMAC-SHA256 over its canonical JSON form (`encoding/json` of the struct, unknown fields rejected). This way every change to the manifest or the entries is noticed, including swapped or deleted files.
+- **Binding and rollback:** Every device remembers locally (`state.json`, not in iCloud) vault ID, key ID and the highest counter seen. An older manifest, a foreign vault (even under the same ID) and a deleted manifest are rejected. Without a binding a device does not unlock at all, so there is no trust on first use: otherwise an attacker with write access to iCloud could build their own vault for the public device key. Binding only happens explicitly: through `init`, from M4 on through `pair approve` (vault ID and key ID in the pairing code), and through `recover`.
 
-### Dateiformat (Ordner `sshvault/` in iCloud Drive)
+### File format (folder `sshvault/` in iCloud Drive)
 
-- `manifest.json`: Format-Version, Tresor-ID, Zähler, Liste der Geräte mit ihrem verpackten Vault Key, Hash jeder Eintragsdatei, HMAC (ab M4 zusätzlich Recovery-Parameter).
-- `keys/<uuid>.json`: Name, Kommentar, öffentlicher Schlüssel im Klartext (zum Auflisten ohne Entsperren), Erstellungsdatum, Nonce, Chiffrat. Die ID muss eine UUID sein, weil sie in Dateipfade eingeht.
-- Lokal unter `~/Library/Application Support/sshvault/` (nie in iCloud): `device.key` (Secure-Enclave-Blob), `device.key.pub`, `device.json` (Geräte-ID und Name), `state.json` (Bindung und Zähler), `agent.sock`.
+- `manifest.json`: format version, vault ID, counter, list of devices with their wrapped vault key, hash of every entry file, HMAC (from M4 on additionally the recovery parameters).
+- `keys/<uuid>.json`: name, comment, public key in plaintext (for listing without unlocking), creation date, nonce, ciphertext. The ID must be a UUID because it ends up in file paths.
+- Locally under `~/Library/Application Support/sshvault/` (never in iCloud): `device.key` (Secure Enclave blob), `device.key.pub`, `device.json` (device ID and name), `state.json` (binding and counter), `agent.sock`.
 
-Was ohne Entsperren lesbar ist (Liste der öffentlichen Schlüssel), ist nicht authentisiert und dient nur dem Anzeigen. Nach dem Entsperren liefert der Agent die Liste aus dem geprüften Manifest. Vor dem Signieren prüft er, dass der entschlüsselte Schlüssel genau der angefragte ist. Ein beschädigter Eintrag blendet nur sich selbst aus, nicht den ganzen Tresor, denn iCloud liefert Manifest und Einträge nicht unbedingt gleichzeitig.
-- `pairing/<uuid>.json`: Kopplungsanfragen neuer Geräte (siehe nächster Abschnitt).
+What can be read without unlocking (the list of public keys) is not authenticated and is only used for display. After unlocking, the agent serves the list from the verified manifest. Before signing, it checks that the decrypted key is exactly the requested one. A damaged entry only hides itself, not the whole vault, because iCloud does not necessarily deliver manifest and entries at the same time.
+- `pairing/<uuid>.json`: pairing requests from new devices (see next section).
 
-## Gerätekopplung & iCloud-Sync
+## Device Pairing & iCloud Sync
 
-**Empfehlung: Variante B.** Synchronisiert werden nur verschlüsselte Dateien über iCloud Drive; jedes Gerät bekommt den Vault Key einmalig über eine Kopplung.
+**Recommendation: variant B.** Only encrypted files are synced via iCloud Drive; each device receives the vault key once through a pairing.
 
-| | A: Vault Key im iCloud-Schlüsselbund | B: Secure-Enclave-Verpackung pro Gerät |
+| | A: vault key in the iCloud Keychain | B: Secure Enclave wrapping per device |
 |---|---|---|
-| Neues Gerät | automatisch, sobald iCloud synchronisiert | einmal koppeln, per Altgerät oder Recovery Key |
-| Wo Touch ID prüft | nur in deinem Code (`LAContext`) – soweit bekannt verträgt sich ein synchronisierter Eintrag nicht mit einer Zugriffsregel, die Biometrie verlangt | zusätzlich in der Secure Enclave: Entpacken des Vault Keys kann Touch ID erzwingen |
-| Wer den Vault Key lesen kann | jede Instanz deiner signierten App auf jedem Gerät deines iCloud-Accounts | nur die Secure Enclave des jeweiligen Macs |
-| Voraussetzung | App-Signatur mit Keychain-Entitlement, also Apple-Developer-Konto | keine: lokale ad-hoc-Signatur genügt (M0) |
-| Aufwand | gering | mittel (Kopplungsablauf) |
+| New device | automatic, as soon as iCloud syncs | pair once, via an existing device or the recovery key |
+| Where Touch ID is checked | only in your code (`LAContext`) – as far as known, a synced item does not combine with an access rule that requires biometry | additionally in the Secure Enclave: unwrapping the vault key can enforce Touch ID |
+| Who can read the vault key | every instance of your signed app on every device of your iCloud account | only the Secure Enclave of the respective Mac |
+| Prerequisite | app signature with keychain entitlement, i.e. an Apple Developer account | none: a local ad-hoc signature is enough (M0) |
+| Effort | low | medium (pairing flow) |
 
-### Kopplung in Variante B
+### Pairing in variant B
 
-1. Neues Gerät: `sshvault pair` erzeugt den Geräteschlüssel in der Secure Enclave und legt `pairing/<uuid>.json` an (ID, Geräte-ID, Name, öffentlicher Schlüssel, Zeit). Es zeigt einen **Prüfcode** über alle Felder der Anfrage: 12 Zeichen Crockford-Base32, 60 Bit, z. B. `WKAC-PQ4C-V3ZJ`. Danach wartet es bis zu 15 Minuten auf die Freigabe.
-2. Altgerät: `sshvault pair approve [ID]` zeigt Gerätename und denselben Prüfcode. Du vergleichst und bestätigst, dann folgt Touch ID. Gibt es mehrere Anfragen, braucht es die ID; ungültige oder abgelaufene Anfragen meldet es bzw. löscht es.
-3. Altgerät verpackt den Vault Key für das neue Gerät, trägt es ins Manifest ein, löscht die Anfrage und zeigt den **Tresor-Fingerprint**: 16 Zeichen, 80 Bit, z. B. `E4FK-3TVD-T3Q1-APT8`.
-4. Neues Gerät entsperrt ohne Bindung (`Inspect`), zeigt den Fingerprint und bindet sich erst, wenn du bestätigst, dass er übereinstimmt. Sonst könnte jemand mit iCloud-Zugriff nach der Freigabe einen eigenen Tresor für den öffentlichen Schlüssel des neuen Geräts unterschieben.
-5. Kein Altgerät verfügbar: `sshvault recover` auf dem neuen Gerät mit der Recovery-Passphrase. Die Passphrase authentisiert den Tresor, ein Fingerprint-Vergleich ist nicht nötig.
+1. New device: `sshvault pair` creates the device key in the Secure Enclave and writes `pairing/<uuid>.json` (ID, device ID, name, public key, time). It shows a **pairing code** over all fields of the request: 12 characters Crockford Base32, 60 bit, e.g. `WKAC-PQ4C-V3ZJ`. It then waits up to 15 minutes for the approval.
+2. Existing device: `sshvault pair approve [ID]` shows the device name and the same pairing code. You compare and confirm, then Touch ID follows. If there are several requests, the ID is required; invalid or expired requests are reported or deleted respectively.
+3. The existing device wraps the vault key for the new device, adds it to the manifest, deletes the request and shows the **vault fingerprint**: 16 characters, 80 bit, e.g. `E4FK-3TVD-T3Q1-APT8`.
+4. The new device unlocks without a binding (`Inspect`), shows the fingerprint and only binds itself once you confirm that it matches. Otherwise someone with iCloud access could, after the approval, slip in their own vault for the new device's public key.
+5. No existing device available: `sshvault recover` on the new device with the recovery passphrase. The passphrase authenticates the vault; a fingerprint comparison is not needed.
 
-Der Prüfcode muss nur während einer Kopplung halten (60 Bit). Der Fingerprint ist langlebig und wird angezeigt, deshalb 80 Bit: Offline nach einem passenden Vault Key zu suchen, ist dann nicht machbar.
+The pairing code only has to hold for the duration of one pairing (60 bit). The fingerprint is long-lived and displayed, hence 80 bit: searching offline for a matching vault key is then not feasible.
 
-**Recovery-Passphrase:** sshvault erzeugt sie selbst, 30 Zeichen Crockford-Base32 (150 Bit) in Sechsergruppen. Beim Eintippen sind Groß- und Kleinschreibung, Leerzeichen und Bindestriche egal, O/0 und I/L/1 werden gleich behandelt. Argon2id läuft mit t=3 und 256 MiB; beim Lesen sind die Parameter nach oben begrenzt, damit ein manipuliertes Manifest kein `recover` lahmlegt. Abgelegt wird sie, wo du sie im Notfall findest: Papier, Apple Passwörter oder beides, aber nicht allein im selben iCloud-Konto wie der Tresor.
+**Recovery passphrase:** sshvault generates it itself, 30 characters Crockford Base32 (150 bit) in groups of six. When typing it in, case, spaces and hyphens do not matter, and O/0 and I/L/1 are treated as equal. Argon2id runs with t=3 and 256 MiB; when reading, the parameters are capped from above so that a manipulated manifest cannot cripple `recover`. Store it where you will find it in an emergency: paper, Apple Passwords or both, but not solely in the same iCloud account as the vault.
 
-**Gerät entfernen:** `sshvault device rm NAME|ID` (von einem anderen Gerät aus; das eigene geht nicht). Bei mehrdeutigen Namen nur per ID. Gegen ein gestohlenes Gerät, das den Vault Key schon kannte, hilft nur **Rotation** (`sshvault rotate`):
-- Neuer Vault Key, alle Einträge unter neuen IDs neu verschlüsselt, neu verpackt für die verbliebenen Geräte.
-- Vorher sichert sshvault den alten Stand lokal (`Application Support/sshvault/backups/`). Schreibt ein Mac mit älterer iCloud-Kopie das alte Manifest zurück, sind die Schlüssel so nicht verloren.
-- Es gibt immer eine **neue** Recovery-Passphrase. Die alte würde sonst zurückgespielte alte Manifeste mit dem kompromittierten Key öffnen.
-- Andere Geräte binden sich mit `sshvault rebind` neu, nach Vergleich des neuen Fingerprints. `rebind` akzeptiert nur denselben Tresor und keinen kleineren Zähler.
-- Bis ein Gerät neu gebunden ist, akzeptiert es noch Manifeste mit dem alten Key. Wer den alten Key hat, könnte ihm also einen gefälschten Stand unterschieben. Deshalb zeitnah auf allen Geräten `rebind` ausführen.
-- Die betroffenen SSH-Schlüssel selbst solltest du dann ebenfalls tauschen.
+**Removing a device:** `sshvault device rm NAME|ID` (from another device; the device itself cannot remove itself). For ambiguous names only by ID. Against a stolen device that already knew the vault key, only **rotation** helps (`sshvault rotate`):
+- New vault key, all entries re-encrypted under new IDs, re-wrapped for the remaining devices.
+- Beforehand, sshvault backs up the old state locally (`Application Support/sshvault/backups/`). If a Mac with an older iCloud copy writes the old manifest back, the keys are not lost this way.
+- There is always a **new** recovery passphrase. Otherwise the old one would open restored old manifests with the compromised key.
+- Other devices rebind with `sshvault rebind`, after comparing the new fingerprint. `rebind` only accepts the same vault and no lower counter.
+- Until a device has been rebound, it still accepts manifests with the old key. Whoever has the old key could therefore slip it a forged state. So run `rebind` on all devices promptly.
+- You should then also replace the affected SSH keys themselves.
 
-## Agent-Protokoll & Freigabe
+## Agent Protocol & Approval
 
-Der Agent beherrscht nur zwei Nachrichten, Schlüssel auflisten und signieren; alles andere lehnt er ab. Vor jeder Signatur prüft er, wer fragt, und holt die Freigabe per Touch ID.
+The agent only supports two messages, listing keys and signing; it refuses everything else. Before every signature it checks who is asking and obtains the approval via Touch ID.
 
-### Protokoll
+### Protocol
 
-Über `golang.org/x/crypto/ssh/agent`, eigene Implementierung des `ExtendedAgent`-Interfaces.
+Via `golang.org/x/crypto/ssh/agent`, with a custom implementation of the `ExtendedAgent` interface.
 
-- `REQUEST_IDENTITIES` (11): öffentliche Schlüssel aus dem Tresor, ohne Entsperren.
-- Reihenfolge beim Signieren: Daten prüfen, Eintrag nachschlagen (ohne Entsperren), Freigabe, erst dann entschlüsseln. So kommt der Dialog mit Programm und Zielhost vor jeder Touch-ID-Abfrage der Secure Enclave.
-- Signiert werden nur SSH-Anmeldungen (RFC 4252 `publickey` und OpenSSHs `publickey-hostbound-v00`), bei denen der Schlüssel in den Daten der angefragte ist. Ist die Verbindung per `session-bind` gebunden, müssen auch Session-ID und Host-Key passen. `SSHSIG` (Datei- und Commit-Signaturen) und beliebige andere Daten lehnt der Agent ohne Dialog ab und protokolliert den Versuch. Clients ohne `session-bind` (ältere OpenSSH, x/crypto) dürfen sich anmelden; der Zielhost gilt dann als unbekannt.
-- Nach der Freigabe prüft der Agent, dass der geprüfte Name des Eintrags der im Dialog gezeigte ist. Vor dem Entsperren stammt der Name aus der unauthentisierten Liste.
-- `SIGN_REQUEST` (13): Signatur, bei RSA mit den Flags für `rsa-sha2-256` und `rsa-sha2-512`.
-- `ADD_IDENTITY`, `REMOVE_IDENTITY`, `LOCK`/`UNLOCK`: lehnt der Agent ab. Schlüssel kommen nur über die CLI in den Tresor.
-- Erweiterung `session-bind@openssh.com` (OpenSSH ab 8.9): liefert Host-Key, Session-ID, die Signatur des Hosts darüber und ob die Anfrage weitergeleitet wurde. x/crypto parst sie nicht; der Agent prüft die Host-Signatur selbst (`internal/agent/bind.go`). Erlaubt ist ein Bind pro Verbindung. Ist `is_forwarding` gesetzt, sperrt der Agent die Verbindung für Signaturen.
-- `session-bind` liefert nur den Host-Key, nicht den eingetippten Namen. Den Namen für Dialog und Regeln sucht der Agent über den Host-Key in `~/.ssh/known_hosts` und `/etc/ssh/ssh_known_hosts`. Gehashte Einträge lassen sich nicht zurückrechnen; dann zeigt der Dialog den Fingerprint.
+- `REQUEST_IDENTITIES` (11): public keys from the vault, without unlocking.
+- Order when signing: check the data, look up the entry (without unlocking), approval, only then decrypt. This way the dialog with program and target host comes before any Touch ID prompt from the Secure Enclave.
+- Only SSH logins are signed (RFC 4252 `publickey` and OpenSSH's `publickey-hostbound-v00`) where the key in the data is the requested one. If the connection is bound via `session-bind`, session ID and host key must match as well. `SSHSIG` (file and commit signatures) and arbitrary other data are refused by the agent without a dialog, and the attempt is logged. Clients without `session-bind` (older OpenSSH, x/crypto) may log in; the target host is then considered unknown.
+- After the approval, the agent checks that the verified name of the entry is the one shown in the dialog. Before unlocking, the name comes from the unauthenticated list.
+- `SIGN_REQUEST` (13): signature, for RSA with the flags for `rsa-sha2-256` and `rsa-sha2-512`.
+- `ADD_IDENTITY`, `REMOVE_IDENTITY`, `LOCK`/`UNLOCK`: refused by the agent. Keys only get into the vault via the CLI.
+- Extension `session-bind@openssh.com` (OpenSSH 8.9 and later): provides host key, session ID, the host's signature over it, and whether the request was forwarded. x/crypto does not parse it; the agent verifies the host signature itself (`internal/agent/bind.go`). One bind per connection is allowed. If `is_forwarding` is set, the agent blocks the connection for signatures.
+- `session-bind` only provides the host key, not the name that was typed. The agent looks up the name for dialog and rules via the host key in `~/.ssh/known_hosts` and `/etc/ssh/ssh_known_hosts`. Hashed entries cannot be reversed; the dialog then shows the fingerprint.
 
-### Ablauf einer Freigabe
+### Flow of an approval
 
-1. Verbindung am Unix-Socket: UID des Gegenübers prüfen (`LOCAL_PEERCRED`, was `getpeereid` auf macOS intern nutzt), fremde UIDs sofort trennen. PID per `LOCAL_PEERPID` merken.
-2. Daten prüfen (siehe Protokoll), Eintrag nachschlagen.
-3. Elternkette vom Kernel lesen (`kern.proc.pid`, Pfad aus `kern.procargs2`): z. B. ssh ← git ← zsh ← login ← iTerm2. Als Programm gilt das erste Glied oberhalb von ssh, das keine Shell ist (hier git), als App die erste `.app` in der Kette (hier iTerm).
-4. Liegt eine gültige Freigabe im Cache, direkt weiter. Der Cache-Schlüssel ist SSH-Schlüssel + Host-Key + Programmpfad + App-Pfad; jede Abweichung fragt neu.
-5. Sonst Touch ID mit dem Text „für git (iTerm) den Schlüssel „github“ für git@github.com verwenden“. macOS stellt „„sshvault-se“ möchte“ davor (M0). Ist der Vault Key nicht im Speicher, erledigt das Entsperren die Freigabe: Der Helfer evaluiert `LAContext` mit diesem Text und gibt denselben Kontext an die Secure Enclave (`unwrap --preauth`). Das ergibt einen Dialog statt zweier. Dialoge brechen nach 60 s ab. Gleichzeitige Anfragen warten aufeinander und nutzen dann den Cache.
-6. Entschlüsseln, signieren, Klartext überschreiben (soweit Go es zulässt).
-7. Jede Anfrage, auch eine abgelehnte, landet im Log `sign.log` (JSON-Zeilen: Zeit, Ergebnis, Schlüssel, Host, Benutzer, Programm, Kette). Nach jeder erfolgreichen Signatur kommt eine Mitteilung über `osascript`; Titel und Text gehen als Argumente hinein, nicht ins Skript.
+1. Connection on the Unix socket: check the peer's UID (`LOCAL_PEERCRED`, which `getpeereid` uses internally on macOS), disconnect foreign UIDs immediately. Remember the PID via `LOCAL_PEERPID`.
+2. Check the data (see Protocol), look up the entry.
+3. Read the parent chain from the kernel (`kern.proc.pid`, path from `kern.procargs2`): e.g. ssh ← git ← zsh ← login ← iTerm2. The program is the first link above ssh that is not a shell (here git), the app is the first `.app` in the chain (here iTerm).
+4. If a valid approval is in the cache, continue directly. The cache key is SSH key + host key + program path + app path; any difference asks again.
+5. Otherwise Touch ID with the text `use the key “github” for git@github.com from git (iTerm)`. macOS puts `“sshvault-se” wants to` in front of it (M0). If the vault key is not in memory, the unlock takes care of the approval: the helper evaluates `LAContext` with this text and passes the same context to the Secure Enclave (`unwrap --preauth`). That results in one dialog instead of two. Dialogs abort after 60 s. Concurrent requests wait for each other and then use the cache.
+6. Decrypt, sign, overwrite the plaintext (as far as Go allows).
+7. Every request, including a denied one, ends up in the log `sign.log` (JSON lines: time, result, key, host, user, program, chain). After every successful signature a notification is shown via `osascript`; title and text are passed as arguments, not into the script.
 
-### Socket & Konfiguration
+### Socket & configuration
 
-- Socket unter `~/Library/Application Support/sshvault/agent.sock`, Ordner `0700`, Socket `0600`. Unix-Socket-Pfade sind auf macOS auf 103 Byte begrenzt; der Agent prüft das vorab. Ein verwaister Socket wird ersetzt, ein laufender Agent nicht.
-- In `~/.ssh/config`: `Host *` → `IdentityAgent` auf diesen Socket (ersetzt dort den heutigen Secretive-Eintrag). `SSH_AUTH_SOCK` wird nicht angefasst.
-- Git-Signing hängt nicht an `SSH_AUTH_SOCK`: `gpg.ssh.program` zeigt auf `~/.local/bin/git-ssh-sign`, das immer den macOS-Agent nutzt (`launchctl getenv SSH_AUTH_SOCK`) und `git_signing` bei Bedarf mit der Passphrase aus dem Schlüsselbund nachlädt. Das ist nötig, weil Programme wie die Claude-App `SSH_AUTH_SOCK` selbst setzen (dort auf Secretive).
-- Freigabedauer in `~/Library/Application Support/sshvault/config`, bewusst lokal und nicht in iCloud. Standard ist 1 Minute, Obergrenze 15 Minuten. Regeln pro Host (Namensmuster aus known_hosts oder `SHA256:`-Fingerprint) und pro Schlüssel; treffen beide zu, gilt der kürzere Wert. `notify yes|no` schaltet die Mitteilungen. Ein Fehler in der Datei verhindert den Start.
-- Sperre: `sshvault-se watch` meldet Bildschirmsperre, Bildschirmschoner, Ruhezustand, schlafende Bildschirme und Benutzerwechsel. Der Agent verwirft dann alle Freigaben und den Vault Key. Läuft der Watcher nicht, gilt der sichere Modus bis zu seinem Neustart (alle 5 s): keine Freigaben im Cache, und der Vault Key wird nach jeder Signatur verworfen. Gefälschte Sperr-Mitteilungen eines lokalen Prozesses können nur zusätzlich sperren.
+- Socket at `~/Library/Application Support/sshvault/agent.sock`, folder `0700`, socket `0600`. Unix socket paths are limited to 103 bytes on macOS; the agent checks this up front. An orphaned socket is replaced, a running agent is not.
+- In `~/.ssh/config`: `Host *` → `IdentityAgent` pointing to this socket (replaces the current Secretive entry there). `SSH_AUTH_SOCK` is not touched.
+- Git signing does not depend on `SSH_AUTH_SOCK`: `gpg.ssh.program` points to `~/.local/bin/git-ssh-sign`, which always uses the macOS agent (`launchctl getenv SSH_AUTH_SOCK`) and reloads `git_signing` with the passphrase from the keychain when needed. This is necessary because programs like the Claude app set `SSH_AUTH_SOCK` themselves (there to Secretive).
+- Approval duration in `~/Library/Application Support/sshvault/config`, deliberately local and not in iCloud. Default is 1 minute, upper limit 15 minutes. Rules per host (name pattern from known_hosts or `SHA256:` fingerprint) and per key; if both match, the shorter value applies. `notify yes|no` toggles the notifications. An error in the file prevents startup.
+- Locking: `sshvault-se watch` reports screen lock, screen saver, sleep, sleeping displays and user switching. The agent then discards all approvals and the vault key. If the watcher is not running, safe mode applies until it is restarted (every 5 s): no approvals in the cache, and the vault key is discarded after every signature. Forged lock notifications from a local process can only cause additional locking.
 
-## Bedrohungsmodell
+## Threat Model
 
-Das größte Restrisiko ist ein bösartiger Prozess unter deinem eigenen Benutzer. Er kann eine Freigabe abpassen, die du gerade ohnehin erwartest, und dabei einen Dialog mit selbst gewähltem Text zeigen. Das geht über unseren Helfer oder über eigenen CryptoKit-Code mit `device.key`; die Secure Enclave prüft nicht, welcher Prozess fragt. Bestätigst du so einen Dialog beim Entsperren, hat er den **Vault Key und damit alle Schlüssel**, dauerhaft und offline (Review M4). Eine einzelne Signatur ist dagegen harmlos. Abhilfe ohne Apple-Developer-Konto gibt es nur teilweise (siehe „Review nach M4“). Alles andere lässt sich gut eingrenzen.
+The largest residual risk is a malicious process running as your own user. It can intercept an approval that you are expecting anyway, and show a dialog with text of its own choosing. This works through our helper or through its own CryptoKit code with `device.key`; the Secure Enclave does not check which process is asking. If you confirm such a dialog while unlocking, it has the **vault key and thus all keys**, permanently and offline (review M4). A single signature, by contrast, is harmless. Mitigation without an Apple Developer account is only partially possible (see "Review after M4"). Everything else can be contained well.
 
-**Was geschützt wird:** private SSH-Schlüssel, der Vault Key, der Recovery Key und die Entscheidung, wer wann signieren darf.
+**What is protected:** private SSH keys, the vault key, the recovery key, and the decision who may sign when.
 
-### Angreifer
+### Attackers
 
-- Prozess unter deinem Benutzer: Malware, eine kompromittierte Abhängigkeit, ein Agent, der mehr tut als gedacht.
-- Dieb: Mac gestohlen, ausgeschaltet oder gesperrt.
-- Zugriff auf iCloud Drive: kompromittierter Apple-Account oder ein Leck bei Apple.
-- Lieferkette: eigene Abhängigkeiten, Build, Update-Weg.
-- Server, mit dem du dich verbindest: Missbrauch einer weitergeleiteten Agent-Verbindung.
+- Process running as your user: malware, a compromised dependency, an agent that does more than intended.
+- Thief: Mac stolen, powered off or locked.
+- Access to iCloud Drive: compromised Apple account or a leak at Apple.
+- Supply chain: own dependencies, build, update path.
+- Server you connect to: abuse of a forwarded agent connection.
 
 ### STRIDE
 
-| | Szenario | Gegenmaßnahme | Restrisiko |
+| | Scenario | Countermeasure | Residual risk |
 |---|---|---|---|
-| Spoofing | Fremder Prozess spricht den Socket an und lässt signieren | UID-Prüfung, Touch ID pro Nutzung, Programm und Zielhost im Dialog, Programme außerhalb von System- und Homebrew-Ordnern mit Pfad | Prozess unter deinem Benutzer passt einen erwarteten Dialog ab; der Cache verlängert dieses Fenster. Fängt er so das Entsperren ab, bekommt er den Vault Key. |
-| Tampering | Tresor-Dateien in iCloud werden verändert, vertauscht, gelöscht, durch ältere Versionen oder einen eigenen Tresor ersetzt | AEAD (AAD mit ID, Tresor, öffentlichem Schlüssel), Datei-Hashes, HMAC und Zähler im Manifest, lokale Bindung an Tresor-ID und Key-ID, kein Vertrauen beim ersten Kontakt | Löschen fällt auf, ist aber nicht verhinderbar. Ein Gerät, das die neuere Version nie gesehen hat, erkennt ein Zurückspielen nicht. |
-| Repudiation | Unklar, wann welcher Schlüssel für wen signiert hat | Mitteilung pro Signatur, lokales Log mit Zeit, Programm, Zielhost | Wer root ist, kann das Log ändern |
-| Information Disclosure | iCloud-Daten oder ein Backup gelangen in fremde Hände | Nur Chiffrat in iCloud; Vault Key nur über Secure Enclave oder Recovery Key | Schwache Recovery-Passphrase wäre angreifbar, daher Argon2id und eine lange Passphrase |
-| Information Disclosure | Speicher des Agents wird ausgelesen | Hardened Runtime ohne `get-task-allow`, Klartext nur kurz im Speicher, Vault Key bei Sperre verwerfen | Go garantiert kein sicheres Löschen (Garbage Collector, Kopien); gegen root kein Schutz |
-| Denial of Service | iCloud synchronisiert nicht, Mac weg, Secure Enclave ersetzt | Lokale Kopie der Tresor-Dateien, Kopplung, Recovery Key, Notfallzugang laut Serverplan | Ohne Gerät und ohne Recovery-Passphrase ist der Tresor verloren |
-| Elevation of Privilege | Server missbraucht eine weitergeleitete Agent-Verbindung | Kein Forwarding in Version 1, weitergeleitete Anfragen per session-bind abweisen | Clients, die session-bind nicht senden, sind so nicht erkennbar |
-| Elevation of Privilege | Manipuliertes Update oder Abhängigkeit | Wenige Abhängigkeiten, `go.sum` gepinnt, Build aus Tag, Signatur und Notarisierung | Kompromittierte Go-Toolchain oder x/crypto |
-| Elevation of Privilege | Prozess unter deinem Benutzer tauscht Helfer oder `device.key.pub` aus | Jeder Befehl vergleicht den öffentlichen Geräteschlüssel mit der Secure Enclave. Der Helfer wird nur neben `sshvault` gesucht (oder per `$SSHVAULT_SE` für Tests), nicht im `PATH`. `unwrap` schreibt den Vault Key nie in eine Datei. `sshvault` und `sshvault-se` laufen mit Hardened Runtime ohne `get-task-allow`. | Eine Prüfung der Code-Signatur des Helfers bringt wenig: Schadcode unter deinem Benutzer kann `device.key` mit eigenem CryptoKit-Code nutzen (siehe Hauptrisiko). `selftest` und `prompt` bleiben (prompt braucht der Agent). |
+| Spoofing | A foreign process talks to the socket and gets a signature | UID check, Touch ID per use, program and target host in the dialog, programs outside system and Homebrew folders shown with path | A process running as your user intercepts an expected dialog; the cache extends this window. If it intercepts the unlock this way, it gets the vault key. |
+| Tampering | Vault files in iCloud are modified, swapped, deleted, replaced by older versions or by a vault of the attacker's own | AEAD (AAD with ID, vault, public key), file hashes, HMAC and counter in the manifest, local binding to vault ID and key ID, no trust on first use | Deletion is noticed but cannot be prevented. A device that never saw the newer version does not detect a rollback. |
+| Repudiation | Unclear when which key signed for whom | Notification per signature, local log with time, program, target host | Whoever is root can modify the log |
+| Information Disclosure | iCloud data or a backup falls into the wrong hands | Only ciphertext in iCloud; vault key only via Secure Enclave or recovery key | A weak recovery passphrase would be attackable, hence Argon2id and a long passphrase |
+| Information Disclosure | The agent's memory is read | Hardened Runtime without `get-task-allow`, plaintext only briefly in memory, discard vault key on lock | Go does not guarantee secure erasure (garbage collector, copies); no protection against root |
+| Denial of Service | iCloud does not sync, Mac gone, Secure Enclave replaced | Local copy of the vault files, pairing, recovery key, emergency access according to the server plan | Without a device and without the recovery passphrase the vault is lost |
+| Elevation of Privilege | A server abuses a forwarded agent connection | No forwarding in version 1, reject forwarded requests via session-bind | Clients that do not send session-bind cannot be detected this way |
+| Elevation of Privilege | Manipulated update or dependency | Few dependencies, `go.sum` pinned, build from tag, signature and notarization | Compromised Go toolchain or x/crypto |
+| Elevation of Privilege | A process running as your user replaces the helper or `device.key.pub` | Every command compares the public device key with the Secure Enclave. The helper is only looked up next to `sshvault` (or via `$SSHVAULT_SE` for tests), not in `PATH`. `unwrap` never writes the vault key to a file. `sshvault` and `sshvault-se` run with Hardened Runtime without `get-task-allow`. | Checking the helper's code signature achieves little: malicious code running as your user can use `device.key` with its own CryptoKit code (see main risk). `selftest` and `prompt` remain (the agent needs prompt). |
 
-**Größter Hebel gegen das Hauptrisiko:** Dialog mit Programm und Zielhost, kurzer oder abschaltbarer Cache, Mitteilung nach jeder Nutzung. Eine Anfrage, die du nicht ausgelöst hast, fällt dann sofort auf.
+**Biggest lever against the main risk:** dialog with program and target host, short or disableable cache, notification after every use. A request you did not trigger then stands out immediately.
 
-## Technologie-Entscheidungen
+## Technology Decisions
 
-Go für Agent, Protokoll, Tresor und CLI; ein kleiner Swift-Helfer für alles, was Secure Enclave und Touch ID braucht. Das hält den macOS-spezifischen Teil klein und testbar.
+Go for agent, protocol, vault and CLI; a small Swift helper for everything that needs the Secure Enclave and Touch ID. This keeps the macOS-specific part small and testable.
 
-| | Go + Swift-Helfer | Alles in Go (cgo) | Alles in Swift |
+| | Go + Swift helper | All in Go (cgo) | All in Swift |
 |---|---|---|---|
-| SSH-Agent-Protokoll | fertig in `x/crypto/ssh/agent` | fertig in `x/crypto/ssh/agent` | selbst bauen oder bei Secretive abschauen |
-| Secure Enclave, Touch ID | nativ über CryptoKit und LocalAuthentication | Objective-C-Brücke per cgo, fehleranfällig | nativ |
-| Tests | Kern ohne Mac-Hardware testbar, Helfer über ein Interface mockbar | Kern und Hardware enger verwoben | XCTest, Hardware-Teile schwer zu mocken |
-| Verteilung | zwei Binärdateien in einem Bundle signieren | eine Binärdatei | eine App |
+| SSH agent protocol | ready-made in `x/crypto/ssh/agent` | ready-made in `x/crypto/ssh/agent` | build it yourself or borrow from Secretive |
+| Secure Enclave, Touch ID | native via CryptoKit and LocalAuthentication | Objective-C bridge via cgo, error-prone | native |
+| Tests | core testable without Mac hardware, helper mockable through an interface | core and hardware more tightly intertwined | XCTest, hardware parts hard to mock |
+| Distribution | sign two binaries in one bundle | one binary | one app |
 
-### Bausteine
+### Building blocks
 
-- **Go:** `golang.org/x/crypto/ssh` und `/ssh/agent`, `/chacha20poly1305`, `/argon2`, `/hkdf`, `golang.org/x/sys/unix` für `LOCAL_PEERCRED` und `LOCAL_PEERPID`, `golang.org/x/term` für die Passphrase-Eingabe ohne Echo (Import verschlüsselter OpenSSH-Schlüssel). Sonst nur die Standardbibliothek.
-- **Swift-Helfer (`sshvault-se`):** erzeugt den Geräteschlüssel, entpackt den Vault Key, zeigt den Touch-ID-Dialog. Spricht mit dem Agent über stdin/stdout mit einem kleinen JSON-Protokoll, oder als dauerhaft laufender Prozess hinter einer Unix-Socket-Verbindung.
-- **Betrieb:** LaunchAgent unter `~/Library/LaunchAgents/` startet den Agent beim Login. Touch-ID-Dialoge brauchen eine Benutzersitzung; ein LaunchDaemon wäre hier falsch.
+- **Go:** `golang.org/x/crypto/ssh` and `/ssh/agent`, `/chacha20poly1305`, `/argon2`, `/hkdf`, `golang.org/x/sys/unix` for `LOCAL_PEERCRED` and `LOCAL_PEERPID`, `golang.org/x/term` for passphrase input without echo (import of encrypted OpenSSH keys). Otherwise only the standard library.
+- **Swift helper (`sshvault-se`):** creates the device key, unwraps the vault key, shows the Touch ID dialog. Talks to the agent over stdin/stdout with a small JSON protocol, or as a long-running process behind a Unix socket connection.
+- **Operation:** A LaunchAgent under `~/Library/LaunchAgents/` starts the agent at login. Touch ID dialogs need a user session; a LaunchDaemon would be wrong here.
 
-### Signatur & Entitlements
+### Signing & entitlements
 
-- Hardened Runtime aktivieren, kein `get-task-allow` im Release-Build.
-- Secure-Enclave-Schlüssel funktionieren ohne Keychain-Entitlement (M0 bestätigt): Der CryptoKit-Schlüssel liegt als `dataRepresentation` in einer Datei unter `~/Library/Application Support/sshvault/` (nicht in iCloud, nur auf diesem Mac verwendbar).
-- Für den Eigengebrauch reicht eventuell eine lokale Signatur. Für Verteilung an andere sind Developer ID und Notarisierung nötig.
+- Enable Hardened Runtime, no `get-task-allow` in the release build.
+- Secure Enclave keys work without a keychain entitlement (confirmed by M0): the CryptoKit key is stored as `dataRepresentation` in a file under `~/Library/Application Support/sshvault/` (not in iCloud, only usable on this Mac).
+- For personal use a local signature may be enough. Distribution to others requires a Developer ID and notarization.
 
-## Umsetzungsplan für Claude Code
+## Implementation Plan for Claude Code
 
-Sechs Meilensteine, jeder für sich lauffähig. M0 kommt zuerst, weil er die riskanteste Annahme prüft: Secure Enclave und Touch ID aus einem LaunchAgent ohne Entitlement.
+Six milestones, each runnable on its own. M0 comes first because it tests the riskiest assumption: Secure Enclave and Touch ID from a LaunchAgent without an entitlement.
 
-| Meilenstein | Inhalt | Fertig, wenn |
+| Milestone | Content | Done when |
 |---|---|---|
-| M0 Spike | Swift-Helfer erzeugt Geräteschlüssel, verpackt und entpackt 32 Byte, zeigt Touch ID aus einem LaunchAgent heraus | Entpacken klappt nach Neustart, Dialog erscheint, Entitlement-Frage beantwortet |
-| M1 Agent-MVP | ServeAgent mit einem ed25519-Schlüssel im Speicher, UID-Prüfung, Socket-Rechte | `ssh-add -L` und `ssh -T git@github.com` funktionieren über IdentityAgent; Integrationstest gegen einen x/crypto/ssh-Testserver |
-| M2 Tresor | Dateiformat, Vault Key, AEAD, Manifest mit HMAC, Import aus OpenSSH inkl. Passphrase, CLI import/list/rm | Round-Trip-Tests; veränderte Einträge, vertauschte Dateien und alte Manifeste werden erkannt. **Erledigt**, inkl. `init`, `verify`, Agent aus dem Tresor und Review (siehe unten). |
-| M3 Freigabe | Touch ID pro Signatur, Peer-PID mit Elternkette, session-bind, Cache, Leeren bei Sperre, Mitteilungen, Log | Dialog nennt Programm und Zielhost; nach Bildschirmsperre wird erneut gefragt. **Erledigt** (1. Dez. 2026, mit Touch ID: ein Dialog, danach Cache, nach Sperre wieder Dialog; ssh und git gegen github.com). |
-| M4 Geräte & Recovery | pair request/approve, Prüfcode, Recovery mit Argon2id, Rotation des Vault Keys | Zweiter Mac koppelt sich; frisches Gerät kommt nur mit Recovery-Passphrase an die Schlüssel. **Umgesetzt**, durchgespielt mit vier Geräten auf einem Mac (eigene Secure-Enclave-Schlüssel); ein echter zweiter Mac steht aus. |
-| M5 Betrieb | LaunchAgent-Plist, Installationsskript, ssh/config-Schnipsel, Signatur, `sshvault keygen`, unverwechselbarer Entsperrdialog (Option 1) | Frischer Mac läuft nach Anleitung in unter 10 Minuten. **Umgesetzt**: `scripts/install.sh`, [ANLEITUNG.md](ANLEITUNG.md); durchgespielt in einem Test-Home, der Umstieg am echten Mac steht aus. |
+| M0 Spike | Swift helper creates device key, wraps and unwraps 32 bytes, shows Touch ID from within a LaunchAgent | Unwrapping works after reboot, dialog appears, entitlement question answered |
+| M1 Agent MVP | ServeAgent with one ed25519 key in memory, UID check, socket permissions | `ssh-add -L` and `ssh -T git@github.com` work via IdentityAgent; integration test against an x/crypto/ssh test server |
+| M2 Vault | File format, vault key, AEAD, manifest with HMAC, import from OpenSSH incl. passphrase, CLI import/list/rm | Round-trip tests; modified entries, swapped files and old manifests are detected. **Done**, incl. `init`, `verify`, agent serving from the vault, and review (see below). |
+| M3 Approval | Touch ID per signature, peer PID with parent chain, session-bind, cache, clearing on lock, notifications, log | Dialog names program and target host; after screen lock it asks again. **Done** (1 Dec 2026, with Touch ID: one dialog, then cache, after lock a dialog again; ssh and git against github.com). |
+| M4 Devices & Recovery | pair request/approve, pairing code, recovery with Argon2id, rotation of the vault key | A second Mac pairs; a fresh device only gets to the keys with the recovery passphrase. **Implemented**, played through with four devices on one Mac (each with its own Secure Enclave key); a real second Mac is still pending. |
+| M5 Operation | LaunchAgent plist, install script, ssh/config snippet, signing, `sshvault keygen`, unmistakable unlock dialog (option 1) | A fresh Mac is running in under 10 minutes following the guide. **Implemented**: `scripts/install.sh`, [README.md](README.md); played through in a test home, the switch-over on the real Mac is still pending. |
 
-### Arbeitsweise mit Claude Code
+### Working with Claude Code
 
-- Dieses Dokument als `DESIGN.md` ins Repo legen und in der `CLAUDE.md` darauf verweisen.
-- Pro Meilenstein ein eigener Branch und PR, Tests zuerst. Krypto-Code nur aus den genannten Bibliotheken zusammensetzen, nichts selbst implementieren.
-- Hardware-Teile hinter ein Go-Interface (`Enclave`, `Approver`), damit die Tests ohne Touch ID laufen.
-- Nach M2 und M4 ein Review durch einen separaten Agent ohne Kontext, mit dem Bedrohungsmodell als Prüfliste.
+- Put this document into the repo as `DESIGN.md` and reference it from `CLAUDE.md`.
+- One branch and PR per milestone, tests first. Assemble crypto code only from the named libraries, implement nothing yourself.
+- Hardware parts behind a Go interface (`Enclave`, `Approver`) so that the tests run without Touch ID.
+- After M2 and M4, a review by a separate agent without context, with the threat model as checklist.
 
-### Review nach M2
+### Review after M2
 
-Ein separater Agent ohne Kontext hat M1 und M2 gegen das Bedrohungsmodell geprüft (1. Dez. 2026). Behoben, jeweils mit Test, der ohne den Fix fehlschlägt:
+A separate agent without context reviewed M1 and M2 against the threat model (1 Dec 2026). Fixed, each with a test that fails without the fix:
 
-- **Vertrauen beim ersten Kontakt (mittel).** Ein Gerät ohne Bindung übernahm jeden Tresor, der sich entsperren ließ. Jetzt wird nur ausdrücklich gebunden.
-- **Angefragter ≠ entschlüsselter Schlüssel (mittel).** Ein gefälschter Listeneintrag konnte eine Anfrage auf einen anderen Eintrag umlenken. Jetzt wird der Schlüssel abgeglichen, und nach dem Entsperren kommt die Liste aus dem geprüften Manifest.
-- **Gelöschtes Manifest (niedrig).** Es wurde als „kein Tresor“ gemeldet, und `init` hat die Bindung still ersetzt. Jetzt gilt es als Manipulation, und `init` ersetzt die Bindung nur mit `--replace`.
-- **Eintrags-IDs und Steuerzeichen (niedrig).** IDs aus iCloud gingen ungeprüft in Pfade, Namen ungefiltert ins Terminal. Jetzt müssen IDs UUIDs sein, und Steuerzeichen werden ersetzt.
-- **`device.key.pub` statt Secure Enclave (niedrig).** Jetzt vergleicht `init` den öffentlichen Schlüssel mit der Secure Enclave.
+- **Trust on first use (medium).** A device without a binding accepted any vault that could be unlocked. Now binding only happens explicitly.
+- **Requested ≠ decrypted key (medium).** A forged list entry could redirect a request to a different entry. Now the key is matched, and after unlocking the list comes from the verified manifest.
+- **Deleted manifest (low).** It was reported as "no vault", and `init` silently replaced the binding. Now it counts as tampering, and `init` only replaces the binding with `--replace`.
+- **Entry IDs and control characters (low).** IDs from iCloud went into paths unchecked, names went to the terminal unfiltered. Now IDs must be UUIDs, and control characters are replaced.
+- **`device.key.pub` instead of Secure Enclave (low).** Now `init` compares the public key with the Secure Enclave.
 
-Offen und eingeplant:
-- ~~Signieren nur von SSH-Anmeldungen (M3).~~ Umgesetzt in M3.
-- Helfer per Code-Signatur prüfen und Spike-Funktionen entfernen (M5).
-- MAC über die kanonische JSON-Form: Das Format hängt am Verhalten von `encoding/json`. Bei einem Formatwechsel MAC über Rohbytes oder `ssh.Marshal` erwägen.
-- Zwei Geräte, die gleichzeitig ändern, können sich gegenseitig überschreiben (relevant ab M4).
+Open and planned:
+- ~~Signing only SSH logins (M3).~~ Implemented in M3.
+- Verify the helper via code signature and remove spike functions (M5).
+- MAC over the canonical JSON form: the format depends on the behaviour of `encoding/json`. On a format change, consider a MAC over raw bytes or `ssh.Marshal`.
+- Two devices changing at the same time can overwrite each other (relevant from M4 on).
 
-### Review nach M4
+### Review after M4
 
-Ein separater Agent ohne Kontext hat M3 und M4 geprüft (1. Dez. 2026). Behoben, jeweils mit Test:
+A separate agent without context reviewed M3 and M4 (1 Dec 2026). Fixed, each with a test:
 
-- **Rotation und Verlust (mittel).** Eine Rotation plus ein Schreibvorgang eines Macs mit älterer iCloud-Kopie konnte alle Schlüssel kosten. Jetzt gibt es vor jeder Rotation eine lokale Sicherung.
-- **Rotation und alte Recovery (mittel).** Die alte Passphrase öffnete zurückgespielte Manifeste mit dem alten Key. Jetzt gibt es bei jeder Rotation eine neue Passphrase.
-- **Geräteschlüssel aus der Datei (mittel).** `pair` und `recover` verglichen `device.key.pub` nicht mit der Secure Enclave. Jetzt prüft jeder Befehl das. Gegen Schadcode, der `device.key` selbst tauscht, hilft das nicht (siehe Hauptrisiko).
-- **Freigabe-Cache ohne Remote-Benutzer (niedrig).** Er unterschied nicht nach dem Benutzer auf dem Zielhost (`deploy@` gegenüber `root@`). Jetzt gehört der Benutzer zum Cache-Schlüssel.
-- **Fingerprint mit 60 Bit (niedrig).** Er war langlebig und damit offline angreifbar. Jetzt hat er 80 Bit.
-- **`rebind` ohne Kontinuität (niedrig).** Es nahm auch einen anderen Tresor oder einen kleineren Zähler an. Jetzt nicht mehr, und die Fehlermeldung ist neutral formuliert.
-- **Ungefilterte Namen in `status` (niedrig).** Steuerzeichen aus iCloud kamen ins Terminal. Jetzt werden sie gefiltert.
-- **Dialog mit bloßem Programmnamen (niedrig).** Er zeigte nur den Namen, nicht den Pfad. Jetzt zeigt er bei Programmen außerhalb von System- und Homebrew-Ordnern sowie bei Apps außerhalb von `/Applications` den Pfad. Spricht ein anderes Programm als ssh den Agent direkt an, nennt der Dialog dieses Programm.
+- **Rotation and loss (medium).** A rotation plus a write by a Mac with an older iCloud copy could cost all keys. Now there is a local backup before every rotation.
+- **Rotation and old recovery (medium).** The old passphrase opened restored manifests with the old key. Now every rotation produces a new passphrase.
+- **Device key from the file (medium).** `pair` and `recover` did not compare `device.key.pub` with the Secure Enclave. Now every command checks this. It does not help against malicious code that replaces `device.key` itself (see main risk).
+- **Approval cache without remote user (low).** It did not distinguish by the user on the target host (`deploy@` versus `root@`). Now the user is part of the cache key.
+- **Fingerprint with 60 bit (low).** It was long-lived and therefore attackable offline. Now it has 80 bit.
+- **`rebind` without continuity (low).** It also accepted a different vault or a lower counter. Not anymore, and the error message is worded neutrally.
+- **Unfiltered names in `status` (low).** Control characters from iCloud reached the terminal. Now they are filtered.
+- **Dialog with bare program name (low).** It only showed the name, not the path. Now it shows the path for programs outside system and Homebrew folders and for apps outside `/Applications`. If a program other than ssh talks to the agent directly, the dialog names that program.
 
-Bewusst nicht übernommen: Bestätigungen nur am Terminal statt auch über stdin. Ein Prozess unter deinem Benutzer kann `state.json` ohnehin direkt schreiben. Die Bestätigung schützt vor Versehen, sie ist keine Sicherheitsgrenze.
+Deliberately not adopted: confirmations only on the terminal instead of also via stdin. A process running as your user can write `state.json` directly anyway. The confirmation protects against mistakes; it is not a security boundary.
 
-**Entschieden (hoch, Entwurf), 1. Dez. 2026: Option 1, umgesetzt in M5.** Der Entsperrdialog lautet „den SSH-Tresor entsperren und …“ und kommt nur einmal nach jeder Sperre. Ehrliche Einordnung: Das schützt nicht gegen einen Angreifer, der seinen Dialog wie eine gewöhnliche Freigabe („für git … verwenden“) formuliert. Es hilft nur dem, der auf Dialoge achtet, die er nicht ausgelöst hat. Ein Prozess unter deinem Benutzer kann über ein abgepasstes Entsperren den Vault Key bekommen (siehe Bedrohungsmodell). Vollständig verhindern lässt sich das nur, wenn der Schlüssel die Hardware nie verlässt. Das schließt importierte Schlüssel und iCloud-Sync aus. Schadcode unter deinem Benutzer hat ohnehin andere Wege (`~/.ssh/config` umbiegen, Passphrasen mitlesen). Ziel ist deshalb: Schaden sichtbar machen statt Unmögliches versprechen. Die betrachteten Möglichkeiten:
-1. Restrisiko akzeptieren und den Entsperrdialog unverwechselbar machen. Der Agent entsperrt nur einmal pro Sperre, und der Dialog zeigt dabei ausdrücklich „Tresor entsperren“. Eine fremde Abfrage zu anderer Zeit fällt so eher auf.
-2. Schlüssel einzeln verpacken (pro Eintrag statt eines Vault Keys). Ein abgepasster Dialog kostet dann einen Schlüssel statt aller. Dafür wird Kopplung und Rotation aufwendiger.
-3. Schlüsselbund mit Zugriffsgruppe (Variante A): Nur die signierte App kommt an den Key. Das braucht ein Apple-Developer-Konto.
-4. Für Hosts, die ECDSA P-256 akzeptieren (z. B. GitHub), Schlüssel direkt in der Secure Enclave erzeugen (wie Secretive). Die verlassen den Chip nie, werden aber auch nicht über iCloud synchronisiert.
+**Decided (high, design), 1 Dec 2026: option 1, implemented in M5.** The unlock dialog reads "unlock the SSH vault and …" and only appears once after each lock. Honest assessment: this does not protect against an attacker who words their dialog like an ordinary approval ("use … from git"). It only helps someone who pays attention to dialogs they did not trigger. A process running as your user can obtain the vault key through an intercepted unlock (see threat model). This can only be fully prevented if the key never leaves the hardware. That rules out imported keys and iCloud sync. Malicious code running as your user has other routes anyway (redirecting `~/.ssh/config`, capturing passphrases). The goal is therefore: make damage visible instead of promising the impossible. The options considered:
+1. Accept the residual risk and make the unlock dialog unmistakable. The agent only unlocks once per lock, and the dialog then explicitly says "unlock the SSH vault". A foreign prompt at another time is then more likely to stand out.
+2. Wrap keys individually (per entry instead of one vault key). An intercepted dialog then costs one key instead of all. In exchange, pairing and rotation become more complex.
+3. Keychain with access group (variant A): only the signed app can get to the key. This requires an Apple Developer account.
+4. For hosts that accept ECDSA P-256 (e.g. GitHub), generate keys directly in the Secure Enclave (like Secretive). They never leave the chip, but they are not synced via iCloud either.
 
-## Offene Fragen
+## Open Questions
 
-- [x] Funktionieren Secure-Enclave-Schlüssel und Touch ID aus einem lokal signierten LaunchAgent ohne Keychain-Entitlement? (M0) – **Ja**, auch nach Neustart: CryptoKit-`dataRepresentation` als Datei, ad-hoc + Hardened Runtime, 0 Entitlements. Details in [se/M0.md](se/M0.md).
-- [ ] Stimmt es, dass ein synchronisierter Schlüsselbund-Eintrag keine Zugriffsregel mit Biometrie erlaubt? Relevant nur, falls Variante A doch interessant wird.
-- [x] Unterstützt `x/crypto/ssh/agent` die Erweiterung `session-bind@openssh.com`, oder muss der Agent sie selbst parsen? – **Selbst parsen** (M1): x/crypto reicht Erweiterungen roh an `ExtendedAgent.Extension` durch. OpenSSH 10.5 sendet `session-bind@openssh.com` tatsächlich (179 Byte bei github.com), pro Verbindung vor der ersten Signatur. Der Zustand gehört deshalb in die Session pro Verbindung.
-- [x] Cache-Dauer: 0, 1 oder 5 Minuten als Standard, und pro Schlüssel einstellbar? – **1 Minute**, einstellbar global, pro Host und pro Schlüssel (M3, siehe „Socket & Konfiguration“).
-- [ ] Wird RSA wirklich gebraucht, oder reichen ed25519 und ECDSA?
-- [ ] Welche Hosts aus der ssh/config sollen über sshvault laufen, welche brauchen einen eigenen Notfallzugang?
-- [x] Wo liegt die Recovery-Passphrase: Papier im Tresor, Apple Passwörter, beides? – sshvault erzeugt sie (150 Bit) und zeigt sie einmal; der Ablageort ist deine Wahl, Hinweise siehe „Recovery-Passphrase“ (M4).
-- [ ] iCloud Drive lagert Dateien bei „Mac-Speicher optimieren“ evtl. aus: Ordner `sshvault/` dauerhaft lokal halten oder den Agent mit einer lokalen Kopie arbeiten lassen? – Teilweise (M2): Ausgelagerte Dateien (`.<name>.icloud`) werden erkannt und mit Hinweis auf `brctl download` gemeldet; eine lokale Kopie gibt es noch nicht.
+- [x] Do Secure Enclave keys and Touch ID work from a locally signed LaunchAgent without a keychain entitlement? (M0) – **Yes**, also after reboot: CryptoKit `dataRepresentation` as a file, ad-hoc + Hardened Runtime, 0 entitlements. Details in [se/M0.md](se/M0.md).
+- [ ] Is it true that a synced keychain item does not allow an access rule with biometry? Only relevant if variant A becomes interesting after all.
+- [x] Does `x/crypto/ssh/agent` support the extension `session-bind@openssh.com`, or does the agent have to parse it itself? – **Parse it itself** (M1): x/crypto passes extensions raw to `ExtendedAgent.Extension`. OpenSSH 10.5 does send `session-bind@openssh.com` (179 bytes for github.com), per connection before the first signature. The state therefore belongs in the per-connection session.
+- [x] Cache duration: 0, 1 or 5 minutes as default, and configurable per key? – **1 minute**, configurable globally, per host and per key (M3, see "Socket & configuration").
+- [ ] Is RSA really needed, or are ed25519 and ECDSA enough?
+- [ ] Which hosts from the ssh/config should go through sshvault, and which need their own emergency access?
+- [x] Where is the recovery passphrase kept: paper in a safe, Apple Passwords, both? – sshvault generates it (150 bit) and shows it once; where to store it is your choice, see "Recovery passphrase" for advice (M4).
+- [ ] iCloud Drive may offload files with "Optimise Mac Storage": keep the `sshvault/` folder permanently local, or let the agent work with a local copy? – Partially (M2): offloaded files (`.<name>.icloud`) are detected and reported with a hint to `brctl download`; a local copy does not exist yet.

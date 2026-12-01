@@ -11,8 +11,8 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// ParseOpenSSH liest einen privaten OpenSSH-Schlüssel (ed25519, ECDSA, RSA). Nur wenn er
-// verschlüsselt ist, wird passphrase aufgerufen; die Passphrase wird danach überschrieben.
+// ParseOpenSSH reads an OpenSSH private key (ed25519, ECDSA, RSA). passphrase is called
+// only if the key is encrypted; the passphrase is overwritten afterwards.
 func ParseOpenSSH(pemBytes []byte, passphrase func() ([]byte, error)) (crypto.PrivateKey, error) {
 	key, err := ssh.ParseRawPrivateKey(pemBytes)
 	var missing *ssh.PassphraseMissingError
@@ -33,13 +33,13 @@ func ParseOpenSSH(pemBytes []byte, passphrase func() ([]byte, error)) (crypto.Pr
 	case ed25519.PrivateKey, *ecdsa.PrivateKey, *rsa.PrivateKey:
 		return k, nil
 	default:
-		return nil, fmt.Errorf("sshvault: Schlüsseltyp %T wird nicht unterstützt (ed25519, ECDSA, RSA)", key)
+		return nil, fmt.Errorf("sshvault: key type %T is not supported (ed25519, ECDSA, RSA)", key)
 	}
 }
 
-// newSigner baut einen Signer; release überschreibt den privaten Schlüssel, soweit Go das
-// zulässt. Für ed25519 ist das der Schlüssel selbst; bei RSA und ECDSA liegen die Werte in
-// big.Int, deren Speicher sich nicht zuverlässig löschen lässt (DESIGN.md, Restrisiko).
+// newSigner builds a signer; release overwrites the private key as far as Go allows.
+// For ed25519 that is the key itself; for RSA and ECDSA the values live in big.Int,
+// whose memory cannot be wiped reliably (DESIGN.md, residual risk).
 func newSigner(key any) (ssh.Signer, func(), error) {
 	switch k := key.(type) {
 	case *ed25519.PrivateKey:
@@ -57,6 +57,6 @@ func newSigner(key any) (ssh.Signer, func(), error) {
 		}
 		return s, func() {}, nil
 	default:
-		return nil, nil, fmt.Errorf("sshvault: Schlüsseltyp %T wird nicht unterstützt", key)
+		return nil, nil, fmt.Errorf("sshvault: key type %T is not supported", key)
 	}
 }

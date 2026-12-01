@@ -5,8 +5,8 @@ import Testing
 
 @testable import SECore
 
-/// Software-P-256-Schlüssel als Stellvertreter für den Secure-Enclave-Schlüssel.
-/// Gleiche Kurve, gleiches ECDH – nur ohne Hardware.
+/// Software P-256 key as a stand-in for the Secure Enclave key.
+/// Same curve, same ECDH – just without hardware.
 private func softwareKey() -> P256.KeyAgreement.PrivateKey { P256.KeyAgreement.PrivateKey() }
 
 private func secKey(from key: P256.KeyAgreement.PrivateKey) throws -> SecKey {
@@ -40,8 +40,8 @@ private func randomBytes(_ n: Int) -> Data {
         }
     }
 
-    /// Gegenrichtung: Security.framework entschlüsselt, was Security.framework verpackt hat –
-    /// und unser Entpacker liefert dasselbe. Belegt, dass das Format nicht nur zufällig passt.
+    /// Other direction: Security.framework decrypts what Security.framework wrapped –
+    /// and our unwrapper returns the same. Shows that the format does not just match by accident.
     @Test func agreesWithSecKeyDecrypt() throws {
         let key = softwareKey()
         let plaintext = randomBytes(32)
@@ -68,7 +68,7 @@ private func randomBytes(_ n: Int) -> Data {
         for index in [0, 64, 65, 80, blob.count - 1] {
             var bad = [UInt8](blob)
             bad[index] ^= 0x01
-            #expect(throws: (any Error).self, "Byte \(index) verändert") {
+            #expect(throws: (any Error).self, "byte \(index) modified") {
                 try ECIES.unwrap(Data(bad)) { try key.sharedSecretFromKeyAgreement(with: $0) }
             }
         }
