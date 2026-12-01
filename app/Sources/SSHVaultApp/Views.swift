@@ -321,9 +321,11 @@ struct SettingsView: View {
                 Toggle("When the vault is unlocked and locked again", isOn: s.notifyUnlock)
             }
             RulesSection(title: "Host rules", placeholder: "github.com *.example.com", rules: s.hosts,
+                         suggestions: Array(Set(model.keys.flatMap(\.hosts))).sorted(), menuHelp: "Add a host of your keys",
                          footer: "For matching hosts, from known_hosts. The first matching rule applies.")
             RulesSection(title: "Key rules", placeholder: "prod staging-*", rules: s.keys,
-                         footer: "For keys by name. If a host and a key rule match, the shorter duration applies.")
+                         suggestions: model.keys.map(\.name).sorted(), menuHelp: "Add a key",
+                         footer: "For keys by name. If a host and a key rule match, the shorter duration applies. Patterns like staging-* work too.")
             AgentSection()
         }
         .formStyle(.grouped)
@@ -333,7 +335,10 @@ struct SettingsView: View {
             }
             ToolbarItem {
                 Button("Save") {
-                    guard let e = edited else { return }
+                    guard var e = edited else { return }
+                    // An empty rule (added but not filled in) is left out instead of failing.
+                    e.hosts.removeAll { $0.patterns.isEmpty }
+                    e.keys.removeAll { $0.patterns.isEmpty }
                     Task { if await model.saveSettings(e) { await load() } }
                 }
                 .keyboardShortcut("s")
@@ -347,23 +352,15 @@ private struct RulesSection: View {
     let title: LocalizedStringKey
     let placeholder: String
     @Binding var rules: [Settings.Rule]
+    let suggestions: [String]
+    let menuHelp: LocalizedStringKey
     let footer: LocalizedStringKey
 
     var body: some View {
         Section {
             ForEach($rules) { $rule in
-                HStack {
-                    TextField("Patterns", text: Binding(
-                        get: { rule.patterns.joined(separator: " ") },
-                        set: { rule.patterns = $0.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init) }),
-                              prompt: Text(placeholder))
-                        .labelsHidden()
-                    DurationPicker(title: "", seconds: $rule.approveFor).labelsHidden().frame(width: 150)
-                    Button(role: .destructive) { rules.removeAll { $0.id == rule.id } } label: {
-                        Image(systemName: "minus.circle")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Remove rule")
+                RuleRow(rule: $rule, placeholder: placeholder, suggestions: suggestions, menuHelp: menuHelp) {
+                    rules.removeAll { $0.id == rule.id }
                 }
             }
             Button("Add Rule") { rules.append(.init(patterns: [], approveFor: 0)) }
@@ -372,6 +369,66 @@ private struct RulesSection: View {
         } footer: {
             Text(footer).font(.caption).foregroundStyle(.secondary)
         }
+    }
+}
+
+/// One rule: free text for patterns (globs allowed), plus a menu with the known keys or hosts.
+/// The text is kept as typed, so spaces and commas between patterns survive while typing.
+private struct RuleRow: View {
+    @Binding var rule: Settings.Rule
+    let placeholder: String
+    let suggestions: [String]
+    let menuHelp: LocalizedStringKey
+    let remove: () -> Void
+    @State private var text = ""
+
+    var body: some View {
+        HStack {
+            TextField("Patterns", text: $text, prompt: Text(placeholder))
+                .labelsHidden()
+                .onChange(of: text) { _, new in
+                    rule.patterns = new.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
+                }
+            if !suggestions.isEmpty {
+                Menu {
+                    ForEach(suggestions, id: \.self) { name in
+                        Button { toggle(name) } label: {
+                            if rule.patterns.contains(name) {
+                                Label(name, systemImage: "checkmark")
+                            } else {
+                                Text(name)
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "plus.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(menuHelp)
+            }
+            DurationPicker(title: "", seconds: $rule.approveFor).labelsHidden().frame(width: 150)
+            Button(role: .destructive, action: remove) {
+                Image(systemName: "minus.circle")
+            }
+            .buttonStyle(.borderless)
+            .help("Remove rule")
+        }
+        .onAppear { text = rule.patterns.joined(separator: " ") }
+        .onChange(of: rule.patterns) { _, new in
+            // Revert or the menu changed the patterns: show them, unless the text already says so.
+            if text.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init) != new {
+                text = new.joined(separator: " ")
+            }
+        }
+    }
+
+    private func toggle(_ name: String) {
+        var p = rule.patterns
+        if let i = p.firstIndex(of: name) { p.remove(at: i) } else { p.append(name) }
+        rule.patterns = p
+        text = p.joined(separator: " ")
     }
 }
 

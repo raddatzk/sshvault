@@ -31,6 +31,9 @@ if [[ -z "$PROFILE" ]]; then
   esac
   [[ -f "$PROFILE" ]] || PROFILE=""
 fi
+# NO_PROFILE=1: no profile and no entitlements, e.g. with IDENTITY=- for UI tests whose device keys
+# must not go into the real keychain.
+[[ -n "${NO_PROFILE:-}" ]] && PROFILE=""
 HELPER_APP="Contents/Helpers/sshvault-se.app"
 # VERSION as the Go binary prints it (v0.2.0, v0.2.0-3-gabc-dirty); the bundle's version keys
 # take the numeric part, the full one goes to SSHVaultVersion (the app compares it with the agent).

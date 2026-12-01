@@ -19,6 +19,8 @@
 "Activity" = "Aktivität";
 "Add Key" = "Schlüssel hinzufügen";
 "Add Rule" = "Regel hinzufügen";
+"Add a host of your keys" = "Einen Host deiner Schlüssel hinzufügen";
+"Add a key" = "Einen Schlüssel hinzufügen";
 "Add the public key to the service or to authorized_keys on the server." = "Trage den öffentlichen Schlüssel beim Dienst oder in authorized_keys auf dem Server ein.";
 "Added %@" = "Hinzugefügt %@";
 "After a Mac was lost or stolen: remove it under Devices, then rotate. All keys are re-encrypted under a new vault key; the other Macs confirm the new fingerprint, and you get a new recovery passphrase." = "Nachdem ein Mac verloren oder gestohlen wurde: Entferne ihn unter Geräte und erneuere dann den Tresorschlüssel. Alle Schlüssel werden mit einem neuen Tresorschlüssel verschlüsselt, die anderen Macs bestätigen den neuen Fingerabdruck, und du bekommst eine neue Wiederherstellungs-Passphrase.";
@@ -83,7 +85,7 @@
 "Exporting %@…" = "Exportiere %@ …";
 "Export…" = "Exportieren …";
 "Fingerprint" = "Fingerabdruck";
-"For keys by name. If a host and a key rule match, the shorter duration applies." = "Für Schlüssel nach Name. Passen eine Host- und eine Schlüsselregel, gilt die kürzere Dauer.";
+"For keys by name. If a host and a key rule match, the shorter duration applies. Patterns like staging-* work too." = "Für Schlüssel nach Name. Passen eine Host- und eine Schlüsselregel, gilt die kürzere Dauer. Muster wie staging-* gehen auch.";
 "For matching hosts, from known_hosts. The first matching rule applies." = "Für passende Hosts aus known_hosts. Es gilt die erste passende Regel.";
 "For your first Mac." = "Für deinen ersten Mac.";
 "Generate Key" = "Schlüssel erzeugen";
