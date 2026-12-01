@@ -190,7 +190,7 @@ sshvault.app/Contents/
 
 | Step | Content | Done when |
 |---|---|---|
-| M6.0 Spike | Developer ID signing without Xcode; keychain item with access group for app and helper; helper checks its caller; Touch ID dialog shows the app name; `UNUserNotificationCenter`; `SMAppService`; notarization with CLT only | All questions below answered, or a decision on what changes |
+| M6.0 Spike | Developer ID signing without Xcode; keychain item with access group for app and helper; helper checks its caller; Touch ID dialog shows the app name; `UNUserNotificationCenter`; `SMAppService`; notarization with CLT only | All questions below answered, or a decision on what changes. **Done** (1 Dec 2026): everything works with the Command Line Tools; `sshvault-se` becomes a nested helper app. Results: [app/M6-SPIKE.md](app/M6-SPIKE.md). |
 | M6.1 Interfaces | control socket (`status`, `events`, `lock`, `reload-config`, peer checks); CLI `--json` output; non-interactive mode for prompts | App prototype reads all data and live state |
 | M6.2 App shell | main window with Keys, Hosts, Activity, Settings (read and edit); menu bar extra with state and "Lock now" | Keys and hosts managed without terminal |
 | M6.3 Devices and recovery | pairing (both sides), device removal, recovery setup, rotation, rebind | All CLI flows also in the UI |
@@ -201,7 +201,7 @@ sshvault.app/Contents/
 
 - [x] Can a command line helper inside the bundle use a restricted entitlement (keychain-access-groups), or must it be a nested helper app with its own profile? – **Nested helper app** (M6.0): a bare executable with the entitlement is killed at launch; `Contents/Helpers/sshvault-se.app` with an embedded profile can use the keychain group.
 - [x] Does the Touch ID dialog show the app's name and icon when the helper runs inside the bundle? – **No** (M6.0): a command line tool in `Contents/Helpers` shows its own name ("„sshvault-se“ möchte …") and the exec icon; only the app process shows "sshvault" with the app icon. Touch ID for the app identity must therefore run in a process with the app's bundle identity: the app itself, or `sshvault-se` as a nested helper `.app` / XPC service. Decided in M6.1; details in [app/M6-SPIKE.md](app/M6-SPIKE.md).
-- [ ] Do `notarytool` and `stapler` work with the Command Line Tools alone (no accepted Xcode licence)?
+- [x] Do `notarytool` and `stapler` work with the Command Line Tools alone (no accepted Xcode licence)? – **Yes** (M6.0): submitted, accepted, stapled; Gatekeeper accepts a quarantined copy.
 - [ ] Team ID, bundle identifier and app icon. – Team ID `MDQY93XVHF`, bundle ID `me.raddatz.sshvault`; icon open.
 - [ ] Window layout: sidebar with the areas above (like System Settings) or tabs? Light and dark mode, keyboard shortcuts.
 - [ ] How does the app pass passphrases (import, export, recovery) to the CLI safely: a pipe with a defined protocol, never argv or environment?

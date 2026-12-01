@@ -16,21 +16,25 @@ Questions from DESIGN.md, "Open questions for M6". Bundle ID `me.raddatz.sshvaul
 | Current window design (Liquid Glass) with SwiftPM? | **Yes, with a fix**: SwiftPM records the deployment target as the SDK version (`sdk 14.0`), so AppKit uses compatibility mode (old flat sidebar, unclean titlebar corner). `build.sh` sets the real SDK version with `vtool -set-build-version` before signing. | `vtool -show-build` |
 | `SMAppService` login item? | **Yes**, from `build/` and from `~/Applications`. `notFound` only means "never registered"; `register()` gives `enabled`, `unregister()` gives `notRegistered`. | `--spike login-register` / `login-unregister` |
 | Agent as `SMAppService.agent(plistName:)` from `Contents/Library/LaunchAgents`? | **Yes.** Status `enabled` right away (no `requiresApproval` with Apple Development signing), launchd runs `Contents/Helpers/sshvault` via `BundleProgram` (exit 0, version in the log), with a launch constraint (`has LWCR`). Unregister removes the job. Replaces `scripts/install.sh`'s own plist in the app. | `--spike agent-register`, `launchctl print gui/$UID/me.raddatz.sshvault.spike` |
-| `notarytool` / `stapler` with CLT only? | **Partly**: `xcrun notarytool --version` runs (1.1.4) although the Xcode licence is not accepted; submission needs a Developer ID certificate and a stored credential profile | |
+| `notarytool` / `stapler` with CLT only? | **Yes.** Zip via `ditto`, `notarytool submit --keychain-profile sshvault-notary --wait`: Accepted in about a minute, no issues in the log. `stapler staple` and `validate` work. `spctl`: "accepted, source=Notarized Developer ID", also for a quarantined copy (as if downloaded); the bundled Go CLI runs from it. | `xcrun notarytool log …`, `spctl -a -vv -t exec` |
 
 ## Consequence for the architecture
 
 `sshvault-se` becomes a nested helper app `Contents/Helpers/sshvault-se.app`. That solves both findings: it may carry the keychain entitlement, and it has a bundle identity for the Touch ID dialog (still to confirm with a person at the sensor). The Go agent keeps starting it as a process, only the path changes.
 
-## Still needed from the account holder
+## Still open
 
-- `xcrun notarytool store-credentials sshvault-notary` (app-specific password) → notarization, cask.
+- Touch ID dialog from the nested helper app (`sshvault-se.app`) – needs a person at the sensor; expected to show "sshvault" like the app itself. Can be checked in M6.1 when the helper moves into the nested app.
 
 ## How to run
 
 ```bash
 app/build.sh                                   # sign with "Apple Development"
 PROFILE=~/Downloads/sshvault_Development.provisionprofile app/build.sh
+PROFILE=~/Downloads/sshvault.provisionprofile IDENTITY="Developer ID Application" app/build.sh
+ditto -c -k --keepParent build/sshvault.app build/sshvault.zip
+xcrun notarytool submit build/sshvault.zip --keychain-profile sshvault-notary --wait
+xcrun stapler staple build/sshvault.app
 open build/sshvault.app                        # Spike area: buttons per question
 build/sshvault.app/Contents/MacOS/sshvault --spike keychain   # headless: identity, keychain, caller, login-status
 ```
