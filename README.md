@@ -59,7 +59,9 @@ brew services stop sshvault && brew uninstall sshvault    # formula
 scripts/install.sh uninstall                               # from source
 ```
 
-This removes the programs, the agent and the symlinks. The vault, the device key and the local state stay, so a reinstall picks up where you left off. Remove the `Include` and `IdentityAgent` lines from `~/.ssh/config` yourself.
+This removes the programs, the agent and the symlinks. The vault, the device key and the local state stay, so a reinstall picks up where you left off. If this Mac should leave the vault for good, run `sshvault reset` first (removes the device key, also from the keychain) and remove the Mac on another one. Remove the `Include` and `IdentityAgent` lines from `~/.ssh/config` yourself.
+
+Switching from the formula to the app moves the device key into the keychain on the first run; the formula's `sshvault` cannot read it there afterwards.
 
 ## Requirements
 
@@ -243,6 +245,7 @@ The paired Mac then shows a vault fingerprint; confirm on the new Mac that it is
 | `sshvault config [--json] [--set-json]` | approval settings: show, or replace with JSON from stdin |
 | `sshvault device rm NAME\|ID` | remove another Mac |
 | `sshvault rotate` / `sshvault rebind` | new vault key / confirm it on other Macs |
+| `sshvault reset` | remove this Mac's local data (device key, binding, settings) |
 | `sshvault agent [--socket PATH] [--control PATH] [-v]` | run the agent (normally via LaunchAgent or `brew services`) |
 | `sshvault version` | version |
 
@@ -253,7 +256,7 @@ The paired Mac then shows a vault fingerprint; confirm on the new Mac that it is
 | Path | Contents |
 |---|---|
 | `~/Library/Mobile Documents/com~apple~CloudDocs/sshvault/` | the vault (iCloud Drive): `manifest.json`, `keys/`, `pairing/` |
-| `~/Library/Application Support/sshvault/` | local: `device.key` (Secure Enclave blob), `device.json`, `state.json`, `config`, `sign.log`, `agent.sock`, `control.sock` (for the app and `sshvault lock`), `backups/`, `bin/` (from source) |
+| `~/Library/Application Support/sshvault/` | local: `device.key` (Secure Enclave blob; with the app it is in the keychain instead), `device.key.pub`, `device.json`, `state.json`, `config`, `sign.log`, `agent.sock`, `control.sock` (for the app and `sshvault lock`), `backups/`, `bin/` (from source) |
 | `~/.ssh/sshvault/config`, `~/.ssh/sshvault/*.pub` | generated ssh config and public keys |
 | `~/.ssh/sshvault.sock` | symlink to the agent socket |
 | `~/Library/LaunchAgents/sshvault.agent.plist` | LaunchAgent (from source) |
@@ -333,7 +336,7 @@ It builds `sshvault.app` with Developer ID, notarizes and staples it, writes `bu
 
 ## Security notes
 
-- **Malicious code running as your user** can show a Touch ID dialog with believable text. If you confirm such a dialog while the vault is being unlocked, it gets the vault key and thus all keys. This cannot be prevented without a hardware key or an Apple Developer account (see the threat model in DESIGN.md). Be suspicious of dialogs you did not trigger; "unlock the SSH vault" appears only once after each lock.
+- **Malicious code running as your user**, with the formula or a build from source, can show a Touch ID dialog with believable text. If you confirm such a dialog while the vault is being unlocked, it gets the vault key and thus all keys. **The app closes this**: its device key is in the keychain, readable only by sshvault's own signed binaries, and its helper serves only the app and its CLI, so every dialog comes from sshvault and names the real action (see the threat model in DESIGN.md). Either way, be suspicious of dialogs you did not trigger; "unlock the SSH vault" appears only once after each lock.
 - **Without a paired Mac and without the recovery passphrase**, the vault is lost. Nobody, including Apple, can open it.
 - **Two Macs changing the vault at the same time** (keys, devices, rotation) can overwrite each other through iCloud.
 - The list shown by `sshvault list` and `ssh-add -L` is read without unlocking and not authenticated; everything that leads to a signature or a public key you hand out (`pubkey`, generated ssh config) is verified.
