@@ -129,13 +129,24 @@ Via `golang.org/x/crypto/ssh/agent`, with a custom implementation of the `Extend
 - Approval duration in `~/Library/Application Support/sshvault/config`, deliberately local and not in iCloud. Default is 1 minute, upper limit 15 minutes. Rules per host (name pattern from known_hosts or `SHA256:` fingerprint) and per key; if both match, the shorter value applies. `notify yes|no` toggles the notification after each signature, `notify-unlock yes|no` (default yes) the one when the agent unlocks the vault and when a lock closes it again. The latter only covers the agent's own unlocks; a process unwrapping the vault key on its own is not seen. An error in the file prevents startup.
 - Locking: `sshvault-se watch` reports screen lock, screen saver, sleep, sleeping displays and user switching. The agent then discards all approvals and the vault key. If the watcher is not running, safe mode applies until it is restarted (every 5 s): no approvals in the cache, and the vault key is discarded after every signature. Forged lock notifications from a local process can only cause additional locking.
 
-## M6: Menu bar app, Developer ID and cask (planned)
+## M6: App, Developer ID and cask (planned)
 
 With an Apple Developer account, sshvault can become a signed and notarized app. That brings three things: a proper identity (dialogs and notifications say "sshvault" with an icon), distribution as a Homebrew cask (prebuilt, no Go or Swift on the target Mac), and, most importantly, a way to largely close the main residual risk from the review after M4.
 
 ### Goals
 
-- **Menu bar app (SwiftUI):** state at a glance (locked, unlocked, safe mode), "Lock now", active approvals, recent activity from `sign.log`, settings (approve-for, notify, notify-unlock, host and key rules), keys with hosts and alias, keygen/import/export, pairing with code and fingerprint comparison, recovery setup, rotation. The CLI stays and is bundled.
+- **App with a main window (SwiftUI)** to manage everything that today needs the CLI, plus a **menu bar extra** for the quick look. The CLI stays and is bundled; the app never offers more than the CLI can do.
+
+  | Area | Contents |
+  |---|---|
+  | Keys | list with type, fingerprint, hosts, alias; detail view; generate, import (file picker, passphrase prompt), export (with optional passphrase), copy public key, remove |
+  | Hosts | which host uses which key (from the keys' host lists), add and remove hosts per key, aliases for second accounts, state of `~/.ssh/sshvault/config` and whether it is included in `~/.ssh/config` |
+  | Devices | paired Macs, approve a pairing request (code comparison side by side), pair this Mac, remove a device |
+  | Recovery | recovery set up or not, set up and replace (passphrase shown once, typed back), rotation with the rebind instructions for other Macs |
+  | Activity | `sign.log` as a table: time, result, key, host, user, program; filter by key, host, result |
+  | Settings | approve-for globally and per host/key, notify, notify-unlock, start at login, agent state and log |
+
+  Menu bar extra: locked / unlocked / safe mode, active approvals, last signatures, "Lock now", "Open sshvault…".
 - **Identity:** the Touch ID dialog and notifications show the app name and icon; notifications via `UNUserNotificationCenter` instead of `osascript`.
 - **Start at login** via `SMAppService` (login item with a LaunchAgent inside the bundle) instead of a plist written by a script.
 - **Distribution:** `brew install --cask raddatzk/tap/sshvault`, signed with Developer ID, notarized and stapled. The formula stays for source builds (CLI only) and `conflicts_with` the cask.
@@ -157,7 +168,7 @@ Residual risk afterwards: the user approves a dialog that honestly describes the
 
 ```
 sshvault.app/Contents/
-  MacOS/sshvault                 SwiftUI menu bar app (main executable)
+  MacOS/sshvault                 SwiftUI app: main window and menu bar extra (main executable)
   Helpers/sshvault               Go CLI and agent (also linked as the `sshvault` command)
   Helpers/sshvault-se(.app)      Swift helper: Secure Enclave, Touch ID, keychain item
   Library/LaunchAgents/…plist    agent, registered via SMAppService
@@ -166,7 +177,8 @@ sshvault.app/Contents/
 
 - **Agent stays in Go** (protocol, vault, approval); the app is UI only.
 - **Control socket** `control.sock` (0600) between app and agent, JSON lines: `status`, `events` (subscribe), `lock`, `reload-config`. Peer check: same UID plus code signing requirement of the app. It can never unlock, sign or export; "lock" only ever makes things safer.
-- **Key management in the UI** runs the bundled CLI (same code paths, same dialogs, same logs).
+- **Data for the window** comes from the bundled CLI with machine-readable output (`--json` for `list`, `status`, `hosts`, `pubkey`, and the signing log), live agent state from the control socket.
+- **Changes in the UI** run the bundled CLI (same code paths, same Touch ID dialogs, same logs, same checks); interactive steps (passphrases, confirmations, pairing codes) get a non-interactive mode the app drives, without passing secrets through arguments or the environment.
 
 ### Build, signing, release
 
@@ -179,9 +191,9 @@ sshvault.app/Contents/
 | Step | Content | Done when |
 |---|---|---|
 | M6.0 Spike | Developer ID signing without Xcode; keychain item with access group for app and helper; helper checks its caller; Touch ID dialog shows the app name; `UNUserNotificationCenter`; `SMAppService`; notarization with CLT only | All questions below answered, or a decision on what changes |
-| M6.1 Control socket | `status`, `events`, `lock`, `reload-config` in the agent, peer checks, tests | Menu bar prototype shows live state |
-| M6.2 Menu bar app | status, lock, activity, settings | Daily use without terminal for status and settings |
-| M6.3 Key and device UI | keys, hosts, alias, keygen/import/export, pairing, recovery, rotation | All CLI flows also in the UI |
+| M6.1 Interfaces | control socket (`status`, `events`, `lock`, `reload-config`, peer checks); CLI `--json` output; non-interactive mode for prompts | App prototype reads all data and live state |
+| M6.2 App shell | main window with Keys, Hosts, Activity, Settings (read and edit); menu bar extra with state and "Lock now" | Keys and hosts managed without terminal |
+| M6.3 Devices and recovery | pairing (both sides), device removal, recovery setup, rotation, rebind | All CLI flows also in the UI |
 | M6.4 Hardening | device key into the keychain (with migration), helper caller check, threat model update, review by a separate agent | Review findings fixed |
 | M6.5 Cask | release script, notarization, cask in the tap, migration from the formula | `brew install --cask raddatzk/tap/sshvault` on a fresh Mac |
 
@@ -191,7 +203,8 @@ sshvault.app/Contents/
 - [ ] Does the Touch ID dialog show the app's name and icon when the helper runs inside the bundle?
 - [ ] Do `notarytool` and `stapler` work with the Command Line Tools alone (no accepted Xcode licence)?
 - [ ] Team ID, bundle identifier (e.g. `<reverse-domain>.sshvault`) and app icon.
-- [ ] Should the UI manage keys from the start, or first only status, lock and settings?
+- [ ] Window layout: sidebar with the areas above (like System Settings) or tabs? Light and dark mode, keyboard shortcuts.
+- [ ] How does the app pass passphrases (import, export, recovery) to the CLI safely: a pipe with a defined protocol, never argv or environment?
 
 ## Versions and compatibility
 
@@ -280,7 +293,7 @@ Six milestones, each runnable on its own. M0 comes first because it tests the ri
 | M3 Approval | Touch ID per signature, peer PID with parent chain, session-bind, cache, clearing on lock, notifications, log | Dialog names program and target host; after screen lock it asks again. **Done** (1 Dec 2026, with Touch ID: one dialog, then cache, after lock a dialog again; ssh and git against github.com). |
 | M4 Devices & Recovery | pair request/approve, pairing code, recovery with Argon2id, rotation of the vault key | A second Mac pairs; a fresh device only gets to the keys with the recovery passphrase. **Implemented**, played through with four devices on one Mac (each with its own Secure Enclave key); a real second Mac is still pending. |
 | M5 Operation | LaunchAgent plist, install script, ssh/config snippet, signing, `sshvault keygen`, unmistakable unlock dialog (option 1) | A fresh Mac is running in under 10 minutes following the guide. **Implemented**: `scripts/install.sh`, [README.md](README.md); played through in a test home, the switch-over on the real Mac is still pending. |
-| M6 App, Developer ID, cask | Signed and notarized `sshvault.app`: SwiftUI menu bar app, Go agent and helper in one bundle; device key in a keychain access group; control socket; cask in the tap. See "M6: Menu bar app, Developer ID and cask". | Planned. Spike M6.0 first. |
+| M6 App, Developer ID, cask | Signed and notarized `sshvault.app`: SwiftUI app with main window and menu bar extra, Go agent and helper in one bundle; device key in a keychain access group; control socket; cask in the tap. See "M6: App, Developer ID and cask". | Planned. Spike M6.0 first. |
 
 ### Working with Claude Code
 
@@ -323,7 +336,7 @@ Deliberately not adopted: confirmations only on the terminal instead of also via
 **Decided (high, design), 1 Dec 2026: option 1, implemented in M5.** The unlock dialog reads "unlock the SSH vault and …" and only appears once after each lock. Honest assessment: this does not protect against an attacker who words their dialog like an ordinary approval ("use … from git"). It only helps someone who pays attention to dialogs they did not trigger. A process running as your user can obtain the vault key through an intercepted unlock (see threat model). This can only be fully prevented if the key never leaves the hardware. That rules out imported keys and iCloud sync. Malicious code running as your user has other routes anyway (redirecting `~/.ssh/config`, capturing passphrases). The goal is therefore: make damage visible instead of promising the impossible. The options considered:
 1. Accept the residual risk and make the unlock dialog unmistakable. The agent only unlocks once per lock, and the dialog then explicitly says "unlock the SSH vault". A foreign prompt at another time is then more likely to stand out.
 2. Wrap keys individually (per entry instead of one vault key). An intercepted dialog then costs one key instead of all. In exchange, pairing and rotation become more complex.
-3. Keychain with access group (variant A): only the signed app can get to the key. This requires an Apple Developer account. **Now available (Apple Developer account exists): planned as M6, see "M6: Menu bar app, Developer ID and cask".**
+3. Keychain with access group (variant A): only the signed app can get to the key. This requires an Apple Developer account. **Now available (Apple Developer account exists): planned as M6, see "M6: App, Developer ID and cask".**
 4. For hosts that accept ECDSA P-256 (e.g. GitHub), generate keys directly in the Secure Enclave (like Secretive). They never leave the chip, but they are not synced via iCloud either.
 
 ## Open Questions
