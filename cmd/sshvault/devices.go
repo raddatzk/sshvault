@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/term"
 
+	"sshvault/internal/i18n"
 	"sshvault/internal/vault"
 )
 
@@ -186,7 +187,7 @@ func cmdPair(args []string) error {
 	}
 	approved = true
 
-	u, err := v.Inspect("check the newly paired vault")
+	u, err := v.Inspect(dialog(i18n.CheckPaired))
 	if err != nil {
 		return err
 	}
@@ -244,7 +245,7 @@ func cmdPairApprove(args []string) error {
 	if !confirm("Does the new Mac show exactly this pairing code?") {
 		return errors.New("sshvault: not approved")
 	}
-	u, err := v.Unlock(fmt.Sprintf("pair the device “%s” with the vault", req.Name))
+	u, err := v.Unlock(dialog(i18n.PairDevice, req.Name))
 	if err != nil {
 		return err
 	}
@@ -268,7 +269,7 @@ func cmdRebind(args []string) error {
 		return err
 	}
 	old, _ := v.BoundFingerprint()
-	u, err := v.Inspect("check the rotated vault")
+	u, err := v.Inspect(dialog(i18n.CheckRotated))
 	if err != nil {
 		return err
 	}
@@ -308,7 +309,7 @@ func cmdRecovery(args []string) error {
 		return err
 	}
 	defer clear(want)
-	u, err := v.Unlock("set up a recovery passphrase")
+	u, err := v.Unlock(dialog(i18n.SetupRecovery))
 	if err != nil {
 		return err
 	}
@@ -382,7 +383,7 @@ func cmdDevice(args []string) error {
 		if err != nil {
 			return err
 		}
-		u, err := v.Unlock(fmt.Sprintf("remove the device “%s” from the vault", pos[0]))
+		u, err := v.Unlock(dialog(i18n.RemoveDevice, pos[0]))
 		if err != nil {
 			return err
 		}
@@ -411,7 +412,7 @@ func cmdRotate(args []string) error {
 	if err != nil {
 		return err
 	}
-	u, err := v.Unlock("rotate the vault key")
+	u, err := v.Unlock(dialog(i18n.RotateKey))
 	if err != nil {
 		return err
 	}

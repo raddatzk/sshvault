@@ -140,3 +140,30 @@ not json
 		t.Fatalf("all: %d lines, want 3 (the broken one skipped)", len(all))
 	}
 }
+
+// The dialog speaks the system language, the log stays English.
+func TestDialogInGerman(t *testing.T) {
+	f := newFixture(t, "")
+	f.a.Lang = "de"
+	d := f.a.Describe(f.req("github"))
+	if d.Text != "use the key “github” for git@github.com from git (iTerm)" {
+		t.Errorf("log text: %q", d.Text)
+	}
+	if d.Prompt != "den Schlüssel „github“ für git@github.com aus git (iTerm) verwenden" {
+		t.Errorf("dialog text: %q", d.Prompt)
+	}
+	f.vault.unlocked = false
+	f.a.Approve(f.req("github"))
+	if len(f.vault.reasons) != 1 || f.vault.reasons[0] != "den SSH-Tresor entsperren und den Schlüssel „github“ für git@github.com aus git (iTerm) verwenden" {
+		t.Errorf("unlock text: %q", f.vault.reasons)
+	}
+	var notes []string
+	au := &Audit{Approver: f.a, File: filepath.Join(t.TempDir(), "sign.log"), Log: quiet,
+		Notify: func(_, text string) { notes = append(notes, text) }}
+	req := f.req("prod")
+	req.HostKey = nil
+	au.Record(agent.Event{Request: req, Alg: "ssh-ed25519"})
+	if len(notes) != 1 || !strings.Contains(notes[0], "unbekannter Host") {
+		t.Errorf("notification: %q", notes)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"sshvault/internal/enclave"
+	"sshvault/internal/i18n"
 	"sshvault/internal/vault"
 )
 
@@ -150,3 +151,7 @@ func uuid() string {
 	b[8] = b[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
+
+// dialog is the text of a Touch ID dialog or notification in the system language (i18n);
+// everything printed on the terminal stays English.
+func dialog(id string, args ...any) string { return i18n.T(i18n.Detect(), id, args...) }

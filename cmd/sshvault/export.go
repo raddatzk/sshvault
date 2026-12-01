@@ -10,6 +10,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"sshvault/internal/approve"
+	"sshvault/internal/i18n"
 )
 
 // sshvault export NAME --out FILE [--no-passphrase]
@@ -75,9 +76,9 @@ func cmdExport(args []string) error {
 	if err != nil {
 		return err
 	}
-	reason := fmt.Sprintf("export the private key “%s” to a file", name)
+	reason := dialog(i18n.ExportKey, name)
 	if !encrypted {
-		reason = fmt.Sprintf("export the private key “%s” unencrypted to a file", name)
+		reason = dialog(i18n.ExportPlain, name)
 	}
 	u, err := v.Unlock(reason)
 	if err != nil {
@@ -111,7 +112,11 @@ func cmdExport(args []string) error {
 		state = "UNENCRYPTED"
 	}
 	if cfg, err := approve.LoadConfig(filepath.Join(e.home, "config")); err != nil || cfg.Notify {
-		approve.NotifyMacOS("sshvault", fmt.Sprintf("private key %s exported (%s)", info.Name, strings.ToLower(state)))
+		note := dialog(i18n.NoteExported, info.Name)
+		if !encrypted {
+			note = dialog(i18n.NoteExportedPl, info.Name)
+		}
+		approve.NotifyMacOS("sshvault", note)
 	}
 	fmt.Fprintf(os.Stderr, "Exported %s (%s %s) to %s, %s.\n", info.Name, info.PublicKey.Type(), fp, *out, state)
 	if !encrypted {
@@ -136,7 +141,7 @@ func cmdPubkey(args []string) error {
 	if err != nil {
 		return err
 	}
-	u, err := v.Unlock(fmt.Sprintf("show the verified public key “%s”", pos[0]))
+	u, err := v.Unlock(dialog(i18n.ShowPubkey, pos[0]))
 	if err != nil {
 		return err
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"sshvault/internal/i18n"
 	"sshvault/internal/sshconfig"
 	"sshvault/internal/vault"
 )
@@ -133,9 +134,9 @@ func cmdHosts(args []string) error {
 	if err != nil {
 		return err
 	}
-	reason := fmt.Sprintf("show the hosts of the key “%s”", name)
+	reason := dialog(i18n.ShowHosts, name)
 	if change {
-		reason = fmt.Sprintf("change the hosts of the key “%s”", name)
+		reason = dialog(i18n.ChangeHosts, name)
 	}
 	u, err := v.Unlock(reason)
 	if err != nil {
@@ -180,7 +181,7 @@ func cmdSSHConfig(args []string) error {
 	if err != nil {
 		return err
 	}
-	u, err := v.Unlock("update the ssh config from the vault")
+	u, err := v.Unlock(dialog(i18n.UpdateSSHConf))
 	if err != nil {
 		return err
 	}

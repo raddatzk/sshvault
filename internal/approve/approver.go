@@ -4,7 +4,6 @@
 package approve
 
 import (
-	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -14,6 +13,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"sshvault/internal/agent"
+	"sshvault/internal/i18n"
 )
 
 // Prompter shows the Touch ID dialog (Swift helper: sshvault-se prompt).
@@ -36,6 +36,7 @@ type Approver struct {
 	Chain      func(pid int) []Proc // default: ProcessChain
 	Now        func() time.Time
 	Log        *slog.Logger
+	Lang       string // language of the dialog texts (i18n); "" = English
 
 	// dialog serializes approvals: one dialog at a time, concurrent requests wait and then use
 	// the cache. mu only guards the state below and is never held during a dialog, so status
@@ -81,7 +82,8 @@ type Details struct {
 	Process   Description
 	HostNames []string
 	HostFP    string
-	Text      string // rest of the sentence after: “sshvault-se” wants to … (M0)
+	Text      string // English, for logs: rest of the sentence after “sshvault” wants to …
+	Prompt    string // the same in the dialog language (Approver.Lang)
 }
 
 func (a *Approver) Describe(req agent.Request) Details {
@@ -98,17 +100,21 @@ func (a *Approver) Describe(req agent.Request) Details {
 	if d.Process.App != "" && d.Process.App != program {
 		program += " (" + d.Process.App + ")"
 	}
-	target := "an unknown host"
-	switch {
-	case len(d.HostNames) > 0:
-		target = d.HostNames[0]
-	case d.HostFP != "":
-		target = "host " + shortFP(d.HostFP)
+	text := func(lang string) string {
+		target := i18n.T(lang, i18n.UnknownHost)
+		switch {
+		case len(d.HostNames) > 0:
+			target = d.HostNames[0]
+		case d.HostFP != "":
+			target = i18n.T(lang, i18n.HostFP, shortFP(d.HostFP))
+		}
+		if req.User != "" && req.HostKey != nil {
+			target = req.User + "@" + target
+		}
+		return printable(i18n.T(lang, i18n.UseKey, req.Comment, target, program))
 	}
-	if req.User != "" && req.HostKey != nil {
-		target = req.User + "@" + target
-	}
-	d.Text = printable(fmt.Sprintf("use the key “%s” for %s from %s", req.Comment, target, program))
+	d.Text = text("en")
+	d.Prompt = text(a.Lang)
 	return d
 }
 
@@ -134,9 +140,9 @@ func (a *Approver) Approve(req agent.Request) error {
 		// Distinct, recognisable text for unlocking (option 1 from the review after M4): it only
 		// appears once after each screen lock. No protection against an attacker who shows a
 		// harmless approval text himself, but a hint for anyone paying attention.
-		err = a.Vault.Unlock("unlock the SSH vault and " + d.Text)
+		err = a.Vault.Unlock(i18n.T(a.Lang, i18n.UnlockAnd, d.Prompt))
 	} else {
-		err = a.Prompter.Prompt(d.Text)
+		err = a.Prompter.Prompt(d.Prompt)
 	}
 	if err != nil {
 		a.Log.Info("not approved", "text", d.Text, "err", err)

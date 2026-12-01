@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"sshvault/internal/agent"
+	"sshvault/internal/i18n"
 )
 
 // Audit writes every signature request to the local log and reports successful ones via
@@ -69,15 +70,15 @@ func (au *Audit) Record(ev agent.Event) {
 	}
 
 	if ev.Err == nil && au.Notify != nil && au.Approver.CurrentConfig().Notify {
+		lang := au.Approver.Lang
 		target := line.Host
 		if target == "" {
-			target = "unknown host"
+			target = i18n.T(lang, i18n.NoteUnknownHst)
 			if line.HostFP != "" {
 				target = shortFP(line.HostFP)
 			}
 		}
-		text := line.Key + " → " + target + " (" + strings.TrimSuffix(line.Program+", "+line.App, ", ") + ")"
-		au.Notify("sshvault", text)
+		au.Notify("sshvault", i18n.T(lang, i18n.NoteSigned, line.Key, target, strings.TrimSuffix(line.Program+", "+line.App, ", ")))
 	}
 }
 

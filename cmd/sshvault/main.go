@@ -22,6 +22,7 @@ import (
 	"sshvault/internal/agent"
 	"sshvault/internal/approve"
 	"sshvault/internal/control"
+	"sshvault/internal/i18n"
 	"sshvault/internal/server"
 	"sshvault/internal/vault"
 )
@@ -173,7 +174,7 @@ func cmdImport(args []string) error {
 	if err != nil {
 		return err
 	}
-	u, err := v.Unlock(fmt.Sprintf("import the key “%s” into the vault", *name))
+	u, err := v.Unlock(dialog(i18n.ImportKey, *name))
 	if err != nil {
 		return err
 	}
@@ -234,7 +235,7 @@ func cmdRemove(args []string) error {
 	if err != nil {
 		return err
 	}
-	u, err := v.Unlock(fmt.Sprintf("remove the key “%s” from the vault", pos[0]))
+	u, err := v.Unlock(dialog(i18n.RemoveKey, pos[0]))
 	if err != nil {
 		return err
 	}
@@ -266,7 +267,7 @@ func cmdVerify(args []string) error {
 	if err != nil {
 		return err
 	}
-	u, err := v.Unlock("verify the vault")
+	u, err := v.Unlock(dialog(i18n.VerifyVault))
 	if err != nil {
 		return err
 	}
@@ -321,7 +322,8 @@ func cmdAgent(args []string) error {
 	env.helper.Preauth = true
 	env.helper.Timeout = 60 * time.Second
 
-	keys := vault.NewKeys(v, "unlock the vault for SSH")
+	lang := i18n.Detect()
+	keys := vault.NewKeys(v, i18n.T(lang, i18n.UnlockForSSH))
 	keys.Warn = func(err error) { log.Warn("vault", "err", err) }
 	keys.OnUnlock = func(u *vault.Unlocked) {
 		if _, err := writeSSHConfig(env, u); err != nil {
@@ -337,6 +339,7 @@ func cmdAgent(args []string) error {
 		Config:     cfg,
 		KnownHosts: []string{filepath.Join(userHome, ".ssh", "known_hosts"), "/etc/ssh/ssh_known_hosts"},
 		Log:        log,
+		Lang:       lang,
 	}
 	hub := &control.Hub{}
 	backend := &agentBackend{
@@ -386,7 +389,7 @@ func cmdAgent(args []string) error {
 	// Not in safe mode: there the vault is locked after every signature, so every login would
 	// produce an "unlocked" notice.
 	// notify-unlock is read at the time of the notice, so reload-config applies to it.
-	notices := &approve.VaultNotices{Enabled: true, Notify: func(title, text string) {
+	notices := &approve.VaultNotices{Enabled: true, Lang: lang, Notify: func(title, text string) {
 		if approver.CurrentConfig().NotifyUnlock {
 			approve.NotifyMacOS(title, text)
 		}

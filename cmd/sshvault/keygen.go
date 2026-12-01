@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"sshvault/internal/i18n"
 	"sshvault/internal/vault"
 )
 
@@ -39,7 +40,7 @@ func cmdKeygen(args []string) error {
 	if err != nil {
 		return err
 	}
-	u, err := v.Unlock(fmt.Sprintf("create a new key “%s” in the vault", name))
+	u, err := v.Unlock(dialog(i18n.CreateKey, name))
 	if err != nil {
 		return err
 	}
