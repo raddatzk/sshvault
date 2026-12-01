@@ -1,6 +1,6 @@
 # SSH Agent with iCloud Vault – Architecture & Threat Model
 
-1 Dec 2026 · Kevin Raddatz
+1 Dec 2026
 
 ## Goals & Non-Goals
 
@@ -17,7 +17,7 @@ sshvault (working title) is a custom SSH agent for macOS: the keys are stored en
 
 ### Non-Goals
 
-- Commit signing: that stays with the macOS agent and its own `git_signing` key. Claude Code must be able to sign even while the screen is locked.
+- Commit signing: sshvault only signs SSH logins. Commit signing stays with a separate setup (e.g. the macOS agent with its own signing key), which keeps working while the screen is locked.
 - Passwords, TOTP, sharing keys with other people.
 - Platforms other than macOS on Apple Silicon.
 - Agent forwarding and FIDO/smartcard features in version 1.
@@ -124,8 +124,8 @@ Via `golang.org/x/crypto/ssh/agent`, with a custom implementation of the `Extend
 ### Socket & configuration
 
 - Socket at `~/Library/Application Support/sshvault/agent.sock`, folder `0700`, socket `0600`. Unix socket paths are limited to 103 bytes on macOS; the agent checks this up front. An orphaned socket is replaced, a running agent is not.
-- In `~/.ssh/config`: `Host *` → `IdentityAgent` pointing to this socket (replaces the current Secretive entry there). `SSH_AUTH_SOCK` is not touched.
-- Git signing does not depend on `SSH_AUTH_SOCK`: `gpg.ssh.program` points to `~/.local/bin/git-ssh-sign`, which always uses the macOS agent (`launchctl getenv SSH_AUTH_SOCK`) and reloads `git_signing` with the passphrase from the keychain when needed. This is necessary because programs like the Claude app set `SSH_AUTH_SOCK` themselves (there to Secretive).
+- In `~/.ssh/config`: `Host *` → `IdentityAgent` pointing to this socket (or per host through the generated `~/.ssh/sshvault/config`). `SSH_AUTH_SOCK` is not touched.
+- sshvault never touches `SSH_AUTH_SOCK`, so tools that rely on it (e.g. commit signing through the macOS agent) keep working. Some programs set `SSH_AUTH_SOCK` themselves, so a signing setup should not depend on its value.
 - Approval duration in `~/Library/Application Support/sshvault/config`, deliberately local and not in iCloud. Default is 1 minute, upper limit 15 minutes. Rules per host (name pattern from known_hosts or `SHA256:` fingerprint) and per key; if both match, the shorter value applies. `notify yes|no` toggles the notifications. An error in the file prevents startup.
 - Locking: `sshvault-se watch` reports screen lock, screen saver, sleep, sleeping displays and user switching. The agent then discards all approvals and the vault key. If the watcher is not running, safe mode applies until it is restarted (every 5 s): no approvals in the cache, and the vault key is discarded after every signature. Forged lock notifications from a local process can only cause additional locking.
 
@@ -170,7 +170,7 @@ The largest residual risk is a malicious process running as your own user. It ca
 | Repudiation | Unclear when which key signed for whom | Notification per signature, local log with time, program, target host | Whoever is root can modify the log |
 | Information Disclosure | iCloud data or a backup falls into the wrong hands | Only ciphertext in iCloud; vault key only via Secure Enclave or recovery key | A weak recovery passphrase would be attackable, hence Argon2id and a long passphrase |
 | Information Disclosure | The agent's memory is read | Hardened Runtime without `get-task-allow`, plaintext only briefly in memory, discard vault key on lock | Go does not guarantee secure erasure (garbage collector, copies); no protection against root |
-| Denial of Service | iCloud does not sync, Mac gone, Secure Enclave replaced | Local copy of the vault files, pairing, recovery key, emergency access according to the server plan | Without a device and without the recovery passphrase the vault is lost |
+| Denial of Service | iCloud does not sync, Mac gone, Secure Enclave replaced | Local copy of the vault files, pairing, recovery key, a separate emergency access for critical servers | Without a device and without the recovery passphrase the vault is lost |
 | Elevation of Privilege | A server abuses a forwarded agent connection | No forwarding in version 1, reject forwarded requests via session-bind | Clients that do not send session-bind cannot be detected this way |
 | Elevation of Privilege | Manipulated update or dependency | Few dependencies, `go.sum` pinned, build from tag, signature and notarization | Compromised Go toolchain or x/crypto |
 | Elevation of Privilege | A process running as your user replaces the helper or `device.key.pub` | Every command compares the public device key with the Secure Enclave. The helper is only looked up next to `sshvault` (or via `$SSHVAULT_SE` for tests), not in `PATH`. `unwrap` never writes the vault key to a file. `sshvault` and `sshvault-se` run with Hardened Runtime without `get-task-allow`. | Checking the helper's code signature achieves little: malicious code running as your user can use `device.key` with its own CryptoKit code (see main risk). `selftest` and `prompt` remain (the agent needs prompt). |

@@ -22,11 +22,11 @@ Custom SSH agent for macOS (Apple Silicon): keys encrypted in iCloud Drive, appr
 
 ## Rules
 
-- One branch (`m0-spike`, `m1-agent`, …) and PR per milestone. Tests first.
+- Feature branches and pull requests into `main`. Tests first.
 - Assemble crypto only from the libraries named in DESIGN.md (`golang.org/x/crypto/*`, CryptoKit, Security.framework). Implement nothing yourself.
 - Hardware parts behind Go interfaces (`Enclave`, `Approver`), so that `go test ./...` runs without Touch ID and without the Secure Enclave.
 - Keep dependencies minimal; commit `go.sum`.
-- Commit signing is **not** sshvault's concern: `git_signing` runs through the macOS agent and the keychain (`gpg.ssh.program` = `~/.local/bin/git-ssh-sign`). Never redirect `SSH_AUTH_SOCK`; sshvault is only wired in via `IdentityAgent` in `~/.ssh/config`. Until then SSH runs through Secretive.
+- Commit signing is **not** sshvault's concern: the agent only signs SSH logins. Never redirect `SSH_AUTH_SOCK`; sshvault is wired in only via `~/.ssh/config` (`Include ~/.ssh/sshvault/config`, `IdentityAgent`).
 - No private keys, vault keys or passphrases in logs, test fixtures with real keys, or commits.
 - After M2 and M4: review by a separate agent without context, using the threat model from DESIGN.md as checklist.
 
@@ -47,10 +47,10 @@ T=$(mktemp -d); export SSHVAULT_HOME=$T/home SSHVAULT_VAULT=$T/vault
 bin/sshvault init --policy none && bin/sshvault import KEYFILE && bin/sshvault agent --socket $T/a.sock
 ```
 
-- Builds use the Command Line Tools; the Xcode license is not accepted, so do not point `DEVELOPER_DIR` at Xcode.app.
+- Builds need only the Command Line Tools; Xcode is not required.
 - Run tests and scripts that trigger Touch ID (policy `biometry`/`presence`) only on request; without a user at the sensor use only `--policy none`.
 - M0 results (completed): [se/M0.md](se/M0.md).
-- Shell pitfalls: `cp` is an alias for `cp -i` (in scripts use `/bin/cp -f`); `rm` on variables only with `"${VAR:?}"`.
+- Shell pitfalls: `cp` may be aliased to `cp -i` (in scripts use `/bin/cp -f`); `rm` on variables only with `"${VAR:?}"`. Never restore files with `git checkout` while there are uncommitted changes; use backup copies.
 - Checks with `ssh-keygen -Y sign -f KEY.pub` only without the private file next to it: otherwise ssh-keygen signs by itself when the agent refuses.
 - Playing through several devices on one Mac: a separate `SSHVAULT_HOME` per device (its own Secure Enclave key) and a shared `SSHVAULT_VAULT`, all with `--policy none`. Without a terminal, confirmations and passphrases are read from stdin.
 - From M3 on, the agent only signs SSH logins: `ssh-keygen -Y sign` via the agent is always refused (intended). Every signature needs Touch ID; without a user at the sensor only refusals, lock events (post the notification `com.apple.screenIsLocked` yourself) and the watcher can be tested.
