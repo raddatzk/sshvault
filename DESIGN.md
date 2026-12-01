@@ -181,6 +181,14 @@ sshvault.app/Contents/
 - **Data for the window** comes from the bundled CLI with machine-readable output (`list --json`, `status --json` including the agent state, `log --json` for the signing log; `hosts` and `pubkey` are covered by `list`), live agent state from the control socket. The JSON field names are pinned by tests.
 - **Changes in the UI** run the bundled CLI (same code paths, same Touch ID dialogs, same logs, same checks); interactive steps (passphrases, confirmations, pairing codes) get a non-interactive mode the app drives, without passing secrets through arguments or the environment.
 
+### Languages
+
+macOS frames the Touch ID reason in the system language ("„sshvault“ möchte …"), so an English reason in a German frame reads badly. What macOS shows on sshvault's behalf therefore follows the user's first preferred language (`AppleLanguages`), English if it is not supported; so far English and German.
+
+- **Touch ID reasons and notifications:** `internal/i18n` (Go), message IDs with placeholders; the CLI and the agent pick the language once per process, `SSHVAULT_LANG` overrides it. The approver keeps an English text for the logs next to the translated dialog text.
+- **App:** `Localizable.strings` per language in the bundle; the keys are the English texts, extracted by the compiler (`app/l10n/check.sh`, part of `make test`).
+- **Stays English:** CLI output, `sign.log`, the agent log, docs, code. They are for scripts, search and bug reports.
+
 ### Build, signing, release
 
 - Built with the Command Line Tools: SwiftPM executable targets (SwiftPM records the deployment target as SDK version; the script sets the real one with `vtool -set-build-version`, otherwise AppKit draws the old window style), a script assembles the bundle (Info.plist, icon via `iconutil`, entitlements, embedded profile) and signs inside-out with `codesign --options runtime --sign "Developer ID Application: …"`.

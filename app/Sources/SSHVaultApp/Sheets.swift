@@ -10,7 +10,7 @@ func parseHostList(_ s: String) -> [String] {
 }
 
 private struct SheetButtons: View {
-    let action: String
+    let action: LocalizedStringKey
     let enabled: Bool
     let run: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -56,7 +56,7 @@ struct GenerateSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(publicKey == nil ? "Generate Key" : "Key generated").font(.title2.weight(.semibold))
+            Text(publicKey == nil ? LocalizedStringKey("Generate Key") : LocalizedStringKey("Key generated")).font(.title2.weight(.semibold))
             if let publicKey {
                 Text("Add the public key to the service or to authorized_keys on the server.")
                 Text(publicKey).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
@@ -110,7 +110,7 @@ struct ImportSheet: View {
             Form {
                 LabeledContent("Key file") {
                     HStack {
-                        Text(path.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "none chosen")
+                        Text(path.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? String(localized: "none chosen"))
                             .foregroundStyle(path == nil ? .secondary : .primary)
                             .lineLimit(1).truncationMode(.middle)
                         Button("Choose…", action: choose)
@@ -123,8 +123,8 @@ struct ImportSheet: View {
                 }
             }
             .formStyle(.grouped)
-            Text(needsPassphrase ? "The key file is encrypted. Enter its passphrase."
-                                 : "The original file stays unchanged; delete it once everything runs through sshvault.")
+            Text(needsPassphrase ? LocalizedStringKey("The key file is encrypted. Enter its passphrase.")
+                                 : LocalizedStringKey("The original file stays unchanged; delete it once everything runs through sshvault."))
                 .font(.caption).foregroundStyle(needsPassphrase ? Color.orange : .secondary)
             SheetButtons(action: "Import", enabled: path != nil && (!needsPassphrase || !passphrase.isEmpty)) {
                 guard let path else { return }
@@ -147,7 +147,7 @@ struct ImportSheet: View {
 
     private func choose() {
         let panel = NSOpenPanel()
-        panel.message = "Choose an OpenSSH private key (not the .pub file)"
+        panel.message = String(localized: "Choose an OpenSSH private key (not the .pub file)")
         panel.showsHiddenFiles = true
         panel.directoryURL = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".ssh")
         panel.canChooseDirectories = false
@@ -193,10 +193,10 @@ struct ExportSheet: View {
             SheetButtons(action: "Export…", enabled: valid) {
                 let panel = NSSavePanel()
                 panel.nameFieldStringValue = key.name.replacingOccurrences(of: "/", with: "-") + "_key"
-                panel.message = "The file must not exist yet."
+                panel.message = String(localized: "The file must not exist yet.")
                 guard panel.runModal() == .OK, let url = panel.url else { return }
                 if FileManager.default.fileExists(atPath: url.path) {
-                    model.actionError = "\(url.lastPathComponent) already exists. Choose a new file name; sshvault never overwrites a file."
+                    model.actionError = String(localized: "\(url.lastPathComponent) already exists. Choose a new file name; sshvault never overwrites a file.")
                     return
                 }
                 let pass = encrypt ? passphrase : ""

@@ -51,6 +51,8 @@ vtool -set-build-version macos 14.0 "$(xcrun --show-sdk-version)" -replace \
 mkdir -p "$OUT/Contents/Resources" "$OUT/$HELPER_APP/Contents/Resources"
 /bin/cp -f "$REPO/app/icon/AppIcon.icns" "$OUT/Contents/Resources/AppIcon.icns"
 /bin/cp -f "$REPO/app/icon/AppIcon.icns" "$OUT/$HELPER_APP/Contents/Resources/AppIcon.icns"
+# Translations of the app's texts (app/l10n, checked by app/l10n/check.sh).
+/bin/cp -Rf "$REPO"/app/l10n/*.lproj "$OUT/Contents/Resources/"
 mkdir -p "$OUT/$HELPER_APP/Contents/MacOS"
 /bin/cp -f "$REPO/bin/sshvault-se" "$OUT/$HELPER_APP/Contents/MacOS/sshvault-se"
 # CFBundleName is what the Touch ID dialog shows; LSUIElement keeps it out of the Dock.
@@ -86,25 +88,9 @@ cat > "$OUT/Contents/Info.plist" <<EOF
   <key>CFBundleShortVersionString</key><string>${VERSION:-0.0.0}</string>
   <key>CFBundleVersion</key><string>${VERSION:-0.0.0}</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>de</string></array>
   <key>NSHumanReadableCopyright</key><string>MIT License</string>
-</dict>
-</plist>
-EOF
-
-# Spike: a LaunchAgent inside the bundle for SMAppService.agent(plistName:). It only prints
-# the version, so registering it has no effect beyond the log line.
-mkdir -p "$OUT/Contents/Library/LaunchAgents"
-cat > "$OUT/Contents/Library/LaunchAgents/$BUNDLE_ID.spike.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>$BUNDLE_ID.spike</string>
-  <key>BundleProgram</key><string>Contents/Helpers/sshvault</string>
-  <key>ProgramArguments</key><array><string>sshvault</string><string>version</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>StandardOutPath</key><string>/private/tmp/sshvault-spike-agent.log</string>
-  <key>StandardErrorPath</key><string>/private/tmp/sshvault-spike-agent.log</string>
 </dict>
 </plist>
 EOF

@@ -4,7 +4,7 @@ Custom SSH agent for macOS (Apple Silicon): keys encrypted in iCloud Drive, appr
 
 **Architecture, cryptography, threat model and milestones are in [DESIGN.md](DESIGN.md). Read it before every change; record deviations from the design there.** Usage, installation and migration: [README.md](README.md).
 
-**Project language is English: code, comments, CLI output, Touch ID dialog texts, docs and commit messages.**
+**Project language is English: code, comments, CLI output, logs, docs and commit messages.** What macOS shows on sshvault's behalf follows the system language (English and German so far): Touch ID reasons and notifications from `internal/i18n` (a test checks that every translation keeps its placeholders), the app's texts from `app/l10n/<lang>.lproj/Localizable.strings` (keys are the English texts, `app/l10n/check.sh` in `make test` finds missing and stale ones). A new user-visible text needs its translation.
 
 ## Layout
 

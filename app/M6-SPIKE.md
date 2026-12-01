@@ -28,6 +28,9 @@ Questions from DESIGN.md, "Open questions for M6". Bundle ID `me.raddatz.sshvaul
 
 ## How to run
 
+The spike area and the `--spike` checks were removed from the app in M6.2; they are in git history up to commit 2b2864c.
+
+
 ```bash
 app/build.sh                                   # sign with "Apple Development"
 PROFILE=~/Downloads/sshvault_Development.provisionprofile app/build.sh

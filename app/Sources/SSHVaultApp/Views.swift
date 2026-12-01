@@ -87,7 +87,7 @@ struct KeysView: View {
             Text("It is removed on all Macs. Services that only know this key will no longer accept you. This cannot be undone; export the key first if you may need it.")
         }
         .navigationTitle("Keys")
-        .navigationSubtitle("\(model.keys.count) in the vault")
+        .navigationSubtitle(String(localized: "\(model.keys.count) in the vault"))
     }
 
     @ViewBuilder
@@ -114,7 +114,7 @@ struct KeyDetail: View {
                 if !key.comment.isEmpty && key.comment != key.name { LabeledContent("Comment", value: key.comment) }
             }
             Section {
-                LabeledContent("Hosts", value: key.hosts.isEmpty ? "any host" : key.hosts.joined(separator: ", "))
+                LabeledContent("Hosts", value: key.hosts.isEmpty ? String(localized: "any host") : key.hosts.joined(separator: ", "))
                 if let alias = key.alias { LabeledContent("Alias", value: alias) }
                 Button("Edit Hosts…") { sheet = .hosts(key) }
             } header: {
@@ -169,7 +169,7 @@ struct HostsView: View {
             }
             let anyKeys = model.keys.filter { $0.hosts.isEmpty }
             if !anyKeys.isEmpty {
-                Text("Offered to any host: " + anyKeys.map(\.name).joined(separator: ", "))
+                Text("Offered to any host: \(anyKeys.map(\.name).joined(separator: ", "))")
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
@@ -232,7 +232,7 @@ struct ActivityView: View {
         Table(filtered) {
             TableColumn("Time") { Text(formatTime($0.line.time)) }.width(min: 120, ideal: 140)
             TableColumn("Result") { entry in
-                Label(entry.line.result, systemImage: resultSymbol(entry.line.result))
+                Label(resultTitle(entry.line.result), systemImage: resultSymbol(entry.line.result))
                     .foregroundStyle(entry.line.result == "signed" ? Color.primary : Color.orange)
             }.width(min: 80, ideal: 110)
             TableColumn("Key") { Text($0.line.key) }
@@ -267,11 +267,11 @@ struct ActivityView: View {
 
 // MARK: - Settings
 
-private let durations: [(Int, String)] = [(0, "Ask every time"), (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"),
-                                         (300, "5 minutes"), (600, "10 minutes"), (900, "15 minutes")]
+private let durations: [(Int, LocalizedStringKey)] = [(0, "Ask every time"), (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"),
+                                                     (300, "5 minutes"), (600, "10 minutes"), (900, "15 minutes")]
 
 private struct DurationPicker: View {
-    let title: String
+    let title: LocalizedStringKey
     @Binding var seconds: Int
     var body: some View {
         Picker(title, selection: $seconds) {
@@ -344,10 +344,10 @@ struct SettingsView: View {
 }
 
 private struct RulesSection: View {
-    let title: String
+    let title: LocalizedStringKey
     let placeholder: String
     @Binding var rules: [Settings.Rule]
-    let footer: String
+    let footer: LocalizedStringKey
 
     var body: some View {
         Section {
@@ -422,34 +422,34 @@ extension AgentLink {
 
     var title: String {
         switch self {
-        case .connecting: return "Connecting…"
-        case .notRunning: return "Agent not running"
-        case .running(let s) where s.safeMode: return "Safe mode"
-        case .running(let s): return s.unlocked ? "Unlocked" : "Locked"
+        case .connecting: return String(localized: "Connecting…")
+        case .notRunning: return String(localized: "Agent not running")
+        case .running(let s) where s.safeMode: return String(localized: "Safe mode")
+        case .running(let s): return s.unlocked ? String(localized: "Unlocked") : String(localized: "Locked")
         }
     }
 
     /// One short line under the title.
     var subtitle: String {
         switch self {
-        case .connecting: return "Looking for the agent"
-        case .notRunning: return "Nothing gets signed"
-        case .running(let s) where s.safeMode: return "Asks for every signature"
+        case .connecting: return String(localized: "Looking for the agent")
+        case .notRunning: return String(localized: "Nothing gets signed")
+        case .running(let s) where s.safeMode: return String(localized: "Asks for every signature")
         case .running(let s) where s.approvals > 0:
-            return s.approvals == 1 ? "1 active approval" : "\(s.approvals) active approvals"
-        case .running(let s): return s.unlocked ? "Until the screen locks" : "Asks for Touch ID"
+            return s.approvals == 1 ? String(localized: "1 active approval") : String(localized: "\(s.approvals) active approvals")
+        case .running(let s): return s.unlocked ? String(localized: "Until the screen locks") : String(localized: "Asks for Touch ID")
         }
     }
 
     var detail: String {
         switch self {
-        case .connecting: return "Connecting to the agent"
-        case .notRunning: return "Start it with 'brew services start sshvault' (an agent older than v0.2 is not shown here)"
+        case .connecting: return String(localized: "Connecting to the agent")
+        case .notRunning: return String(localized: "The sshvault agent is not running, so SSH does not use sshvault keys.")
         case .running(let s):
-            var parts = ["Agent \(s.version), pid \(s.pid)"]
-            if s.safeMode { parts.append("lock watcher not running: nothing is remembered") }
-            parts.append(s.unlocked ? "vault key in memory" : "vault key not in memory")
-            if s.approvals > 0 { parts.append("\(s.approvals) active approvals") }
+            var parts = [String(localized: "Agent \(s.version), pid \(s.pid)")]
+            if s.safeMode { parts.append(String(localized: "lock watcher not running: nothing is remembered")) }
+            parts.append(s.unlocked ? String(localized: "vault key in memory") : String(localized: "vault key not in memory"))
+            if s.approvals > 0 { parts.append(String(localized: "\(s.approvals) active approvals")) }
             return parts.joined(separator: " · ")
         }
     }
@@ -472,9 +472,19 @@ func shortType(_ type: String) -> String {
 }
 
 func hostsText(_ key: Key) -> String {
-    var s = key.hosts.isEmpty ? "any host" : key.hosts.joined(separator: ", ")
-    if let alias = key.alias { s += " (alias \(alias))" }
-    return s
+    let hosts = key.hosts.isEmpty ? String(localized: "any host") : key.hosts.joined(separator: ", ")
+    guard let alias = key.alias else { return hosts }
+    return String(localized: "\(hosts) (alias \(alias))")
+}
+
+func resultTitle(_ result: String) -> String {
+    switch result {
+    case "signed": return String(localized: "signed")
+    case "denied": return String(localized: "denied")
+    case "exported": return String(localized: "exported")
+    case "exported-unencrypted": return String(localized: "exported unencrypted")
+    default: return result
+    }
 }
 
 func hostText(_ l: LogLine) -> String {

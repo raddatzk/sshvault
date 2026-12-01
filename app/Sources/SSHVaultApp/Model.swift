@@ -176,7 +176,7 @@ final class AppModel {
         var args = ["keygen", name, "--type", type]
         if !hosts.isEmpty { args += ["--hosts", hosts.joined(separator: ",")] }
         if !alias.isEmpty { args += ["--alias", alias] }
-        guard let out = await change("Generating \(name)…", args) else { return nil }
+        guard let out = await change(String(localized: "Generating \(name)…"), args) else { return nil }
         return String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -190,7 +190,7 @@ final class AppModel {
         if !hosts.isEmpty { args += ["--hosts", hosts.joined(separator: ",")] }
         if !alias.isEmpty { args += ["--alias", alias] }
         args.append(path)
-        busy = "Importing…"
+        busy = String(localized: "Importing…")
         defer { busy = nil }
         do {
             _ = try await Self.run(args, stdin: passphrase.map { Data(($0 + "\n").utf8) } ?? Data())
@@ -205,18 +205,18 @@ final class AppModel {
     }
 
     func export(name: String, to path: String, passphrase: String) async -> Bool {
-        await change("Exporting \(name)…", ["export", name, "--out", path, "--passphrase-stdin"],
+        await change(String(localized: "Exporting \(name)…"), ["export", name, "--out", path, "--passphrase-stdin"],
                      stdin: Data((passphrase + "\n").utf8)) != nil
     }
 
     func remove(name: String) async {
-        await change("Removing \(name)…", ["rm", name])
+        await change(String(localized: "Removing \(name)…"), ["rm", name])
     }
 
     func setHosts(name: String, hosts: [String], alias: String) async -> Bool {
         var args = ["hosts", name, "--hosts", hosts.joined(separator: ",")]
         args += alias.isEmpty ? ["--no-alias"] : ["--alias", alias]
-        return await change("Saving hosts of \(name)…", args) != nil
+        return await change(String(localized: "Saving hosts of \(name)…"), args) != nil
     }
 
     func loadSettings() async -> Settings? {
@@ -228,7 +228,7 @@ final class AppModel {
         let enc = JSONEncoder()
         enc.keyEncodingStrategy = .convertToSnakeCase
         guard let data = try? enc.encode(settings) else { return false }
-        return await change("Saving settings…", ["config", "--set-json"], stdin: data) != nil
+        return await change(String(localized: "Saving settings…"), ["config", "--set-json"], stdin: data) != nil
     }
 
     /// Drops approvals and the vault key in the agent (like a screen lock).

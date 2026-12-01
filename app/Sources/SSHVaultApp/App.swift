@@ -9,13 +9,6 @@ struct SSHVaultApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = AppModel()
 
-    init() {
-        // Headless spike checks for the terminal: sshvault.app/Contents/MacOS/sshvault --spike NAME
-        if let i = CommandLine.arguments.firstIndex(of: "--spike"), i + 1 < CommandLine.arguments.count {
-            runSpikeHeadless(CommandLine.arguments[i + 1])
-        }
-    }
-
     var body: some Scene {
         WindowGroup("sshvault", id: "main") {
             ContentView()
@@ -55,8 +48,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
 enum Area: String, CaseIterable, Identifiable {
     case keys = "Keys", hosts = "Hosts", devices = "Devices", recovery = "Recovery"
-    case activity = "Activity", settings = "Settings", spike = "Spike (M6.0)"
+    case activity = "Activity", settings = "Settings"
     var id: String { rawValue }
+    /// Literal keys, so that the compiler extracts them for the translations.
+    var title: LocalizedStringKey {
+        switch self {
+        case .keys: return "Keys"
+        case .hosts: return "Hosts"
+        case .devices: return "Devices"
+        case .recovery: return "Recovery"
+        case .activity: return "Activity"
+        case .settings: return "Settings"
+        }
+    }
     var symbol: String {
         switch self {
         case .keys: return "key"
@@ -65,7 +69,6 @@ enum Area: String, CaseIterable, Identifiable {
         case .recovery: return "lifepreserver"
         case .activity: return "list.bullet.rectangle"
         case .settings: return "gearshape"
-        case .spike: return "testtube.2"
         }
     }
 }
@@ -76,7 +79,7 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView {
             List(Area.allCases, selection: Bindable(model).area) { area in
-                Label(area.rawValue, systemImage: area.symbol).tag(area)
+                Label(area.title, systemImage: area.symbol).tag(area)
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200)
             .safeAreaInset(edge: .bottom, spacing: 0) { AgentStatusFooter() }
@@ -87,10 +90,9 @@ struct ContentView: View {
                 case .hosts: HostsView()
                 case .activity: ActivityView()
                 case .settings: SettingsView()
-                case .spike: SpikeView()
                 case .some(let area):
-                    ContentUnavailableView(area.rawValue, systemImage: area.symbol,
-                                           description: Text("Comes with M6.3"))
+                    ContentUnavailableView(area.title, systemImage: area.symbol,
+                                           description: Text("Comes in a later version."))
                 }
             }
             .overlay(alignment: .bottom) {

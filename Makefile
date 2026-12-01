@@ -19,6 +19,7 @@ test:
 	go vet ./...
 	go test ./...
 	swift test --package-path se
+	app/l10n/check.sh
 
 # With the real Secure Enclave (policy none, no dialog).
 test-hw: build
