@@ -24,7 +24,7 @@ Questions from DESIGN.md, "Open questions for M6". Bundle ID `me.raddatz.sshvaul
 
 ## Still needed from the account holder
 
-- "Developer ID Application" certificate (the downloaded `mac_installer.cer` is "3rd Party Mac Developer Installer", for App Store packages – not the right type) and `xcrun notarytool store-credentials sshvault-notary` → notarization, cask.
+- `xcrun notarytool store-credentials sshvault-notary` (app-specific password) → notarization, cask.
 
 ## How to run
 
