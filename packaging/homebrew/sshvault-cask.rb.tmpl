@@ -1,0 +1,44 @@
+# Homebrew cask for sshvault.app. Generated from packaging/homebrew/sshvault-cask.rb.tmpl by
+# scripts/release-app.sh; it goes to Casks/sshvault.rb in the tap (github.com/raddatzk/homebrew-tap).
+# Install: brew install --cask raddatzk/tap/sshvault
+cask "sshvault" do
+  version "{{VERSION}}"
+  sha256 "{{SHA256}}"
+
+  url "{{HOMEPAGE}}/releases/download/v#{version}/sshvault-#{version}.zip"
+  name "sshvault"
+  desc "SSH agent with an encrypted iCloud Drive vault and Touch ID approval"
+  homepage "{{HOMEPAGE}}"
+
+  depends_on arch: :arm64
+  depends_on macos: ">= :sonoma"
+  conflicts_with formula: "sshvault"
+
+  app "sshvault.app"
+  # The CLI from inside the app; it finds its helper next to its real path.
+  binary "#{appdir}/sshvault.app/Contents/Helpers/sshvault"
+
+  uninstall launchctl: "me.raddatz.sshvault.agent",
+            quit:      "me.raddatz.sshvault"
+
+  # ~/Library/Application Support/sshvault is kept on purpose: it holds this Mac's device key and
+  # its binding to the vault. Delete it yourself only if this Mac should leave the vault.
+  zap trash: [
+    "~/.ssh/sshvault",
+    "~/.ssh/sshvault.sock",
+    "~/Library/Logs/sshvault",
+  ]
+
+  caveats <<~EOS
+    Set up this Mac in Terminal (Touch ID dialogs will appear):
+      sshvault init                 # first Mac: new vault in iCloud Drive
+      sshvault pair                 # or: join an existing vault from another Mac
+      sshvault recover              # or: join with the recovery passphrase
+
+    Then open sshvault and turn on Settings → Agent → "Run the agent at login",
+    and add at the very top of ~/.ssh/config:
+      Include ~/.ssh/sshvault/config
+
+    Coming from the formula? Stop its agent first: brew services stop sshvault
+  EOS
+end
