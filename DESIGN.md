@@ -176,8 +176,9 @@ sshvault.app/Contents/
 ```
 
 - **Agent stays in Go** (protocol, vault, approval); the app is UI only.
-- **Control socket** `control.sock` (0600) between app and agent, JSON lines: `status`, `events` (subscribe), `lock`, `reload-config`. Peer check: same UID plus code signing requirement of the app. It can never unlock, sign or export; "lock" only ever makes things safer.
-- **Data for the window** comes from the bundled CLI with machine-readable output (`--json` for `list`, `status`, `hosts`, `pubkey`, and the signing log), live agent state from the control socket.
+- **Control socket** `control.sock` (0600) between app and agent, JSON lines: `status`, `events` (subscribe; first the current state, then state changes and every `sign.log` line), `lock`, `reload-config`. Peer check: same UID (M6.1). It can never unlock, sign or export; "lock" only ever makes things safer, and everything it shows is readable by the user anyway (`sign.log`). **Deviation:** the code signing check of the peer moves to M6.4 together with the helper's caller check; for these commands the UID check is sufficient. `sshvault lock` uses the same socket, so the app offers nothing the CLI cannot do.
+- **Approvals during a dialog (M6.1):** the approver serializes dialogs with its own lock and holds its state lock only briefly, so status queries never wait for Touch ID. A screen lock (or safe mode) during an open dialog advances an epoch; the approval from that dialog is then not remembered.
+- **Data for the window** comes from the bundled CLI with machine-readable output (`list --json`, `status --json` including the agent state, `log --json` for the signing log; `hosts` and `pubkey` are covered by `list`), live agent state from the control socket. The JSON field names are pinned by tests.
 - **Changes in the UI** run the bundled CLI (same code paths, same Touch ID dialogs, same logs, same checks); interactive steps (passphrases, confirmations, pairing codes) get a non-interactive mode the app drives, without passing secrets through arguments or the environment.
 
 ### Build, signing, release
@@ -191,8 +192,8 @@ sshvault.app/Contents/
 | Step | Content | Done when |
 |---|---|---|
 | M6.0 Spike | Developer ID signing without Xcode; keychain item with access group for app and helper; helper checks its caller; Touch ID dialog shows the app name; `UNUserNotificationCenter`; `SMAppService`; notarization with CLT only | All questions below answered, or a decision on what changes. **Done** (1 Dec 2026): everything works with the Command Line Tools; `sshvault-se` becomes a nested helper app. Results: [app/M6-SPIKE.md](app/M6-SPIKE.md). |
-| M6.1 Interfaces | control socket (`status`, `events`, `lock`, `reload-config`, peer checks); CLI `--json` output; non-interactive mode for prompts | App prototype reads all data and live state |
-| M6.2 App shell | main window with Keys, Hosts, Activity, Settings (read and edit); menu bar extra with state and "Lock now" | Keys and hosts managed without terminal |
+| M6.1 Interfaces | control socket (`status`, `events`, `lock`, `reload-config`, UID check); CLI `--json` output, `sshvault log` and `sshvault lock`; `sshvault-se` as nested helper app | App prototype reads all data and live state. **Done** (1 Dec 2026): Keys and Activity from the CLI, live state and new log lines from the events stream, "Lock now" in window and menu bar. The non-interactive mode for prompts moves to M6.2, where the first UI flow needs it (import with passphrase). |
+| M6.2 App shell | main window with Keys, Hosts, Activity, Settings (read and edit); non-interactive mode for prompts (passphrases over a pipe, never argv or environment); app icon | Keys and hosts managed without terminal |
 | M6.3 Devices and recovery | pairing (both sides), device removal, recovery setup, rotation, rebind | All CLI flows also in the UI |
 | M6.4 Hardening | device key into the keychain (with migration), helper caller check, threat model update, review by a separate agent | Review findings fixed |
 | M6.5 Cask | release script, notarization, cask in the tap, migration from the formula | `brew install --cask raddatzk/tap/sshvault` on a fresh Mac |

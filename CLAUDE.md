@@ -10,9 +10,11 @@ Custom SSH agent for macOS (Apple Silicon): keys encrypted in iCloud Drive, appr
 
 - `se/` – Swift helper `sshvault-se` (Secure Enclave, Touch ID). Swift package, macOS only.
 - `cmd/sshvault/commands.go` – help texts of all commands (summary, details, examples); options come from each command's FlagSet (`newFlags(name)`, `parse`, `noArgs`). A new command needs an entry there, `help_test.go` enforces it and checks that `--help` never touches the vault.
-- `cmd/sshvault/` – CLI: `init`, `keygen`, `import`, `pubkey`, `export`, `hosts`, `ssh-config`, `list`, `rm`, `verify`, `agent`, `status`, `pair [approve]`, `rebind`, `recovery setup`, `recover`, `device rm`, `rotate`. Paths can be redirected via `SSHVAULT_HOME` (local) and `SSHVAULT_VAULT` (vault), the device name via `SSHVAULT_DEVICE_NAME`.
+- `cmd/sshvault/` – CLI: `init`, `keygen`, `import`, `pubkey`, `export`, `hosts`, `ssh-config`, `list`, `rm`, `verify`, `agent`, `status`, `log`, `lock`, `pair [approve]`, `rebind`, `recovery setup`, `recover`, `device rm`, `rotate`. Paths can be redirected via `SSHVAULT_HOME` (local) and `SSHVAULT_VAULT` (vault), the device name via `SSHVAULT_DEVICE_NAME`.
 - `internal/agent/` – agent protocol (List/Sign only), one session per connection. Interfaces `Keys` (lookup without unlocking, signer only after the approval) and `Approver`.
 - `internal/server/` – Unix socket, permissions, peer UID/PID.
+- `internal/control/` – control socket `control.sock` for the app (JSON lines: status, lock, reload-config, events) and its client. `--json` output of the CLI is pinned in `cmd/sshvault/json_test.go`.
+- `app/` – SwiftUI app `sshvault.app` (M6): `app/build.sh` assembles and signs the bundle (Go CLI in `Contents/Helpers`, `sshvault-se` as nested helper app), profiles from `app/profiles/` (not in git). Spike results: [app/M6-SPIKE.md](app/M6-SPIKE.md).
 - `internal/vault/` – vault: format, crypto, manifest with HMAC, local state (binding, counter), OpenSSH import, `Keys` for the agent. `devices.go`: pairing (pairing code, fingerprint, Inspect/Bind), removing devices, rotation. `recovery.go`: recovery passphrase with Argon2id.
 - `internal/enclave/` – calls `sshvault-se` over stdin/stdout (the vault's `Enclave` interface).
 - `scripts/install.sh` – installs to `~/Library/Application Support/sshvault/bin`, symlinks `~/.local/bin/sshvault` and `~/.ssh/sshvault.sock`, LaunchAgent `sshvault.agent` (only when bound). Testable with a redirected `HOME` (keep it short, socket limit) and `SSHVAULT_INSTALL_NO_LAUNCHD=1`.

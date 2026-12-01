@@ -1,12 +1,13 @@
 import SwiftUI
 import UserNotifications
 
-// sshvault.app (DESIGN.md, M6). For now: the window structure from the mockup and the M6.0
-// spike checks. Real content for keys, hosts etc. follows in M6.2.
+// sshvault.app (DESIGN.md, M6). M6.1: reads keys, activity and the agent's live state through
+// the bundled CLI (--json) and the control socket. Editing follows in M6.2.
 
 @main
 struct SSHVaultApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var model = AppModel()
 
     init() {
         // Headless spike checks for the terminal: sshvault.app/Contents/MacOS/sshvault --spike NAME
@@ -19,9 +20,14 @@ struct SSHVaultApp: App {
         WindowGroup("sshvault", id: "main") {
             ContentView()
                 .frame(minWidth: 760, minHeight: 480)
+                .environment(model)
+                .task { model.start() }
         }
-        MenuBarExtra("sshvault", systemImage: "lock.shield") {
-            MenuContent()
+        MenuBarExtra {
+            MenuContent().environment(model)
+        } label: {
+            Image(systemName: model.agent.symbol)
+                .task { model.start() }
         }
     }
 }
@@ -57,7 +63,8 @@ enum Area: String, CaseIterable, Identifiable {
 }
 
 struct ContentView: View {
-    @State private var selection: Area? = .spike
+    @Environment(AppModel.self) private var model
+    @State private var selection: Area? = .keys
 
     var body: some View {
         NavigationSplitView {
@@ -66,27 +73,58 @@ struct ContentView: View {
             }
             .navigationSplitViewColumnWidth(min: 160, ideal: 180)
         } detail: {
-            switch selection {
-            case .spike, .none:
-                SpikeView()
-            case .some(let area):
-                ContentUnavailableView(area.rawValue, systemImage: area.symbol,
-                                       description: Text("Comes with M6.2"))
+            Group {
+                switch selection {
+                case .keys, .none: KeysView()
+                case .activity: ActivityView()
+                case .spike: SpikeView()
+                case .some(let area):
+                    ContentUnavailableView(area.rawValue, systemImage: area.symbol,
+                                           description: Text("Comes with M6.2"))
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .status) { AgentSummary() }
+                ToolbarItem {
+                    Button("Lock now", systemImage: "lock") { model.lockNow() }
+                        .disabled(model.agent.state == nil)
+                        .help("Drop approvals and the vault key, like a screen lock")
+                }
+                ToolbarItem {
+                    Button("Reload", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
+                        .keyboardShortcut("r")
+                }
             }
         }
     }
 }
 
 struct MenuContent: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Text("sshvault (M6.0 spike)")
+        Text(model.agent.title)
+        if let s = model.agent.state {
+            if s.approvals > 0 { Text("\(s.approvals) active approvals") }
+            if s.safeMode { Text("Lock watcher not running: nothing is remembered") }
+        }
+        let recent = model.log.prefix(3)
+        if !recent.isEmpty {
+            Divider()
+            Text("Recent")
+            ForEach(recent) { entry in
+                Text("\(entry.line.key) → \(hostText(entry.line).isEmpty ? "?" : hostText(entry.line))  \(formatTime(entry.line.time))")
+            }
+        }
         Divider()
+        Button("Lock now") { model.lockNow() }
+            .disabled(model.agent.state == nil)
         Button("Open sshvault…") {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         }
+        Divider()
         Button("Quit") { NSApp.terminate(nil) }
     }
 }

@@ -168,8 +168,9 @@ sshvault hosts prod                                           # show
 
 | What | Where |
 |---|---|
-| Vault, binding, devices, recovery | `sshvault status` |
-| Every signature, export and refusal | `~/Library/Application Support/sshvault/sign.log` (JSON lines) |
+| Vault, binding, devices, recovery, agent state | `sshvault status` |
+| Every signature, export and refusal | `sshvault log` (from `~/Library/Application Support/sshvault/sign.log`, JSON lines) |
+| Lock now (drop approvals and vault key) | `sshvault lock` |
 | Agent output | `$(brew --prefix)/var/log/sshvault.log` (Homebrew) or `~/Library/Logs/sshvault/agent.log` (from source) |
 
 ### What sshvault refuses
@@ -226,20 +227,22 @@ The paired Mac then shows a vault fingerprint; confirm on the new Mac that it is
 | `sshvault keygen`, `import`, `pubkey`, `export`, `rm`, `list`, `verify` | manage keys (see [Managing keys](#managing-keys)) |
 | `sshvault hosts NAME …` | hosts and alias of a key |
 | `sshvault ssh-config` | regenerate `~/.ssh/sshvault/config` |
-| `sshvault status` | vault, binding, devices, recovery |
+| `sshvault status [--json]` | vault, binding, devices, recovery, agent state |
+| `sshvault log [-n N] [--json]` | signature log |
+| `sshvault lock` | drop approvals and the vault key in the running agent |
 | `sshvault device rm NAME\|ID` | remove another Mac |
 | `sshvault rotate` / `sshvault rebind` | new vault key / confirm it on other Macs |
-| `sshvault agent [--socket PATH] [-v]` | run the agent (normally via LaunchAgent or `brew services`) |
+| `sshvault agent [--socket PATH] [--control PATH] [-v]` | run the agent (normally via LaunchAgent or `brew services`) |
 | `sshvault version` | version |
 
-`sshvault help` lists all commands; `sshvault help COMMAND` (or `sshvault COMMAND --help`) shows a command's options and examples, and `sshvault help environment` the paths and environment variables. `--policy none` creates a device key without Touch ID and is meant for tests only.
+`sshvault help` lists all commands; `sshvault help COMMAND` (or `sshvault COMMAND --help`) shows a command's options and examples, and `sshvault help environment` the paths and environment variables. `list`, `status` and `log` take `--json` for scripts and the app. `--policy none` creates a device key without Touch ID and is meant for tests only.
 
 ## Files and locations
 
 | Path | Contents |
 |---|---|
 | `~/Library/Mobile Documents/com~apple~CloudDocs/sshvault/` | the vault (iCloud Drive): `manifest.json`, `keys/`, `pairing/` |
-| `~/Library/Application Support/sshvault/` | local: `device.key` (Secure Enclave blob), `device.json`, `state.json`, `config`, `sign.log`, `agent.sock`, `backups/`, `bin/` (from source) |
+| `~/Library/Application Support/sshvault/` | local: `device.key` (Secure Enclave blob), `device.json`, `state.json`, `config`, `sign.log`, `agent.sock`, `control.sock` (for the app and `sshvault lock`), `backups/`, `bin/` (from source) |
 | `~/.ssh/sshvault/config`, `~/.ssh/sshvault/*.pub` | generated ssh config and public keys |
 | `~/.ssh/sshvault.sock` | symlink to the agent socket |
 | `~/Library/LaunchAgents/sshvault.agent.plist` | LaunchAgent (from source) |
