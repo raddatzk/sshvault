@@ -51,6 +51,24 @@ cat > "$OUT/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
+# Spike: a LaunchAgent inside the bundle for SMAppService.agent(plistName:). It only prints
+# the version, so registering it has no effect beyond the log line.
+mkdir -p "$OUT/Contents/Library/LaunchAgents"
+cat > "$OUT/Contents/Library/LaunchAgents/$BUNDLE_ID.spike.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$BUNDLE_ID.spike</string>
+  <key>BundleProgram</key><string>Contents/Helpers/sshvault</string>
+  <key>ProgramArguments</key><array><string>sshvault</string><string>version</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>/private/tmp/sshvault-spike-agent.log</string>
+  <key>StandardErrorPath</key><string>/private/tmp/sshvault-spike-agent.log</string>
+</dict>
+</plist>
+EOF
+
 ENT=()
 if [[ -n "$PROFILE" ]]; then
   /bin/cp -f "$PROFILE" "$OUT/Contents/embedded.provisionprofile"

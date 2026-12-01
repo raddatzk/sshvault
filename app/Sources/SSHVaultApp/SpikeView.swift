@@ -141,8 +141,12 @@ func notify() async -> String {
     }
 }
 
-func loginStatus() -> String {
-    switch SMAppService.mainApp.status {
+let spikeAgent = SMAppService.agent(plistName: "\(bundleID).spike.plist")
+
+func loginStatus() -> String { describe(SMAppService.mainApp.status) }
+
+func describe(_ status: SMAppService.Status) -> String {
+    switch status {
     case .notRegistered: return "notRegistered"
     case .enabled: return "enabled"
     case .requiresApproval: return "requiresApproval (System Settings → Login Items)"
@@ -174,7 +178,21 @@ func runSpikeHeadless(_ name: String) -> Never {
         case "keychain": result = keychainCheck()
         case "caller": result = await runHelper(["caller", "--team", teamID])
         case "login-status": result = loginStatus()
-        default: result = "unknown spike check \(name) (identity, keychain, caller, login-status)"
+        case "login-register":
+            do { try SMAppService.mainApp.register(); result = "registered: \(loginStatus())" }
+            catch { result = "error: \(error)" }
+        case "login-unregister":
+            do { try await SMAppService.mainApp.unregister(); result = "unregistered: \(loginStatus())" }
+            catch { result = "error: \(error)" }
+        case "agent-status": result = describe(spikeAgent.status)
+        case "agent-register":
+            do { try spikeAgent.register(); result = "registered: \(describe(spikeAgent.status))" }
+            catch { result = "error: \(error) – status \(describe(spikeAgent.status))" }
+        case "agent-unregister":
+            do { try await spikeAgent.unregister(); result = "unregistered: \(describe(spikeAgent.status))" }
+            catch { result = "error: \(error)" }
+        default:
+            result = "unknown spike check \(name) (identity, keychain, caller, login-status, login-register, login-unregister, agent-status, agent-register, agent-unregister)"
         }
         sema.signal()
     }
