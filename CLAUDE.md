@@ -7,7 +7,9 @@ Eigener SSH-Agent für macOS (Apple Silicon): Schlüssel verschlüsselt in iClou
 ## Aufbau
 
 - `se/` – Swift-Helfer `sshvault-se` (Secure Enclave, Touch ID). Swift Package, nur macOS.
-- Go-Teil (Agent, Tresor, CLI) folgt ab M1 im Repo-Root (`cmd/`, `internal/`).
+- `cmd/sshvault/` – CLI, `sshvault agent` startet den Agent.
+- `internal/agent/` – Agent-Protokoll (nur List/Sign), eine Session pro Verbindung, Interfaces `Keys` und `Approver`.
+- `internal/server/` – Unix-Socket, Rechte, Peer-UID/-PID.
 
 ## Regeln
 
@@ -22,12 +24,13 @@ Eigener SSH-Agent für macOS (Apple Silicon): Schlüssel verschlüsselt in iClou
 ## Befehle
 
 ```bash
+go test ./...                              # Go-Tests, inkl. SSH-Login gegen x/crypto-Testserver
+go build -o bin/sshvault ./cmd/sshvault    # CLI bauen
 swift build -c release --package-path se   # Swift-Helfer bauen
 swift test --package-path se               # Tests (Swift Testing, laufen ohne Secure Enclave)
 se/scripts/m0-launchagent.sh               # M0: Helfer als LaunchAgent prüfen (install|run|log|uninstall)
 ```
 
 - Gebaut wird mit den Command Line Tools; die Xcode-Lizenz ist nicht akzeptiert, `DEVELOPER_DIR` also nicht auf Xcode.app setzen.
-- Go ist noch nicht installiert (nötig ab M1).
 - Tests und Skripte, die Touch ID auslösen (Policy `biometry`/`presence`), nur auf Wunsch laufen lassen; ohne Nutzer am Sensor nur `--policy none`.
-- M0-Ergebnisse (abgeschlossen): [se/M0.md](se/M0.md).
+- M0-Ergebnisse (abgeschlossen): [se/M0.md](se/M0.md). Der Swift-Helfer liegt auf Branch `m0-spike`.

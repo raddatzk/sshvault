@@ -4,3 +4,5 @@
 *.xcodeproj/
 .DS_Store
 /spike-out/
+/bin/
+/.idea/
