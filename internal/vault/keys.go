@@ -16,6 +16,9 @@ import (
 type Keys struct {
 	v      *Vault
 	reason string
+	// OnUnlock runs after each unlock with the verified vault (e.g. to regenerate the ssh
+	// config, so that changes from other Macs arrive). Optional.
+	OnUnlock func(*Unlocked)
 	// Warn receives problems with individual entries; the remaining keys stay available.
 	Warn func(error)
 	mu   sync.Mutex
@@ -51,7 +54,7 @@ func (k *Keys) List() ([]agent.Entry, error) {
 	}
 	out := make([]agent.Entry, len(infos))
 	for i, info := range infos {
-		out[i] = agent.Entry{ID: info.ID, PublicKey: info.PublicKey, Comment: info.Name}
+		out[i] = agent.Entry{ID: info.ID, PublicKey: info.PublicKey, Comment: info.Name, Hosts: info.Hosts}
 	}
 	return out, nil
 }
@@ -123,6 +126,9 @@ func (k *Keys) unlockLocked(reason string) error {
 		return err
 	}
 	k.u = u
+	if k.OnUnlock != nil {
+		k.OnUnlock(u)
+	}
 	return nil
 }
 

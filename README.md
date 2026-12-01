@@ -28,6 +28,28 @@ A key generated with `keygen` never exists as a file. Delete imported original f
 
 Later, for `authorized_keys` on a server, print a key's public part with `sshvault pubkey server`. It unlocks the vault (Touch ID) on purpose: the list readable without unlocking is unauthenticated, and a swapped public key in `authorized_keys` would let someone else in.
 
+## Hosts and second accounts
+
+Restrict keys to hosts, and use an alias for a second account on the same service:
+
+```bash
+sshvault keygen github      --hosts github.com
+sshvault keygen github-work --hosts github.com --alias github-work
+sshvault hosts prod '*.prod.example.com' db.example.com   # change later; --clear removes the restriction
+sshvault list                                            # shows the hosts per key
+```
+
+Then include the generated config once, at the very top of `~/.ssh/config`:
+
+```
+Include ~/.ssh/sshvault/config
+```
+
+- `git clone git@github.com:me/repo.git` uses `github`, `git clone git@github-work:company/repo.git` uses `github-work`.
+- The agent offers only the keys for the host you connect to (no "Too many authentication failures"), and a key restricted to `github.com` cannot sign for any other host.
+- The file is regenerated automatically (after `keygen`, `import`, `rm`, `hosts`, and whenever the agent unlocks, so hosts added on another Mac arrive too). `sshvault ssh-config` regenerates it by hand.
+- Hosts listed there use sshvault even if `Host *` still points to Secretive: you can switch over host by host.
+
 ## Exporting a private key
 
 For moving a key elsewhere (a Linux machine, CI, or leaving sshvault):
@@ -112,7 +134,9 @@ The old Mac then shows a vault fingerprint. You confirm it on the new Mac; only 
 
 Secretive keys live in the Secure Enclave and cannot be exported. So for each service, generate a new key with `sshvault keygen`, add it, and remove the Secretive key there later.
 
-Hosts that have not been switched over yet can keep using Secretive for the time being. Add dedicated `Host` blocks **before** `Host *`:
+Easiest path: give each new sshvault key its hosts (`--hosts`) and add `Include ~/.ssh/sshvault/config` at the top of `~/.ssh/config`. Those hosts then use sshvault, everything else keeps using Secretive through `Host *` until you switch that line too.
+
+Alternatively, hosts that have not been switched over yet can keep using Secretive explicitly. Add dedicated `Host` blocks **before** `Host *`:
 
 ```
 Host old-server

@@ -129,6 +129,24 @@ Via `golang.org/x/crypto/ssh/agent`, with a custom implementation of the `Extend
 - Approval duration in `~/Library/Application Support/sshvault/config`, deliberately local and not in iCloud. Default is 1 minute, upper limit 15 minutes. Rules per host (name pattern from known_hosts or `SHA256:` fingerprint) and per key; if both match, the shorter value applies. `notify yes|no` toggles the notifications. An error in the file prevents startup.
 - Locking: `sshvault-se watch` reports screen lock, screen saver, sleep, sleeping displays and user switching. The agent then discards all approvals and the vault key. If the watcher is not running, safe mode applies until it is restarted (every 5 s): no approvals in the cache, and the vault key is discarded after every signature. Forged lock notifications from a local process can only cause additional locking.
 
+## Hosts and aliases
+
+A key can be restricted to hosts and, for a second account on the same service, given an ssh_config alias. Both are stored in the vault entry (`hosts`, `alias`; optional fields, older entries keep their bytes), so they sync to every Mac and are covered by the manifest hash. Values from iCloud are validated on read with the same conservative character set as user input, because they end up in a generated ssh_config.
+
+```bash
+sshvault keygen github      --hosts github.com
+sshvault keygen github-work --hosts github.com --alias github-work
+sshvault hosts prod '*.prod.example.com' db.example.com
+```
+
+Three mechanisms use them:
+
+1. **Offering (agent).** OpenSSH sends `session-bind` before it asks for the key list (verified with a real OpenSSH client in `internal/server`). On a bound connection the agent offers only the keys whose hosts match the target, or the unrestricted keys if none match. Without session-bind (`ssh-add -L`, old clients) it lists all keys. This avoids "Too many authentication failures" without any `IdentityFile` lines.
+2. **Enforcement (agent).** A key with hosts signs only for a host that matches, checked against the host key from session-bind (names from known_hosts, or a `SHA256:` fingerprint pattern). Otherwise it is refused before any dialog, and without session-bind it is refused as well. Even an approved dialog cannot use the GitHub key on your server.
+3. **Selection (generated ssh config).** Like 1Password's SSH bookmarks, sshvault writes `~/.ssh/sshvault/config` plus one `.pub` file per key: an alias block (`Host github-work`, `HostName github.com`) for alias keys, and host blocks for the rest. Each block has `IdentityFile` (the `.pub`), `IdentitiesOnly yes` and `IdentityAgent`. Included at the top of `~/.ssh/config`, OpenSSH picks the right key, including the second account (`git@github-work:org/repo.git`). Hosts in the file use sshvault even if `Host *` still points to another agent, so you can switch over host by host. The file is regenerated after `keygen`, `import`, `rm`, `hosts` and whenever the agent unlocks (changes from other Macs). It is written only from the verified, unlocked vault, so a public key swapped in iCloud never becomes an `IdentityFile`. Fingerprint patterns cannot be expressed in ssh_config and stay agent-only.
+
+Limits: the alias only selects; enforcement comes from `hosts` and the dialog. Clients that do not read `~/.ssh/config` (some IDE-internal SSH clients) only get the agent's offering by host. Considered and dropped: reading the alias from the ssh process's command line (works, but heuristic; the generated config does the same with OpenSSH's own means).
+
 ## Threat Model
 
 The largest residual risk is a malicious process running as your own user. It can intercept an approval that you are expecting anyway, and show a dialog with text of its own choosing. This works through our helper or through its own CryptoKit code with `device.key`; the Secure Enclave does not check which process is asking. If you confirm such a dialog while unlocking, it has the **vault key and thus all keys**, permanently and offline (review M4). A single signature, by contrast, is harmless. Mitigation without an Apple Developer account is only partially possible (see "Review after M4"). Everything else can be contained well.

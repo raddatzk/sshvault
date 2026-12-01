@@ -30,12 +30,16 @@ const usageText = `sshvault – SSH agent with an iCloud vault
 
   sshvault init [--policy biometry|presence|none] [--replace]
       create the device key in the Secure Enclave (if needed) and a new vault
-  sshvault keygen NAME [--type ed25519|ecdsa] [--comment TEXT] [--pub FILE]
+  sshvault keygen NAME [--type ed25519|ecdsa] [--comment TEXT] [--pub FILE] [--hosts H,H] [--alias A]
       create a new key directly in the vault (never as a file); prints the public key
-  sshvault import PATH [--name NAME]
+  sshvault import PATH [--name NAME] [--hosts H,H] [--alias A]
       move an existing private OpenSSH key (ed25519, ECDSA, RSA) into the vault
   sshvault pubkey NAME
       print the verified public key (authorized_keys line); unlocks the vault
+  sshvault hosts NAME [HOST...] [--alias A] [--no-alias] [--clear]
+      show or set the hosts a key is restricted to; --alias for a second account (github-work)
+  sshvault ssh-config
+      regenerate ~/.ssh/sshvault/config (also done automatically); Include it in ~/.ssh/config
   sshvault export NAME --out FILE [--no-passphrase]
       write the private key in OpenSSH format to a new file; passphrase optional (your choice)
   sshvault list
@@ -85,22 +89,24 @@ func main() {
 		usage()
 	}
 	cmds := map[string]func([]string) error{
-		"init":     cmdInit,
-		"import":   cmdImport,
-		"keygen":   cmdKeygen,
-		"export":   cmdExport,
-		"pubkey":   cmdPubkey,
-		"list":     cmdList,
-		"rm":       cmdRemove,
-		"verify":   cmdVerify,
-		"agent":    cmdAgent,
-		"status":   cmdStatus,
-		"pair":     cmdPair,
-		"rebind":   cmdRebind,
-		"recovery": cmdRecovery,
-		"recover":  cmdRecover,
-		"device":   cmdDevice,
-		"rotate":   cmdRotate,
+		"init":       cmdInit,
+		"import":     cmdImport,
+		"keygen":     cmdKeygen,
+		"hosts":      cmdHosts,
+		"ssh-config": cmdSSHConfig,
+		"export":     cmdExport,
+		"pubkey":     cmdPubkey,
+		"list":       cmdList,
+		"rm":         cmdRemove,
+		"verify":     cmdVerify,
+		"agent":      cmdAgent,
+		"status":     cmdStatus,
+		"pair":       cmdPair,
+		"rebind":     cmdRebind,
+		"recovery":   cmdRecovery,
+		"recover":    cmdRecover,
+		"device":     cmdDevice,
+		"rotate":     cmdRotate,
 	}
 	run, ok := cmds[os.Args[1]]
 	if !ok {
@@ -165,6 +171,7 @@ func cmdInit(args []string) error {
 func cmdImport(args []string) error {
 	fs := flag.NewFlagSet("import", flag.ExitOnError)
 	name := fs.String("name", "", "name in the vault (default: the key's comment)")
+	hosts, alias := metaFlags(fs)
 	pos := parse(fs, args)
 	if len(pos) != 1 {
 		usage()
@@ -200,10 +207,11 @@ func cmdImport(args []string) error {
 		return err
 	}
 	defer u.Close()
-	info, err := u.Import(key, *name, comment)
+	info, err := u.ImportWithMeta(key, *name, comment, vault.Meta{Hosts: parseHosts(*hosts), Alias: *alias})
 	if err != nil {
 		return err
 	}
+	refreshSSHConfig(env, u)
 	fmt.Printf("imported: %s (%s %s)\n", info.Name, info.PublicKey.Type(), ssh.FingerprintSHA256(info.PublicKey))
 	fmt.Printf("The original file %s is unchanged; delete it once everything runs through sshvault.\n", path)
 	return nil
@@ -247,6 +255,9 @@ func cmdRemove(args []string) error {
 	}
 	defer u.Close()
 	info, err := u.Remove(pos[0])
+	if err == nil {
+		refreshSSHConfig(env, u)
+	}
 	if err != nil {
 		return err
 	}
@@ -322,6 +333,11 @@ func cmdAgent(args []string) error {
 
 	keys := vault.NewKeys(v, "unlock the vault for SSH")
 	keys.Warn = func(err error) { log.Warn("vault", "err", err) }
+	keys.OnUnlock = func(u *vault.Unlocked) {
+		if _, err := writeSSHConfig(env, u); err != nil {
+			log.Warn("ssh config not updated", "err", err)
+		}
+	}
 	defer keys.Lock()
 
 	userHome, _ := os.UserHomeDir()
@@ -334,6 +350,7 @@ func cmdAgent(args []string) error {
 	}
 	audit := &approve.Audit{Approver: approver, File: filepath.Join(env.home, "sign.log"), Notify: approve.NotifyMacOS, Log: log}
 	ag := agent.New(keys, approver, log)
+	ag.HostNames = func(k ssh.PublicKey) []string { return approve.HostNames(k, approver.KnownHosts...) }
 	ag.Audit = func(ev agent.Event) {
 		audit.Record(ev)
 		if approver.Degraded() {
@@ -379,9 +396,9 @@ func printInfos(infos []vault.Info) {
 		return
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tTYPE\tFINGERPRINT\tCOMMENT")
+	fmt.Fprintln(w, "NAME\tTYPE\tFINGERPRINT\tHOSTS\tCOMMENT")
 	for _, i := range infos {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", i.Name, i.PublicKey.Type(), ssh.FingerprintSHA256(i.PublicKey), i.Comment)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", i.Name, i.PublicKey.Type(), ssh.FingerprintSHA256(i.PublicKey), describeMeta(i), i.Comment)
 	}
 	w.Flush()
 }

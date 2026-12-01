@@ -9,12 +9,13 @@ Custom SSH agent for macOS (Apple Silicon): keys encrypted in iCloud Drive, appr
 ## Layout
 
 - `se/` – Swift helper `sshvault-se` (Secure Enclave, Touch ID). Swift package, macOS only.
-- `cmd/sshvault/` – CLI: `init`, `keygen`, `import`, `pubkey`, `export`, `list`, `rm`, `verify`, `agent`, `status`, `pair [approve]`, `rebind`, `recovery setup`, `recover`, `device rm`, `rotate`. Paths can be redirected via `SSHVAULT_HOME` (local) and `SSHVAULT_VAULT` (vault), the device name via `SSHVAULT_DEVICE_NAME`.
+- `cmd/sshvault/` – CLI: `init`, `keygen`, `import`, `pubkey`, `export`, `hosts`, `ssh-config`, `list`, `rm`, `verify`, `agent`, `status`, `pair [approve]`, `rebind`, `recovery setup`, `recover`, `device rm`, `rotate`. Paths can be redirected via `SSHVAULT_HOME` (local) and `SSHVAULT_VAULT` (vault), the device name via `SSHVAULT_DEVICE_NAME`.
 - `internal/agent/` – agent protocol (List/Sign only), one session per connection. Interfaces `Keys` (lookup without unlocking, signer only after the approval) and `Approver`.
 - `internal/server/` – Unix socket, permissions, peer UID/PID.
 - `internal/vault/` – vault: format, crypto, manifest with HMAC, local state (binding, counter), OpenSSH import, `Keys` for the agent. `devices.go`: pairing (pairing code, fingerprint, Inspect/Bind), removing devices, rotation. `recovery.go`: recovery passphrase with Argon2id.
 - `internal/enclave/` – calls `sshvault-se` over stdin/stdout (the vault's `Enclave` interface).
 - `scripts/install.sh` – installs to `~/Library/Application Support/sshvault/bin`, symlinks `~/.local/bin/sshvault` and `~/.ssh/sshvault.sock`, LaunchAgent `sshvault.agent` (only when bound). Testable with a redirected `HOME` (keep it short, socket limit) and `SSHVAULT_INSTALL_NO_LAUNCHD=1`.
+- `internal/sshconfig/` – generates `~/.ssh/sshvault/config` and `.pub` files from the hosts/aliases of verified entries (DESIGN.md, "Hosts and aliases"). Tests run the real `ssh -G` against it.
 - `internal/approve/` – approval: parent chain, host name from known_hosts, config (`approve-for` per host/key), cache, Touch ID, lock watcher, signature log and notifications.
 
 ## Rules
@@ -51,3 +52,4 @@ bin/sshvault init --policy none && bin/sshvault import KEYFILE && bin/sshvault a
 - Checks with `ssh-keygen -Y sign -f KEY.pub` only without the private file next to it: otherwise ssh-keygen signs by itself when the agent refuses.
 - Playing through several devices on one Mac: a separate `SSHVAULT_HOME` per device (its own Secure Enclave key) and a shared `SSHVAULT_VAULT`, all with `--policy none`. Without a terminal, confirmations and passphrases are read from stdin.
 - From M3 on, the agent only signs SSH logins: `ssh-keygen -Y sign` via the agent is always refused (intended). Every signature needs Touch ID; without a user at the sensor only refusals, lock events (post the notification `com.apple.screenIsLocked` yourself) and the watcher can be tested.
+- `ssh` takes the home directory from the user database, not `$HOME`: with a redirected `HOME`, pass `-F` and absolute `Include` paths in tests, or ssh reads the real `~/.ssh/config`.

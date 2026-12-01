@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"golang.org/x/crypto/ssh"
+
+	"sshvault/internal/vault"
 )
 
 // sshvault keygen NAME: create a new key in the vault. Only the public key goes to stdout
@@ -17,6 +19,7 @@ func cmdKeygen(args []string) error {
 	typ := fs.String("type", "ed25519", "key type: ed25519 or ecdsa (P-256)")
 	comment := fs.String("comment", "", "comment in the public key (default: NAME)")
 	pubFile := fs.String("pub", "", "also write the public key to this file")
+	hosts, alias := metaFlags(fs)
 	pos := parse(fs, args)
 	if len(pos) != 1 {
 		usage()
@@ -30,7 +33,7 @@ func cmdKeygen(args []string) error {
 			return fmt.Errorf("sshvault: %s already exists", *pubFile)
 		}
 	}
-	_, v, err := boundVault()
+	e, v, err := boundVault()
 	if err != nil {
 		return err
 	}
@@ -39,10 +42,11 @@ func cmdKeygen(args []string) error {
 		return err
 	}
 	defer u.Close()
-	info, err := u.Generate(*typ, name, *comment)
+	info, err := u.GenerateWithMeta(*typ, name, *comment, vault.Meta{Hosts: parseHosts(*hosts), Alias: *alias})
 	if err != nil {
 		return err
 	}
+	refreshSSHConfig(e, u)
 	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(info.PublicKey))) + " " + info.Comment
 	fmt.Println(line)
 	if *pubFile != "" {

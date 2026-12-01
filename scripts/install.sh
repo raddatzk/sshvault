@@ -85,7 +85,12 @@ install)
     install_launchagent
     cat <<EOF
 
-Done. To switch over, replace the IdentityAgent line under "Host *" in ~/.ssh/config with:
+Done. To use sshvault, add at the very top of ~/.ssh/config:
+
+    Include ~/.ssh/sshvault/config
+
+Hosts assigned to keys (sshvault keygen/import --hosts, sshvault hosts) then use sshvault.
+To use it for all other hosts too, set under "Host *":
 
     IdentityAgent ~/.ssh/sshvault.sock
 

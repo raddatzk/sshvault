@@ -16,14 +16,20 @@ type MemoryKeys struct {
 type memoryKey struct {
 	signer  ssh.Signer
 	comment string
+	hosts   []string
 }
 
 func NewMemoryKeys() *MemoryKeys { return &MemoryKeys{} }
 
 func (m *MemoryKeys) Add(signer ssh.Signer, comment string) {
+	m.AddEntry(signer, Entry{Comment: comment})
+}
+
+// AddEntry adds a key with entry metadata (comment, hosts).
+func (m *MemoryKeys) AddEntry(signer ssh.Signer, e Entry) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.keys = append(m.keys, memoryKey{signer, comment})
+	m.keys = append(m.keys, memoryKey{signer, e.Comment, e.Hosts})
 }
 
 func (m *MemoryKeys) List() ([]Entry, error) {
@@ -31,7 +37,7 @@ func (m *MemoryKeys) List() ([]Entry, error) {
 	defer m.mu.RUnlock()
 	out := make([]Entry, len(m.keys))
 	for i, k := range m.keys {
-		out[i] = Entry{PublicKey: k.signer.PublicKey(), Comment: k.comment}
+		out[i] = Entry{PublicKey: k.signer.PublicKey(), Comment: k.comment, Hosts: k.hosts}
 	}
 	return out, nil
 }
@@ -42,7 +48,7 @@ func (m *MemoryKeys) Lookup(pub ssh.PublicKey) (Entry, error) {
 	wanted := pub.Marshal()
 	for _, k := range m.keys {
 		if bytes.Equal(k.signer.PublicKey().Marshal(), wanted) {
-			return Entry{PublicKey: k.signer.PublicKey(), Comment: k.comment}, nil
+			return Entry{PublicKey: k.signer.PublicKey(), Comment: k.comment, Hosts: k.hosts}, nil
 		}
 	}
 	return Entry{}, ErrUnknownKey

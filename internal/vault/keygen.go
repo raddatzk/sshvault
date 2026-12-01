@@ -14,23 +14,25 @@ import (
 // deleted files linger on SSDs, in snapshots and in backups).
 // Types: ed25519 (default), ecdsa (P-256) for systems without ed25519.
 func (u *Unlocked) Generate(typ, name, comment string) (Info, error) {
-	var key crypto.PrivateKey
+	return u.GenerateWithMeta(typ, name, comment, Meta{})
+}
+
+// generateKey returns a new private key and a cleanup that overwrites it where Go allows.
+func generateKey(typ string) (crypto.PrivateKey, func(), error) {
 	switch typ {
 	case "", "ed25519":
 		_, k, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
-			return Info{}, err
+			return nil, nil, err
 		}
-		defer clear(k)
-		key = k
+		return k, func() { clear(k) }, nil
 	case "ecdsa":
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
-			return Info{}, err
+			return nil, nil, err
 		}
-		key = k
+		return k, func() {}, nil
 	default:
-		return Info{}, fmt.Errorf("sshvault: key type %q not supported (ed25519, ecdsa)", typ)
+		return nil, nil, fmt.Errorf("sshvault: key type %q not supported (ed25519, ecdsa)", typ)
 	}
-	return u.Import(key, name, comment)
 }

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 
 	"golang.org/x/crypto/ssh"
@@ -62,6 +63,9 @@ type Entry struct {
 	ID        string
 	PublicKey ssh.PublicKey
 	Comment   string
+	// Hosts restricts the key to these hosts (patterns or SHA256: host key fingerprints).
+	// Empty = any host.
+	Hosts []string
 }
 
 // Keys provides the keys. M1: in memory; from M2 on: from the vault.
@@ -85,6 +89,9 @@ type Agent struct {
 	Log      *slog.Logger
 	// Audit receives every signature request that reached approval, with its outcome. Optional.
 	Audit func(Event)
+	// HostNames maps a host key to its names (known_hosts). Optional; without it only
+	// SHA256: fingerprint patterns can match.
+	HostNames func(ssh.PublicKey) []string
 }
 
 func New(keys Keys, approver Approver, log *slog.Logger) *Agent {
@@ -111,6 +118,7 @@ func (s *session) List() ([]*sshagent.Key, error) {
 	if err != nil {
 		return nil, err
 	}
+	entries = s.offerFor(entries)
 	keys := make([]*sshagent.Key, 0, len(entries))
 	for _, e := range entries {
 		keys = append(keys, &sshagent.Key{
@@ -145,7 +153,14 @@ func (s *session) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.S
 		return nil, err
 	}
 	req := Request{Peer: s.peer, Comment: entry.Comment, Fingerprint: fp, HostKey: hostKey, User: user}
-	sig, err := s.approveAndSign(req, entry, data, flags)
+	var sig *ssh.Signature
+	if len(entry.Hosts) > 0 && (hostKey == nil || !HostMatches(entry.Hosts, s.hostNames(hostKey), ssh.FingerprintSHA256(hostKey))) {
+		// Key restricted to other hosts: refuse before any dialog.
+		err = fmt.Errorf("%w: “%s” is restricted to %s", ErrHostNotAllowed, entry.Comment, strings.Join(entry.Hosts, ", "))
+		s.log.Warn("sign refused", "key", fp, "comment", entry.Comment, "err", err)
+	} else {
+		sig, err = s.approveAndSign(req, entry, data, flags)
+	}
 	if s.agent.Audit != nil {
 		ev := Event{Request: req, Err: err}
 		if sig != nil {

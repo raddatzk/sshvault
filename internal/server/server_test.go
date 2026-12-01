@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -305,6 +306,9 @@ func sshTestServer(t *testing.T, authorized ssh.PublicKey) (string, ssh.PublicKe
 			}
 		},
 		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			offeredMu.Lock()
+			offered = append(offered, ssh.FingerprintSHA256(key))
+			offeredMu.Unlock()
 			if string(key.Marshal()) == string(authorized.Marshal()) {
 				return nil, nil
 			}
@@ -344,6 +348,52 @@ func sshTestServer(t *testing.T, authorized ssh.PublicKey) (string, ssh.PublicKe
 // TestOpenSSHClientThroughAgent: the real ssh client (with session-bind) logs in through
 // the agent socket. Proves that OpenSSH's session-bind and login data pass the checks
 // and that the target host reaches the approval.
+// offered records every public key a test server was asked about (all tests, in order).
+var (
+	offeredMu sync.Mutex
+	offered   []string
+)
+
+func offeredKeys() []string {
+	offeredMu.Lock()
+	defer offeredMu.Unlock()
+	return append([]string(nil), offered...)
+}
+
+// TestOpenSSHGetsOnlyKeysForTheHost: OpenSSH sends session-bind before it asks for the key
+// list, so the agent offers only the keys restricted to this host. The unrestricted decoy key
+// comes first in the vault but must never be shown to the server.
+func TestOpenSSHGetsOnlyKeysForTheHost(t *testing.T) {
+	sshPath, err := exec.LookPath("ssh")
+	if err != nil {
+		t.Skip("no ssh in PATH")
+	}
+	decoy, scoped := signer(t, false), signer(t, false)
+	addr, hostKey, logins := sshTestServer(t, scoped.PublicKey())
+	keys := agent.NewMemoryKeys()
+	keys.AddEntry(decoy, agent.Entry{Comment: "decoy"})
+	keys.AddEntry(scoped, agent.Entry{Comment: "scoped", Hosts: []string{ssh.FingerprintSHA256(hostKey)}})
+	srv := &Server{Agent: agent.New(keys, agent.AllowAll{}, quiet)}
+	sock := startAgent(t, srv)
+
+	before := len(offeredKeys())
+	host, port, _ := net.SplitHostPort(addr)
+	cmd := exec.Command(sshPath, "-F", "/dev/null", "-o", "IdentityAgent="+sock,
+		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+		"-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-p", port, "git@"+host, "true")
+	out, _ := cmd.CombinedOutput()
+	select {
+	case <-logins:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("no login; ssh says:\n%s", out)
+	}
+	for _, fp := range offeredKeys()[before:] {
+		if fp == ssh.FingerprintSHA256(decoy.PublicKey()) {
+			t.Fatal("the decoy key was offered: session-bind did not arrive before the key list")
+		}
+	}
+}
+
 func TestOpenSSHClientThroughAgent(t *testing.T) {
 	sshPath, err := exec.LookPath("ssh")
 	if err != nil {
