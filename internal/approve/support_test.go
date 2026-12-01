@@ -153,6 +153,20 @@ func TestDescribe(t *testing.T) {
 	if d.Program != "git" || d.App != "Visual Studio Code" {
 		t.Errorf("VS Code: Programm %q, App %q", d.Program, d.App)
 	}
+	// Review M4: Programme außerhalb der System- und Homebrew-Ordner mit Pfad zeigen, Apps
+	// außerhalb von /Applications ebenso; ein direkter Agent-Client (nicht ssh) wird benannt.
+	home, _ := os.UserHomeDir()
+	fakeGit := Proc{Name: "git", Path: home + "/x/git"}
+	fakeApp := Proc{Name: "iTerm2", Path: home + "/Evil/iTerm.app/Contents/MacOS/iTerm2"}
+	d = Describe([]Proc{ssh, fakeGit, zsh, fakeApp})
+	if d.Program != "~/x/git" || d.App != "~/Evil/iTerm.app" {
+		t.Errorf("verdächtige Pfade: Programm %q, App %q", d.Program, d.App)
+	}
+	python := Proc{Name: "python3", Path: "/usr/bin/python3"}
+	d = Describe([]Proc{python, git, zsh, iterm})
+	if d.Program != "python3" || d.ProgramPath != "/usr/bin/python3" {
+		t.Errorf("direkter Agent-Client: Programm %q", d.Program)
+	}
 	if Describe(nil).Program == "" {
 		t.Error("leere Kette braucht einen Namen")
 	}

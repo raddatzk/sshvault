@@ -3,6 +3,7 @@ package approve
 import (
 	"bytes"
 	"encoding/binary"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -75,20 +76,61 @@ func Describe(chain []Proc) Description {
 		if appPath := appBundle(p.Path); appPath != "" {
 			d.AppPath = appPath
 			d.App = strings.TrimSuffix(filepath.Base(appPath), ".app")
+			if !trustedApp(appPath) {
+				d.App = shortPath(appPath) // z. B. ~/Evil/iTerm.app statt „iTerm“
+			}
 			break
 		}
 	}
-	d.Program, d.ProgramPath = chain[0].Name, chain[0].Path
-	for _, p := range chain[1:] {
-		if strings.HasPrefix(p.Path, d.AppPath) && d.AppPath != "" {
-			break // bis zur App nur Shells: das Programm ist ssh selbst
+	prog := chain[0]
+	// Nur wenn ssh selbst fragt, zählt das Programm darüber (git, scp, …). Spricht ein anderes
+	// Programm den Agent direkt an, wird es selbst genannt.
+	if chain[0].Name == "ssh" {
+		for _, p := range chain[1:] {
+			if strings.HasPrefix(p.Path, d.AppPath) && d.AppPath != "" {
+				break // bis zur App nur Shells: das Programm ist ssh selbst
+			}
+			if !passThrough[p.Name] {
+				prog = p
+				break
+			}
 		}
-		if !passThrough[p.Name] {
-			d.Program, d.ProgramPath = p.Name, p.Path
-			break
-		}
+	}
+	d.Program, d.ProgramPath = prog.Name, prog.Path
+	if !trustedProgram(prog.Path) {
+		d.Program = shortPath(prog.Path) // z. B. ~/x/git statt „git“
 	}
 	return d
+}
+
+// Ordner, deren Programme nur root oder Homebrew schreiben: dort reicht der Name.
+var trustedProgramDirs = []string{
+	"/usr/bin/", "/bin/", "/usr/sbin/", "/sbin/", "/usr/libexec/",
+	"/opt/homebrew/", "/usr/local/bin/", "/usr/local/Cellar/",
+	"/Library/Developer/CommandLineTools/", "/Applications/Xcode.app/",
+}
+
+func trustedProgram(path string) bool {
+	for _, d := range trustedProgramDirs {
+		if strings.HasPrefix(path, d) {
+			return true
+		}
+	}
+	return false
+}
+
+func trustedApp(appPath string) bool {
+	return strings.HasPrefix(appPath, "/Applications/") || strings.HasPrefix(appPath, "/System/Applications/")
+}
+
+func shortPath(path string) string {
+	if path == "" {
+		return "unbekanntes Programm"
+	}
+	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(path, home+"/") {
+		return "~" + path[len(home):]
+	}
+	return path
 }
 
 // appBundle liefert das äußerste .app-Bundle, wenn path ein App-Programm ist (liegt in

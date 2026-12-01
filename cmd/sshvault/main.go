@@ -40,12 +40,24 @@ const usageText = `sshvault – SSH-Agent mit iCloud-Tresor
       Tresor entsperren und jeden Eintrag prüfen
   sshvault agent [--socket PATH] [-v]
       Agent starten
+  sshvault status
+      Tresor, Bindung, Geräte, Recovery anzeigen (ohne Entsperren)
+
+Geräte und Recovery:
+  sshvault pair [--policy P]            auf dem NEUEN Mac: Kopplung anfragen, Prüfcode zeigen
+  sshvault pair approve [ID]            auf einem GEKOPPELTEN Mac: Anfrage prüfen und freigeben
+  sshvault device rm NAME|ID            anderes Gerät austragen
+  sshvault recovery setup [--replace]   Recovery-Passphrase erzeugen und einrichten
+  sshvault recover [--policy P]         auf einem neuen Mac: mit Recovery-Passphrase einbinden
+  sshvault rotate                       neuen Vault Key erzeugen (nach Geräteverlust)
+  sshvault rebind                       nach einer Rotation auf einem anderen Mac: neu binden
 
 Umgebung:
   SSHVAULT_VAULT  Tresor-Ordner (Standard: iCloud Drive/sshvault)
   SSHVAULT_HOME   lokaler Ordner für Geräteschlüssel, Zustand und Socket
                   (Standard: ~/Library/Application Support/sshvault)
   SSHVAULT_SE     Pfad zum Helfer sshvault-se (Standard: neben sshvault)
+  SSHVAULT_DEVICE_NAME  Name dieses Macs beim Anlegen des Geräteschlüssels (Standard: Computername)
 
 Freigaben: ~/Library/Application Support/sshvault/config (Standard: approve-for 1m)
   approve-for 1m
@@ -66,12 +78,19 @@ func main() {
 		usage()
 	}
 	cmds := map[string]func([]string) error{
-		"init":   cmdInit,
-		"import": cmdImport,
-		"list":   cmdList,
-		"rm":     cmdRemove,
-		"verify": cmdVerify,
-		"agent":  cmdAgent,
+		"init":     cmdInit,
+		"import":   cmdImport,
+		"list":     cmdList,
+		"rm":       cmdRemove,
+		"verify":   cmdVerify,
+		"agent":    cmdAgent,
+		"status":   cmdStatus,
+		"pair":     cmdPair,
+		"rebind":   cmdRebind,
+		"recovery": cmdRecovery,
+		"recover":  cmdRecover,
+		"device":   cmdDevice,
+		"rotate":   cmdRotate,
 	}
 	run, ok := cmds[os.Args[1]]
 	if !ok {
@@ -124,16 +143,7 @@ func cmdInit(args []string) error {
 	if created {
 		fmt.Printf("Geräteschlüssel in der Secure Enclave erzeugt (%s, Policy %s)\n", dev.Name, *policy)
 	}
-	// Den öffentlichen Schlüssel aus der Secure Enclave selbst nehmen, nicht nur aus der
-	// .pub-Datei: Sonst würde der Vault Key für einen untergeschobenen Schlüssel verpackt.
-	sePub, err := env.helper.PublicKey()
-	if err != nil {
-		return err
-	}
-	if string(sePub) != string(dev.PublicKey) {
-		return fmt.Errorf("sshvault: %s.pub passt nicht zum Geräteschlüssel in der Secure Enclave", env.helper.KeyPath)
-	}
-	v := env.vault(dev)
+	v := env.vault(dev) // dev.PublicKey ist gegen die Secure Enclave geprüft (env.device)
 	if err := v.Init(*replace); err != nil {
 		return err
 	}

@@ -81,7 +81,7 @@ func (a *Approver) Describe(req agent.Request) Details {
 func (a *Approver) Approve(req agent.Request) error {
 	d := a.Describe(req)
 	ttl := a.Config.ApproveForRequest(d.HostNames, d.HostFP, req.Comment)
-	key := strings.Join([]string{req.Fingerprint, d.HostFP, d.Process.ProgramPath, d.Process.AppPath}, "\x00")
+	key := strings.Join([]string{req.Fingerprint, d.HostFP, req.User, d.Process.ProgramPath, d.Process.AppPath}, "\x00")
 
 	a.mu.Lock()
 	defer a.mu.Unlock()

@@ -7,10 +7,10 @@ Eigener SSH-Agent für macOS (Apple Silicon): Schlüssel verschlüsselt in iClou
 ## Aufbau
 
 - `se/` – Swift-Helfer `sshvault-se` (Secure Enclave, Touch ID). Swift Package, nur macOS.
-- `cmd/sshvault/` – CLI: `init`, `import`, `list`, `rm`, `verify`, `agent`. Pfade über `SSHVAULT_HOME` (lokal) und `SSHVAULT_VAULT` (Tresor) umbiegbar.
+- `cmd/sshvault/` – CLI: `init`, `import`, `list`, `rm`, `verify`, `agent`, `status`, `pair [approve]`, `rebind`, `recovery setup`, `recover`, `device rm`, `rotate`. Pfade über `SSHVAULT_HOME` (lokal) und `SSHVAULT_VAULT` (Tresor) umbiegbar, Gerätename über `SSHVAULT_DEVICE_NAME`.
 - `internal/agent/` – Agent-Protokoll (nur List/Sign), eine Session pro Verbindung. Interfaces `Keys` (Lookup ohne Entsperren, Signer erst nach der Freigabe) und `Approver`.
 - `internal/server/` – Unix-Socket, Rechte, Peer-UID/-PID.
-- `internal/vault/` – Tresor: Format, Krypto, Manifest mit HMAC, lokaler Zustand (Bindung, Zähler), OpenSSH-Import, `Keys` für den Agent.
+- `internal/vault/` – Tresor: Format, Krypto, Manifest mit HMAC, lokaler Zustand (Bindung, Zähler), OpenSSH-Import, `Keys` für den Agent. `devices.go`: Kopplung (Prüfcode, Fingerprint, Inspect/Bind), Geräte entfernen, Rotation. `recovery.go`: Recovery-Passphrase mit Argon2id.
 - `internal/enclave/` – Aufruf von `sshvault-se` über stdin/stdout (`Enclave`-Interface des Tresors).
 - `internal/approve/` – Freigabe: Elternkette, Hostname aus known_hosts, Config (`approve-for` pro Host/Schlüssel), Cache, Touch ID, Sperr-Watcher, Signatur-Log und Mitteilungen.
 
@@ -45,4 +45,5 @@ bin/sshvault init --policy none && bin/sshvault import KEYFILE && bin/sshvault a
 - M0-Ergebnisse (abgeschlossen): [se/M0.md](se/M0.md).
 - Shell-Fallen: `cp` ist ein Alias für `cp -i` (in Skripten `/bin/cp -f`); `rm` auf Variablen nur mit `"${VAR:?}"`.
 - Prüfungen mit `ssh-keygen -Y sign -f KEY.pub` nur ohne die private Datei daneben: sonst signiert ssh-keygen selbst, wenn der Agent ablehnt.
+- Mehrere Geräte auf einem Mac durchspielen: je Gerät eigenes `SSHVAULT_HOME` (eigener Secure-Enclave-Schlüssel) und gemeinsames `SSHVAULT_VAULT`, alle mit `--policy none`. Bestätigungen und Passphrasen kommen ohne Terminal von stdin.
 - Ab M3 signiert der Agent nur SSH-Anmeldungen: `ssh-keygen -Y sign` über den Agent wird immer abgelehnt (gewollt). Jede Signatur braucht Touch ID; ohne Nutzer am Sensor lassen sich nur Ablehnungen, Sperr-Ereignisse (Mitteilung `com.apple.screenIsLocked` selbst posten) und der Watcher prüfen.

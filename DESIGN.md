@@ -75,12 +75,23 @@ Was ohne Entsperren lesbar ist (Liste der öffentlichen Schlüssel), ist nicht a
 
 ### Kopplung in Variante B
 
-1. Neues Gerät: `sshvault pair request` erzeugt den Geräteschlüssel in der Secure Enclave und legt `pairing/<uuid>.json` mit öffentlichem Schlüssel, Gerätenamen und einem kurzen Prüfcode an.
-2. Altgerät: `sshvault pair approve <uuid>` zeigt Gerätename und Prüfcode. Du vergleichst den Code auf beiden Bildschirmen und bestätigst per Touch ID.
-3. Altgerät verpackt den Vault Key für das neue Gerät, trägt es ins Manifest ein und löscht die Anfrage.
-4. Kein Altgerät verfügbar: `sshvault recover` auf dem neuen Gerät mit der Recovery-Passphrase.
+1. Neues Gerät: `sshvault pair` erzeugt den Geräteschlüssel in der Secure Enclave und legt `pairing/<uuid>.json` an (ID, Geräte-ID, Name, öffentlicher Schlüssel, Zeit). Es zeigt einen **Prüfcode** über alle Felder der Anfrage: 12 Zeichen Crockford-Base32, 60 Bit, z. B. `WKAC-PQ4C-V3ZJ`. Danach wartet es bis zu 15 Minuten auf die Freigabe.
+2. Altgerät: `sshvault pair approve [ID]` zeigt Gerätename und denselben Prüfcode. Du vergleichst und bestätigst, dann folgt Touch ID. Gibt es mehrere Anfragen, braucht es die ID; ungültige oder abgelaufene Anfragen meldet es bzw. löscht es.
+3. Altgerät verpackt den Vault Key für das neue Gerät, trägt es ins Manifest ein, löscht die Anfrage und zeigt den **Tresor-Fingerprint**: 16 Zeichen, 80 Bit, z. B. `E4FK-3TVD-T3Q1-APT8`.
+4. Neues Gerät entsperrt ohne Bindung (`Inspect`), zeigt den Fingerprint und bindet sich erst, wenn du bestätigst, dass er übereinstimmt. Sonst könnte jemand mit iCloud-Zugriff nach der Freigabe einen eigenen Tresor für den öffentlichen Schlüssel des neuen Geräts unterschieben.
+5. Kein Altgerät verfügbar: `sshvault recover` auf dem neuen Gerät mit der Recovery-Passphrase. Die Passphrase authentisiert den Tresor, ein Fingerprint-Vergleich ist nicht nötig.
 
-**Gerät entfernen:** `sshvault device rm <name>` löscht den Eintrag im Manifest. Gegen ein gestohlenes Gerät, das den Vault Key schon kannte, hilft nur Rotation: neuen Vault Key erzeugen, alle Einträge neu verschlüsseln und für die verbliebenen Geräte neu verpacken. Die betroffenen SSH-Schlüssel selbst solltest du dann ebenfalls tauschen.
+Der Prüfcode muss nur während einer Kopplung halten (60 Bit). Der Fingerprint ist langlebig und wird angezeigt, deshalb 80 Bit: Offline nach einem passenden Vault Key zu suchen, ist dann nicht machbar.
+
+**Recovery-Passphrase:** sshvault erzeugt sie selbst, 30 Zeichen Crockford-Base32 (150 Bit) in Sechsergruppen. Beim Eintippen sind Groß- und Kleinschreibung, Leerzeichen und Bindestriche egal, O/0 und I/L/1 werden gleich behandelt. Argon2id läuft mit t=3 und 256 MiB; beim Lesen sind die Parameter nach oben begrenzt, damit ein manipuliertes Manifest kein `recover` lahmlegt. Abgelegt wird sie, wo du sie im Notfall findest: Papier, Apple Passwörter oder beides, aber nicht allein im selben iCloud-Konto wie der Tresor.
+
+**Gerät entfernen:** `sshvault device rm NAME|ID` (von einem anderen Gerät aus; das eigene geht nicht). Bei mehrdeutigen Namen nur per ID. Gegen ein gestohlenes Gerät, das den Vault Key schon kannte, hilft nur **Rotation** (`sshvault rotate`):
+- Neuer Vault Key, alle Einträge unter neuen IDs neu verschlüsselt, neu verpackt für die verbliebenen Geräte.
+- Vorher sichert sshvault den alten Stand lokal (`Application Support/sshvault/backups/`). Schreibt ein Mac mit älterer iCloud-Kopie das alte Manifest zurück, sind die Schlüssel so nicht verloren.
+- Es gibt immer eine **neue** Recovery-Passphrase. Die alte würde sonst zurückgespielte alte Manifeste mit dem kompromittierten Key öffnen.
+- Andere Geräte binden sich mit `sshvault rebind` neu, nach Vergleich des neuen Fingerprints. `rebind` akzeptiert nur denselben Tresor und keinen kleineren Zähler.
+- Bis ein Gerät neu gebunden ist, akzeptiert es noch Manifeste mit dem alten Key. Wer den alten Key hat, könnte ihm also einen gefälschten Stand unterschieben. Deshalb zeitnah auf allen Geräten `rebind` ausführen.
+- Die betroffenen SSH-Schlüssel selbst solltest du dann ebenfalls tauschen.
 
 ## Agent-Protokoll & Freigabe
 
@@ -119,7 +130,7 @@ Der Agent beherrscht nur zwei Nachrichten, Schlüssel auflisten und signieren; a
 
 ## Bedrohungsmodell
 
-Das größte Restrisiko ist ein bösartiger Prozess unter deinem eigenen Benutzer: Er kann keine Schlüssel stehlen, aber eine Freigabe abpassen, die du gerade ohnehin erwartest. Alles andere lässt sich gut eingrenzen.
+Das größte Restrisiko ist ein bösartiger Prozess unter deinem eigenen Benutzer. Er kann eine Freigabe abpassen, die du gerade ohnehin erwartest, und dabei einen Dialog mit selbst gewähltem Text zeigen. Das geht über unseren Helfer oder über eigenen CryptoKit-Code mit `device.key`; die Secure Enclave prüft nicht, welcher Prozess fragt. Bestätigst du so einen Dialog beim Entsperren, hat er den **Vault Key und damit alle Schlüssel**, dauerhaft und offline (Review M4). Eine einzelne Signatur ist dagegen harmlos. Abhilfe ohne Apple-Developer-Konto gibt es nur teilweise (siehe „Review nach M4“). Alles andere lässt sich gut eingrenzen.
 
 **Was geschützt wird:** private SSH-Schlüssel, der Vault Key, der Recovery Key und die Entscheidung, wer wann signieren darf.
 
@@ -135,7 +146,7 @@ Das größte Restrisiko ist ein bösartiger Prozess unter deinem eigenen Benutze
 
 | | Szenario | Gegenmaßnahme | Restrisiko |
 |---|---|---|---|
-| Spoofing | Fremder Prozess spricht den Socket an und lässt signieren | UID-Prüfung, Touch ID pro Nutzung, Programm und Zielhost im Dialog | Prozess unter deinem Benutzer passt einen erwarteten Dialog ab; der Cache verlängert dieses Fenster |
+| Spoofing | Fremder Prozess spricht den Socket an und lässt signieren | UID-Prüfung, Touch ID pro Nutzung, Programm und Zielhost im Dialog, Programme außerhalb von System- und Homebrew-Ordnern mit Pfad | Prozess unter deinem Benutzer passt einen erwarteten Dialog ab; der Cache verlängert dieses Fenster. Fängt er so das Entsperren ab, bekommt er den Vault Key. |
 | Tampering | Tresor-Dateien in iCloud werden verändert, vertauscht, gelöscht, durch ältere Versionen oder einen eigenen Tresor ersetzt | AEAD (AAD mit ID, Tresor, öffentlichem Schlüssel), Datei-Hashes, HMAC und Zähler im Manifest, lokale Bindung an Tresor-ID und Key-ID, kein Vertrauen beim ersten Kontakt | Löschen fällt auf, ist aber nicht verhinderbar. Ein Gerät, das die neuere Version nie gesehen hat, erkennt ein Zurückspielen nicht. |
 | Repudiation | Unklar, wann welcher Schlüssel für wen signiert hat | Mitteilung pro Signatur, lokales Log mit Zeit, Programm, Zielhost | Wer root ist, kann das Log ändern |
 | Information Disclosure | iCloud-Daten oder ein Backup gelangen in fremde Hände | Nur Chiffrat in iCloud; Vault Key nur über Secure Enclave oder Recovery Key | Schwache Recovery-Passphrase wäre angreifbar, daher Argon2id und eine lange Passphrase |
@@ -180,8 +191,8 @@ Sechs Meilensteine, jeder für sich lauffähig. M0 kommt zuerst, weil er die ris
 | M1 Agent-MVP | ServeAgent mit einem ed25519-Schlüssel im Speicher, UID-Prüfung, Socket-Rechte | `ssh-add -L` und `ssh -T git@github.com` funktionieren über IdentityAgent; Integrationstest gegen einen x/crypto/ssh-Testserver |
 | M2 Tresor | Dateiformat, Vault Key, AEAD, Manifest mit HMAC, Import aus OpenSSH inkl. Passphrase, CLI import/list/rm | Round-Trip-Tests; veränderte Einträge, vertauschte Dateien und alte Manifeste werden erkannt. **Erledigt**, inkl. `init`, `verify`, Agent aus dem Tresor und Review (siehe unten). |
 | M3 Freigabe | Touch ID pro Signatur, Peer-PID mit Elternkette, session-bind, Cache, Leeren bei Sperre, Mitteilungen, Log | Dialog nennt Programm und Zielhost; nach Bildschirmsperre wird erneut gefragt. **Erledigt** (1. Dez. 2026, mit Touch ID: ein Dialog, danach Cache, nach Sperre wieder Dialog; ssh und git gegen github.com). |
-| M4 Geräte & Recovery | pair request/approve, Prüfcode, Recovery mit Argon2id, Rotation des Vault Keys | Zweiter Mac koppelt sich; frisches Gerät kommt nur mit Recovery-Passphrase an die Schlüssel |
-| M5 Betrieb | LaunchAgent-Plist, Installationsskript, ssh/config-Schnipsel, Signatur, optional Homebrew-Tap. Aus M3: Der Socket-Pfad enthält ein Leerzeichen („Application Support“). Das stolpert in `GIT_SSH_COMMAND` und `-o IdentityAgent=…`, daher einen Symlink ohne Leerzeichen anbieten (z. B. `~/.ssh/sshvault.sock`). | Frischer Mac läuft nach Anleitung in unter 10 Minuten |
+| M4 Geräte & Recovery | pair request/approve, Prüfcode, Recovery mit Argon2id, Rotation des Vault Keys | Zweiter Mac koppelt sich; frisches Gerät kommt nur mit Recovery-Passphrase an die Schlüssel. **Umgesetzt**, durchgespielt mit vier Geräten auf einem Mac (eigene Secure-Enclave-Schlüssel); ein echter zweiter Mac steht aus. |
+| M5 Betrieb | LaunchAgent-Plist, Installationsskript, ssh/config-Schnipsel, Signatur, optional Homebrew-Tap. Aus dem Review nach M4 (Option 1): Der Agent entsperrt nur einmal nach jeder Sperre, mit eigenem, unverwechselbarem Entsperrdialog; ein Touch-ID-Dialog ohne eigenen Anlass ist dann ein Warnsignal. Aus M3: Der Socket-Pfad enthält ein Leerzeichen („Application Support“). Das stolpert in `GIT_SSH_COMMAND` und `-o IdentityAgent=…`, daher einen Symlink ohne Leerzeichen anbieten (z. B. `~/.ssh/sshvault.sock`). | Frischer Mac läuft nach Anleitung in unter 10 Minuten |
 
 ### Arbeitsweise mit Claude Code
 
@@ -206,6 +217,27 @@ Offen und eingeplant:
 - MAC über die kanonische JSON-Form: Das Format hängt am Verhalten von `encoding/json`. Bei einem Formatwechsel MAC über Rohbytes oder `ssh.Marshal` erwägen.
 - Zwei Geräte, die gleichzeitig ändern, können sich gegenseitig überschreiben (relevant ab M4).
 
+### Review nach M4
+
+Ein separater Agent ohne Kontext hat M3 und M4 geprüft (1. Dez. 2026). Behoben, jeweils mit Test:
+
+- **Rotation und Verlust (mittel).** Eine Rotation plus ein Schreibvorgang eines Macs mit älterer iCloud-Kopie konnte alle Schlüssel kosten. Jetzt gibt es vor jeder Rotation eine lokale Sicherung.
+- **Rotation und alte Recovery (mittel).** Die alte Passphrase öffnete zurückgespielte Manifeste mit dem alten Key. Jetzt gibt es bei jeder Rotation eine neue Passphrase.
+- **Geräteschlüssel aus der Datei (mittel).** `pair` und `recover` verglichen `device.key.pub` nicht mit der Secure Enclave. Jetzt prüft jeder Befehl das. Gegen Schadcode, der `device.key` selbst tauscht, hilft das nicht (siehe Hauptrisiko).
+- **Freigabe-Cache ohne Remote-Benutzer (niedrig).** Er unterschied nicht nach dem Benutzer auf dem Zielhost (`deploy@` gegenüber `root@`). Jetzt gehört der Benutzer zum Cache-Schlüssel.
+- **Fingerprint mit 60 Bit (niedrig).** Er war langlebig und damit offline angreifbar. Jetzt hat er 80 Bit.
+- **`rebind` ohne Kontinuität (niedrig).** Es nahm auch einen anderen Tresor oder einen kleineren Zähler an. Jetzt nicht mehr, und die Fehlermeldung ist neutral formuliert.
+- **Ungefilterte Namen in `status` (niedrig).** Steuerzeichen aus iCloud kamen ins Terminal. Jetzt werden sie gefiltert.
+- **Dialog mit bloßem Programmnamen (niedrig).** Er zeigte nur den Namen, nicht den Pfad. Jetzt zeigt er bei Programmen außerhalb von System- und Homebrew-Ordnern sowie bei Apps außerhalb von `/Applications` den Pfad. Spricht ein anderes Programm als ssh den Agent direkt an, nennt der Dialog dieses Programm.
+
+Bewusst nicht übernommen: Bestätigungen nur am Terminal statt auch über stdin. Ein Prozess unter deinem Benutzer kann `state.json` ohnehin direkt schreiben. Die Bestätigung schützt vor Versehen, sie ist keine Sicherheitsgrenze.
+
+**Entschieden (hoch, Entwurf), 1. Dez. 2026: Option 1, Umsetzung in M5.** Ein Prozess unter deinem Benutzer kann über ein abgepasstes Entsperren den Vault Key bekommen (siehe Bedrohungsmodell). Vollständig verhindern lässt sich das nur, wenn der Schlüssel die Hardware nie verlässt. Das schließt importierte Schlüssel und iCloud-Sync aus. Schadcode unter deinem Benutzer hat ohnehin andere Wege (`~/.ssh/config` umbiegen, Passphrasen mitlesen). Ziel ist deshalb: Schaden sichtbar machen statt Unmögliches versprechen. Die betrachteten Möglichkeiten:
+1. Restrisiko akzeptieren und den Entsperrdialog unverwechselbar machen. Der Agent entsperrt nur einmal pro Sperre, und der Dialog zeigt dabei ausdrücklich „Tresor entsperren“. Eine fremde Abfrage zu anderer Zeit fällt so eher auf.
+2. Schlüssel einzeln verpacken (pro Eintrag statt eines Vault Keys). Ein abgepasster Dialog kostet dann einen Schlüssel statt aller. Dafür wird Kopplung und Rotation aufwendiger.
+3. Schlüsselbund mit Zugriffsgruppe (Variante A): Nur die signierte App kommt an den Key. Das braucht ein Apple-Developer-Konto.
+4. Für Hosts, die ECDSA P-256 akzeptieren (z. B. GitHub), Schlüssel direkt in der Secure Enclave erzeugen (wie Secretive). Die verlassen den Chip nie, werden aber auch nicht über iCloud synchronisiert.
+
 ## Offene Fragen
 
 - [x] Funktionieren Secure-Enclave-Schlüssel und Touch ID aus einem lokal signierten LaunchAgent ohne Keychain-Entitlement? (M0) – **Ja**, auch nach Neustart: CryptoKit-`dataRepresentation` als Datei, ad-hoc + Hardened Runtime, 0 Entitlements. Details in [se/M0.md](se/M0.md).
@@ -214,5 +246,5 @@ Offen und eingeplant:
 - [x] Cache-Dauer: 0, 1 oder 5 Minuten als Standard, und pro Schlüssel einstellbar? – **1 Minute**, einstellbar global, pro Host und pro Schlüssel (M3, siehe „Socket & Konfiguration“).
 - [ ] Wird RSA wirklich gebraucht, oder reichen ed25519 und ECDSA?
 - [ ] Welche Hosts aus der ssh/config sollen über sshvault laufen, welche brauchen einen eigenen Notfallzugang?
-- [ ] Wo liegt die Recovery-Passphrase: Papier im Tresor, Apple Passwörter, beides?
+- [x] Wo liegt die Recovery-Passphrase: Papier im Tresor, Apple Passwörter, beides? – sshvault erzeugt sie (150 Bit) und zeigt sie einmal; der Ablageort ist deine Wahl, Hinweise siehe „Recovery-Passphrase“ (M4).
 - [ ] iCloud Drive lagert Dateien bei „Mac-Speicher optimieren“ evtl. aus: Ordner `sshvault/` dauerhaft lokal halten oder den Agent mit einer lokalen Kopie arbeiten lassen? – Teilweise (M2): Ausgelagerte Dateien (`.<name>.icloud`) werden erkannt und mit Hinweis auf `brctl download` gemeldet; eine lokale Kopie gibt es noch nicht.

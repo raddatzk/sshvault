@@ -171,9 +171,12 @@ func TestCacheIsPerProgramHostAndKey(t *testing.T) {
 	f.a.Approve(other)
 	f.chain[1] = Proc{PID: 99, Name: "python3", Path: "/usr/bin/python3"} // anderes Programm
 	f.a.Approve(f.req("github"))
+	root := f.req("github")
+	root.User = "root" // anderer Benutzer auf demselben Host (Review M4)
+	f.a.Approve(root)
 
-	if f.prompt.count() != 4 {
-		t.Fatalf("%d Dialoge, erwartet 4 (jede Abweichung fragt neu)", f.prompt.count())
+	if f.prompt.count() != 5 {
+		t.Fatalf("%d Dialoge, erwartet 5 (jede Abweichung fragt neu)", f.prompt.count())
 	}
 }
 

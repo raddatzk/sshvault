@@ -78,6 +78,17 @@ func (e *env) device() (vault.Device, error) {
 	if err != nil {
 		return vault.Device{}, err
 	}
+	// Der öffentliche Schlüssel kommt aus der Secure Enclave, die .pub-Datei muss dazu passen:
+	// Sonst würde der Vault Key (init, pair approve auf dem anderen Mac, recover) für einen
+	// untergeschobenen Schlüssel verpackt (Review M2/M4). Gegen Schadcode, der auch
+	// device.key selbst tauscht, hilft das nicht (DESIGN.md, Bedrohungsmodell).
+	sePub, err := e.helper.PublicKey()
+	if err != nil {
+		return vault.Device{}, fmt.Errorf("sshvault: Geräteschlüssel: %w", err)
+	}
+	if string(sePub) != string(pub) {
+		return vault.Device{}, fmt.Errorf("sshvault: %s.pub passt nicht zum Geräteschlüssel in der Secure Enclave", e.helper.KeyPath)
+	}
 	return vault.Device{ID: d.ID, Name: d.Name, PublicKey: pub}, nil
 }
 
@@ -92,7 +103,11 @@ func (e *env) ensureDevice(policy string) (vault.Device, bool, error) {
 	if _, err := e.helper.Generate(policy); err != nil {
 		return vault.Device{}, false, err
 	}
-	d := deviceFile{ID: uuid(), Name: computerName()}
+	name := os.Getenv("SSHVAULT_DEVICE_NAME")
+	if name == "" {
+		name = computerName()
+	}
+	d := deviceFile{ID: uuid(), Name: name}
 	raw, _ := json.MarshalIndent(d, "", "  ")
 	if err := os.WriteFile(e.deviceJSON(), raw, 0o600); err != nil {
 		return vault.Device{}, false, err

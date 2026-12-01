@@ -37,7 +37,7 @@ var (
 	ErrExists         = errors.New("sshvault: in diesem Ordner gibt es schon einen Tresor")
 	ErrTampered       = errors.New("sshvault: Tresor manipuliert oder beschädigt")
 	ErrRollback       = errors.New("sshvault: Manifest ist älter als zuletzt gesehen, wurde es zurückgespielt?")
-	ErrVaultMismatch  = errors.New("sshvault: das ist nicht der Tresor, an den dieses Gerät gebunden ist")
+	ErrVaultMismatch  = errors.New("sshvault: Tresor oder Vault Key passen nicht zur Bindung dieses Geräts. Wurde auf einem anderen Mac rotiert: sshvault rebind und den Fingerprint dort vergleichen; sonst nicht neu binden")
 	ErrUnknownDevice  = errors.New("sshvault: dieses Gerät ist im Tresor nicht eingetragen")
 	ErrNotFound       = errors.New("sshvault: Eintrag nicht gefunden")
 	ErrDuplicate      = errors.New("sshvault: Name oder Schlüssel ist schon im Tresor")
@@ -73,7 +73,9 @@ type Manifest struct {
 	Counter uint64            `json:"counter"`
 	Devices []DeviceRecord    `json:"devices"`
 	Entries map[string]string `json:"entries"` // Eintrags-ID → SHA-256 der Eintragsdatei
-	MAC     []byte            `json:"mac"`
+	// Recovery ist optional (omitempty): Manifeste ohne Recovery behalten ihre kanonische Form.
+	Recovery *RecoveryRecord `json:"recovery,omitempty"`
+	MAC      []byte          `json:"mac"`
 }
 
 type DeviceRecord struct {
@@ -276,8 +278,20 @@ func printable(s string) string {
 	}, s)
 }
 
-// Unlock entpackt den Vault Key über die Secure Enclave und prüft das Manifest.
+// Unlock entpackt den Vault Key über die Secure Enclave und prüft das Manifest, die
+// Bindung an Tresor-ID und Key-ID und den Zähler.
 func (v *Vault) Unlock(reason string) (*Unlocked, error) {
+	return v.unlock(reason, true)
+}
+
+// Inspect entsperrt wie Unlock, aber ohne Bindung: für die Kopplung und nach einer Rotation.
+// Der Aufrufer muss den Fingerprint vom Nutzer bestätigen lassen, bevor er Bind aufruft –
+// sonst könnte ein Angreifer mit iCloud-Zugriff einen eigenen Tresor unterschieben.
+func (v *Vault) Inspect(reason string) (*Unlocked, error) {
+	return v.unlock(reason, false)
+}
+
+func (v *Vault) unlock(reason string, requireBinding bool) (*Unlocked, error) {
 	m, err := v.readManifest()
 	if err != nil {
 		return nil, err
@@ -286,14 +300,16 @@ func (v *Vault) Unlock(reason string) (*Unlocked, error) {
 	if err != nil {
 		return nil, err
 	}
-	if bound == nil {
-		// Kein Vertrauen beim ersten Kontakt: Ein Angreifer mit Schreibzugriff auf iCloud
-		// kann für den öffentlichen Geräteschlüssel einen eigenen Tresor bauen. Gebunden
-		// wird nur ausdrücklich (Init, ab M4 pair approve mit Prüfcode und recover).
-		return nil, ErrNotBound
-	}
-	if bound.VaultID != m.VaultID {
-		return nil, ErrVaultMismatch
+	if requireBinding {
+		if bound == nil {
+			// Kein Vertrauen beim ersten Kontakt: Ein Angreifer mit Schreibzugriff auf iCloud
+			// kann für den öffentlichen Geräteschlüssel einen eigenen Tresor bauen. Gebunden
+			// wird nur ausdrücklich (init, pair, rebind, recover).
+			return nil, ErrNotBound
+		}
+		if bound.VaultID != m.VaultID {
+			return nil, ErrVaultMismatch
+		}
 	}
 	i := slices.IndexFunc(m.Devices, func(d DeviceRecord) bool { return d.ID == v.Device.ID })
 	if i < 0 || string(m.Devices[i].PublicKey) != string(v.Device.PublicKey) {
@@ -303,41 +319,56 @@ func (v *Vault) Unlock(reason string) (*Unlocked, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sshvault: Vault Key entpacken: %w", err)
 	}
+	u, err := v.newUnlocked(vaultKey, m)
+	if err != nil {
+		return nil, err
+	}
+	if requireBinding {
+		if bound.KeyID != u.keys.keyID {
+			err = ErrVaultMismatch
+		} else {
+			err = v.State.observe(m.VaultID, m.Counter)
+		}
+		if err != nil {
+			u.Close()
+			return nil, err
+		}
+	}
+	return u, nil
+}
+
+// newUnlocked übernimmt vaultKey (wird bei Close überschrieben) und prüft den MAC von m.
+func (v *Vault) newUnlocked(vaultKey []byte, m Manifest) (*Unlocked, error) {
 	if len(vaultKey) != vaultKeySize {
 		clear(vaultKey)
 		return nil, tampered("Vault Key hat %d Byte", len(vaultKey))
 	}
 	keys, err := deriveKeys(vaultKey, m.VaultID)
-	clear(vaultKey)
 	if err != nil {
+		clear(vaultKey)
 		return nil, err
 	}
-	u := &Unlocked{v: v, vaultID: m.VaultID, keys: keys}
+	u := &Unlocked{v: v, vaultID: m.VaultID, keys: keys, vaultKey: vaultKey}
 	if err := u.verifyMAC(m); err != nil {
-		u.Close()
-		return nil, err
-	}
-	if bound.KeyID != keys.keyID {
-		err = ErrVaultMismatch
-	} else {
-		err = v.State.observe(m.VaultID, m.Counter)
-	}
-	if err != nil {
 		u.Close()
 		return nil, err
 	}
 	return u, nil
 }
 
-// Unlocked hält die abgeleiteten Schlüssel im Speicher. Jede Operation liest und prüft das
-// Manifest neu, weil iCloud es jederzeit ändern kann.
+// Unlocked hält Vault Key und abgeleitete Schlüssel im Speicher. Jede Operation liest und
+// prüft das Manifest neu, weil iCloud es jederzeit ändern kann.
 type Unlocked struct {
-	v       *Vault
-	vaultID string
-	keys    derivedKeys
+	v        *Vault
+	vaultID  string
+	keys     derivedKeys
+	vaultKey []byte // für Kopplung, Recovery und Rotation
 }
 
-func (u *Unlocked) Close() { u.keys.clear() }
+func (u *Unlocked) Close() {
+	u.keys.clear()
+	clear(u.vaultKey)
+}
 
 func (u *Unlocked) verifyMAC(m Manifest) error {
 	want, err := manifestMAC(u.keys.mac, m)
@@ -516,12 +547,18 @@ func (u *Unlocked) signerWithInfo(id string) (ssh.Signer, Info, func(), error) {
 	return signer, info, release, err
 }
 
-func (u *Unlocked) decrypt(e entryFile) (ssh.Signer, func(), error) {
+// decryptPlain liefert den privaten Schlüssel im OpenSSH-Format; der Aufrufer überschreibt ihn.
+func (u *Unlocked) decryptPlain(e entryFile) ([]byte, Info, error) {
 	info, err := e.info()
 	if err != nil {
-		return nil, nil, err
+		return nil, Info{}, err
 	}
 	plaintext, err := open(u.keys.entry, entryAAD(u.vaultID, e.ID, e.Format, info.PublicKey), e.Nonce, e.Ciphertext)
+	return plaintext, info, err
+}
+
+func (u *Unlocked) decrypt(e entryFile) (ssh.Signer, func(), error) {
+	plaintext, info, err := u.decryptPlain(e)
 	if err != nil {
 		return nil, nil, err
 	}

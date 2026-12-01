@@ -3,6 +3,7 @@ package vault
 import (
 	"crypto/hmac"
 	"encoding/json"
+	"errors"
 	"sync"
 
 	"golang.org/x/crypto/ssh"
@@ -34,6 +35,12 @@ func (k *Keys) List() ([]agent.Entry, error) {
 	var err error
 	if u != nil {
 		infos, err = u.List()
+		if staleUnlock(err) {
+			// Nicht auf die ungeprüfte Liste ausweichen: Eingeschleuste Einträge sollen nach dem
+			// Entsperren nicht in ssh-add -L erscheinen. Neu entsperrt wird bei der nächsten Signatur.
+			k.dropUnlocked(u)
+			return nil, err
+		}
 	} else {
 		infos, err = k.v.List()
 	}
@@ -70,6 +77,12 @@ func (k *Keys) Signer(e agent.Entry) (ssh.Signer, func(), error) {
 		return nil, nil, err
 	}
 	signer, info, release, err := k.u.signerWithInfo(e.ID)
+	if staleUnlock(err) {
+		// Vault Key passt nicht mehr (z. B. von anderem Prozess rotiert) oder Manipulation:
+		// verwerfen, die nächste Anfrage entsperrt neu und prüft dabei die Bindung.
+		k.u.Close()
+		k.u = nil
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -112,6 +125,19 @@ func (k *Keys) unlockLocked(reason string) error {
 	}
 	k.u = u
 	return nil
+}
+
+func staleUnlock(err error) bool {
+	return errors.Is(err, ErrTampered) || errors.Is(err, ErrVaultMismatch)
+}
+
+func (k *Keys) dropUnlocked(u *Unlocked) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.u == u {
+		k.u.Close()
+		k.u = nil
+	}
 }
 
 // Lock verwirft den Vault Key aus dem Speicher.
