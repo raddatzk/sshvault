@@ -50,6 +50,7 @@ func usage(_ message: String? = nil) -> Never {
       Without --in: input as Base64 on stdin. Without --out: result as Base64 in the JSON
       ("blob" or "plaintext"). This is how the Go part talks to the helper.
       prompt  --reason TEXT                  only show the Touch ID dialog
+      caller [--team ID]                     show (and check) the code signature of the calling process
       watch                                  report lock/sleep as JSON lines until stdin closes
       selftest --dir DIR [--policy P] [--reason TEXT] [--preauth]
                                              on the first run, wrap key + 32 bytes,
@@ -310,6 +311,39 @@ case "selftest":
         emit(out)
         exit(matches ? 0 : 1)
     } catch { fail(error, out) }
+
+case "caller":
+    // M6.0 spike: who called the helper? Reads the code signature of the parent process and,
+    // with --team, checks it against that Team ID. Basis for "the helper serves only our
+    // own signed binaries" (DESIGN.md, M6).
+    let ppid = getppid()
+    var guest: SecCode?
+    let attrs = [kSecGuestAttributePid: NSNumber(value: ppid)] as CFDictionary
+    let st = SecCodeCopyGuestWithAttributes(nil, attrs, [], &guest)
+    guard st == errSecSuccess, let guest else {
+        fail(SEError.io("SecCodeCopyGuestWithAttributes: \(st)"))
+    }
+    var staticCode: SecStaticCode?
+    SecCodeCopyStaticCode(guest, [], &staticCode)
+    var info: CFDictionary?
+    if let staticCode {
+        SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info)
+    }
+    let d = (info as? [String: Any]) ?? [:]
+    var out: [String: Any] = [
+        "ok": true,
+        "pid": Int(ppid),
+        "identifier": d[kSecCodeInfoIdentifier as String] as? String ?? "",
+        "team": d[kSecCodeInfoTeamIdentifier as String] as? String ?? "",
+    ]
+    if let team = options["--team"] {
+        var req: SecRequirement?
+        let text = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+        if SecRequirementCreateWithString(text as CFString, [], &req) == errSecSuccess, let req {
+            out["matches"] = SecCodeCheckValidity(guest, [], req) == errSecSuccess
+        }
+    }
+    emit(out)
 
 case "watch":
     // For the agent: on screen lock, screen saver, sleep and user switch it discards
