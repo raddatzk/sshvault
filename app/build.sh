@@ -1,14 +1,21 @@
 #!/bin/zsh
 # Assemble and sign build/sshvault.app (DESIGN.md, M6).
 #
-#   app/build.sh                         sign with the "Apple Development" identity
-#   IDENTITY="Developer ID Application: …" app/build.sh
-#   PROFILE=path/to.provisionprofile app/build.sh   embed a profile and the keychain entitlements
+#   app/build.sh                                       sign with "Apple Development"
+#   IDENTITY="Developer ID Application" app/build.sh   for distribution (secure timestamp)
+#   PROFILE=path/to.provisionprofile app/build.sh      embed this profile instead of the default
+#
+# Provisioning profiles (not in git, they are account data): app/profiles/development.provisionprofile
+# and app/profiles/developer-id.provisionprofile. If the one matching IDENTITY exists, it is embedded
+# in the app and the helper app together with the keychain entitlements; otherwise both are signed
+# without entitlements (the keychain access group is then not available).
 #
 # Layout:
-#   Contents/MacOS/sshvault          SwiftUI app (main window, menu bar extra)
-#   Contents/Helpers/sshvault        Go CLI and agent
-#   Contents/Helpers/sshvault-se     Swift helper (Secure Enclave, Touch ID)
+#   Contents/MacOS/sshvault                             SwiftUI app (main window, menu bar extra)
+#   Contents/Helpers/sshvault                           Go CLI and agent
+#   Contents/Helpers/sshvault-se.app/Contents/MacOS/…   Swift helper (Secure Enclave, Touch ID) as a
+#                                                       nested app: only a bundle may carry a profile
+#                                                       and the keychain entitlement (M6.0)
 set -euo pipefail
 
 REPO="${0:A:h:h}"
@@ -17,6 +24,14 @@ BUNDLE_ID="me.raddatz.sshvault"
 TEAM_ID="MDQY93XVHF"
 IDENTITY="${IDENTITY:-Apple Development}"
 PROFILE="${PROFILE:-}"
+if [[ -z "$PROFILE" ]]; then
+  case "$IDENTITY" in
+    Developer\ ID*) PROFILE="$REPO/app/profiles/developer-id.provisionprofile" ;;
+    *)              PROFILE="$REPO/app/profiles/development.provisionprofile" ;;
+  esac
+  [[ -f "$PROFILE" ]] || PROFILE=""
+fi
+HELPER_APP="Contents/Helpers/sshvault-se.app"
 VERSION="${VERSION:-$(git -C "$REPO" describe --tags --always --dirty 2>/dev/null | sed 's/^v//')}"
 
 echo "== build"
@@ -32,7 +47,26 @@ mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Helpers"
 vtool -set-build-version macos 14.0 "$(xcrun --show-sdk-version)" -replace \
   -output "$OUT/Contents/MacOS/sshvault" "$REPO/app/.build/release/SSHVaultApp" 2>/dev/null
 /bin/cp -f "$REPO/bin/sshvault" "$OUT/Contents/Helpers/sshvault"
-/bin/cp -f "$REPO/bin/sshvault-se" "$OUT/Contents/Helpers/sshvault-se"
+mkdir -p "$OUT/$HELPER_APP/Contents/MacOS"
+/bin/cp -f "$REPO/bin/sshvault-se" "$OUT/$HELPER_APP/Contents/MacOS/sshvault-se"
+# CFBundleName is what the Touch ID dialog shows; LSUIElement keeps it out of the Dock.
+cat > "$OUT/$HELPER_APP/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>$BUNDLE_ID.se</string>
+  <key>CFBundleName</key><string>sshvault</string>
+  <key>CFBundleDisplayName</key><string>sshvault</string>
+  <key>CFBundleExecutable</key><string>sshvault-se</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION:-0.0.0}</string>
+  <key>CFBundleVersion</key><string>${VERSION:-0.0.0}</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSUIElement</key><true/>
+</dict>
+</plist>
+EOF
 cat > "$OUT/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -72,6 +106,7 @@ EOF
 ENT=()
 if [[ -n "$PROFILE" ]]; then
   /bin/cp -f "$PROFILE" "$OUT/Contents/embedded.provisionprofile"
+  /bin/cp -f "$PROFILE" "$OUT/$HELPER_APP/Contents/embedded.provisionprofile"
   ENTFILE="$REPO/build/sshvault.entitlements"
   cat > "$ENTFILE" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -91,12 +126,11 @@ fi
 TS=--timestamp=none
 [[ "$IDENTITY" == Developer\ ID* ]] && TS=--timestamp
 
-echo "== sign with \"$IDENTITY\"${PROFILE:+ (profile + keychain entitlements on the app)}"
+echo "== sign with \"$IDENTITY\"${PROFILE:+ (profile ${PROFILE:t} + keychain entitlements on app and helper app)}"
 # Inside out: helpers first, then the app. Hardened runtime everywhere, no get-task-allow.
-for h in sshvault sshvault-se; do
-  codesign --force --options runtime "$TS" --sign "$IDENTITY" \
-    --identifier "$BUNDLE_ID.$h" "$OUT/Contents/Helpers/$h"
-done
+codesign --force --options runtime "$TS" --sign "$IDENTITY" \
+  --identifier "$BUNDLE_ID.sshvault" "$OUT/Contents/Helpers/sshvault"
+codesign --force --options runtime "$TS" --sign "$IDENTITY" "${ENT[@]}" "$OUT/$HELPER_APP"
 codesign --force --options runtime "$TS" --sign "$IDENTITY" "${ENT[@]}" "$OUT"
 codesign --verify --deep --strict "$OUT"
 echo "== ok: $OUT"

@@ -47,3 +47,23 @@ func TestHelperRoundTrip(t *testing.T) {
 		t.Fatal("modified ciphertext must fail")
 	}
 }
+
+// In the app bundle the helper is a nested app (M6.0: only a bundle may carry the keychain
+// entitlement); it wins over a plain binary next to sshvault.
+func TestFindHelperIn(t *testing.T) {
+	dir := t.TempDir()
+	if _, ok := findHelperIn(dir); ok {
+		t.Fatal("found a helper in an empty directory")
+	}
+	plain := filepath.Join(dir, "sshvault-se")
+	os.WriteFile(plain, []byte("x"), 0o755)
+	if p, ok := findHelperIn(dir); !ok || p != plain {
+		t.Fatalf("plain helper: %q %v", p, ok)
+	}
+	nested := filepath.Join(dir, "sshvault-se.app", "Contents", "MacOS", "sshvault-se")
+	os.MkdirAll(filepath.Dir(nested), 0o755)
+	os.WriteFile(nested, []byte("x"), 0o755)
+	if p, ok := findHelperIn(dir); !ok || p != nested {
+		t.Fatalf("nested helper app: %q %v", p, ok)
+	}
+}

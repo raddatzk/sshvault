@@ -76,13 +76,26 @@ func FindHelper() (string, error) {
 	}
 	if exe, err := os.Executable(); err == nil {
 		if exe, err = filepath.EvalSymlinks(exe); err == nil {
-			p := filepath.Join(filepath.Dir(exe), "sshvault-se")
-			if _, err := os.Stat(p); err == nil {
+			if p, ok := findHelperIn(filepath.Dir(exe)); ok {
 				return p, nil
 			}
 		}
 	}
 	return "", errors.New("sshvault: helper sshvault-se not found next to sshvault (make build or scripts/install.sh)")
+}
+
+// findHelperIn looks in dir for the helper as a nested app (app bundle, Contents/Helpers) or as
+// a plain binary (make build, Homebrew formula).
+func findHelperIn(dir string) (string, bool) {
+	for _, p := range []string{
+		filepath.Join(dir, "sshvault-se.app", "Contents", "MacOS", "sshvault-se"),
+		filepath.Join(dir, "sshvault-se"),
+	} {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			return p, true
+		}
+	}
+	return "", false
 }
 
 type response struct {

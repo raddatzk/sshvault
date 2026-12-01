@@ -109,7 +109,7 @@ func touchIDFromApp() async -> String {
 }
 
 func runHelper(_ args: [String]) async -> String {
-    let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/sshvault-se")
+    let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/sshvault-se.app/Contents/MacOS/sshvault-se")
     let p = Process()
     p.executableURL = helper
     p.arguments = args
