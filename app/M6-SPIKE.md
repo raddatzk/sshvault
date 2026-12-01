@@ -7,9 +7,9 @@ Questions from DESIGN.md, "Open questions for M6". Bundle ID `me.raddatz.sshvaul
 | SwiftUI app (window + menu bar extra) built without Xcode? | **Yes.** SwiftPM executable target, bundle assembled by `app/build.sh`. | `swift build` with CLT |
 | Signing with the team's certificate from a script? | **Yes** (Apple Development identity so far). Hardened runtime, inside-out. | `codesign -dv`: `TeamIdentifier=MDQY93XVHF` |
 | Keychain access group without a provisioning profile? | **No**, as expected: `-34018` (required entitlement not present). This is the protection we want: no process without our entitlement can use the item. | `--spike keychain` |
-| Keychain access group with a development profile? | **open** – needs the profile from the portal | |
+| Keychain access group with a development profile? | **Yes.** App signed with Apple Development, `embedded.provisionprofile` ("macOS App Development", App ID `me.raddatz.sshvault`, `keychain-access-groups` = `MDQY93XVHF.*`) and the entitlements from `build.sh`: item stored and read back in `MDQY93XVHF.me.raddatz.sshvault`. | `PROFILE=… app/build.sh`, `--spike keychain` |
 | Helper can identify its caller by code signature? | **Yes.** From the app: `me.raddatz.sshvault`, team `MDQY93XVHF`, requirement matches. From zsh: `com.apple.zsh`, no team, does not match. | `sshvault-se caller --team MDQY93XVHF` |
-| Can a command line helper inside the bundle use the keychain entitlement? | **open** – needs the profile | |
+| Can a command line helper inside the bundle use the keychain entitlement? | **No.** `Contents/Helpers/sshvault-se` signed with `keychain-access-groups` is killed at launch (exit 137, AMFI): a bare executable cannot carry a provisioning profile, so restricted entitlements are not allowed. **A nested helper app works:** `Contents/Helpers/sshvault-se.app` (own Info.plist, `LSUIElement`, `embedded.provisionprofile`, same entitlements) starts and stores/reads the item in the group – even with the app's profile; a separate App ID `me.raddatz.sshvault.se` with its own profile is the cleaner variant. | spike copy in the scratchpad, app binary as stand-in executable |
 | Touch ID dialog shows the app's name and icon (app vs. helper)? | **Only from the app process.** From the app: "„sshvault“ möchte …" with the app icon (generic until there is one). From `Contents/Helpers/sshvault-se`: "„sshvault-se“ möchte …" with the exec icon – a plain command line tool inside the bundle does not inherit the app identity. **Consequence:** the Touch ID dialog must come from the app (or a nested helper `.app` / XPC service), not from `sshvault-se`. | Spike area, both buttons |
 | `UNUserNotificationCenter` from the bundle? | **Yes.** Permission prompt and notification show "sshvault". Without a `UNUserNotificationCenterDelegate` returning `.banner` in `willPresent`, notifications of the frontmost app go only to Notification Center (no banner); the app now sets one. | Spike area |
 | Current window design (Liquid Glass) with SwiftPM? | **Yes, with a fix**: SwiftPM records the deployment target as the SDK version (`sdk 14.0`), so AppKit uses compatibility mode (old flat sidebar, unclean titlebar corner). `build.sh` sets the real SDK version with `vtool -set-build-version` before signing. | `vtool -show-build` |
@@ -17,10 +17,13 @@ Questions from DESIGN.md, "Open questions for M6". Bundle ID `me.raddatz.sshvaul
 | Agent as `SMAppService.agent(plistName:)` from `Contents/Library/LaunchAgents`? | **Yes.** Status `enabled` right away (no `requiresApproval` with Apple Development signing), launchd runs `Contents/Helpers/sshvault` via `BundleProgram` (exit 0, version in the log), with a launch constraint (`has LWCR`). Unregister removes the job. Replaces `scripts/install.sh`'s own plist in the app. | `--spike agent-register`, `launchctl print gui/$UID/me.raddatz.sshvault.spike` |
 | `notarytool` / `stapler` with CLT only? | **Partly**: `xcrun notarytool --version` runs (1.1.4) although the Xcode licence is not accepted; submission needs a Developer ID certificate and a stored credential profile | |
 
+## Consequence for the architecture
+
+`sshvault-se` becomes a nested helper app `Contents/Helpers/sshvault-se.app`. That solves both findings: it may carry the keychain entitlement, and it has a bundle identity for the Touch ID dialog (still to confirm with a person at the sensor). The Go agent keeps starting it as a process, only the path changes.
+
 ## Still needed from the account holder
 
-- Device registration of this Mac, App ID `me.raddatz.sshvault`, "macOS App Development" profile → keychain questions.
-- "Developer ID Application" certificate and `xcrun notarytool store-credentials sshvault-notary` → notarization, cask.
+- "Developer ID Application" certificate (the downloaded `mac_installer.cer` is "3rd Party Mac Developer Installer", for App Store packages – not the right type) and `xcrun notarytool store-credentials sshvault-notary` → notarization, cask.
 
 ## How to run
 
