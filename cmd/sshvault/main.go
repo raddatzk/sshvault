@@ -127,7 +127,7 @@ func cmdInit(args []string) error {
 		return err
 	}
 	fmt.Printf("Vault created: %s\n", v.Dir)
-	fmt.Println("Note: until a recovery passphrase is set up (M4), the vault depends on this Mac alone.")
+	fmt.Println("Note: until a recovery passphrase is set up (sshvault recovery setup), the vault depends on this Mac alone.")
 	return nil
 }
 

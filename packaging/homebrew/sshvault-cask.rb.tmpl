@@ -10,9 +10,9 @@ cask "sshvault" do
   desc "SSH agent with an encrypted iCloud Drive vault and Touch ID approval"
   homepage "{{HOMEPAGE}}"
 
-  depends_on arch: :arm64
-  depends_on macos: ">= :sonoma"
   conflicts_with formula: "sshvault"
+  depends_on arch: :arm64
+  depends_on macos: :sonoma
 
   app "sshvault.app"
   # The CLI from inside the app; it finds its helper next to its real path.

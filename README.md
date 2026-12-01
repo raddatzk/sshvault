@@ -9,9 +9,17 @@ An SSH agent for macOS that keeps your SSH keys encrypted in iCloud Drive and as
 
 ## Install and uninstall
 
-Use **one** of the two ways; both start the agent at login, and running both would start two agents on the same socket.
+Use **one** of the ways; each starts the agent at login, and two of them would start two agents on the same socket.
 
-### With Homebrew
+### The app (Homebrew cask, recommended)
+
+```bash
+brew install --cask raddatzk/tap/sshvault
+```
+
+Installs `sshvault.app` (signed with Developer ID and notarized) and the `sshvault` command from inside it. After the setup in [Getting started](#getting-started), open sshvault and turn on **Settings → Agent → Run the agent at login**; the app also creates `~/.ssh/sshvault.sock`. The app manages keys, hosts and settings and shows the activity; pairing, recovery and rotation are CLI only for now.
+
+### With Homebrew, CLI only (formula)
 
 ```bash
 brew install raddatzk/tap/sshvault
@@ -36,7 +44,8 @@ This builds sshvault (see [Building](#building)), installs both programs to `~/L
 ### Update
 
 ```bash
-brew upgrade sshvault && brew services restart sshvault    # Homebrew
+brew upgrade --cask sshvault                               # app; then Settings → Agent → Restart Agent
+brew upgrade sshvault && brew services restart sshvault    # formula
 git pull && scripts/install.sh                             # from source
 ```
 
@@ -45,7 +54,8 @@ Keep **all Macs on the same version**. A newer sshvault may store data an older 
 ### Uninstall
 
 ```bash
-brew services stop sshvault && brew uninstall sshvault    # Homebrew
+brew uninstall --cask sshvault                            # app (stops the agent)
+brew services stop sshvault && brew uninstall sshvault    # formula
 scripts/install.sh uninstall                               # from source
 ```
 
@@ -310,6 +320,16 @@ The app bundles the CLI and the helper and does everything through them: it read
 The tap's git history is the version history of the formula. If a release adds new fields to the vault format, tell users to update all their Macs before using the new feature.
 
 The formula builds both programs, signs them ad hoc with hardened runtime, installs them side by side in `libexec`, and defines `brew services` for the agent. It does not touch `$HOME`; its caveats list the setup steps.
+
+### The app (cask)
+
+Needs the "Developer ID Application" identity, `app/profiles/developer-id.provisionprofile` and the notarytool profile `sshvault-notary` (`xcrun notarytool store-credentials sshvault-notary`). With the tag checked out and a clean tree:
+
+```bash
+scripts/release-app.sh v0.2.0 ../homebrew-tap
+```
+
+It builds `sshvault.app` with Developer ID, notarizes and staples it, writes `build/sshvault-0.2.0.zip` and commits `Casks/sshvault.rb` in the tap. Nothing is uploaded or pushed; it prints the commands: upload the zip to the GitHub release (`gh release create v0.2.0 build/sshvault-0.2.0.zip …`) **before** pushing the tap, since the cask points at that zip. `scripts/release-app.sh --dry-run` runs everything without a tag and prints the cask.
 
 ## Security notes
 
