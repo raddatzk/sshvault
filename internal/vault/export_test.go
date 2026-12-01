@@ -34,8 +34,8 @@ func TestExportWithPassphrase(t *testing.T) {
 	if string(s.PublicKey().Marshal()) != string(gh.PublicKey.Marshal()) {
 		t.Fatal("exported key is not the stored one")
 	}
-	if _, err := ParseOpenSSH(out, func() ([]byte, error) { return []byte("wrong"), nil }); err == nil {
-		t.Fatal("wrong passphrase must fail")
+	if _, err := ParseOpenSSH(out, func() ([]byte, error) { return []byte("wrong"), nil }); !errors.Is(err, ErrWrongKeyPassphrase) {
+		t.Fatalf("wrong passphrase: %v, want ErrWrongKeyPassphrase", err)
 	}
 }
 

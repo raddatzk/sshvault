@@ -61,7 +61,15 @@ type statusJSON struct {
 	Recovery        bool           `json:"recovery"`
 	Devices         []deviceJSON   `json:"devices"`
 	PairingRequests int            `json:"pairing_requests"`
+	SSHConfig       sshConfigJSON  `json:"ssh_config"`
 	Agent           *control.State `json:"agent"` // null = agent not running
+}
+
+// sshConfigJSON: the generated ~/.ssh/sshvault/config and whether ~/.ssh/config includes it.
+type sshConfigJSON struct {
+	File     string `json:"file"`
+	Exists   bool   `json:"exists"`
+	Included bool   `json:"included"`
 }
 
 func printJSON(v any) error {

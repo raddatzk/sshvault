@@ -61,7 +61,7 @@ func TestStatusJSON(t *testing.T) {
 		Vault: "/v", Device: deviceJSON{ID: "d1", Name: "Mac", This: true}, Binding: "fp",
 		Devices: []deviceJSON{{ID: "d1", Name: "Mac", Added: "2026-12-01", This: true}},
 	}
-	if got := jsonKeys(t, st); got != "agent,binding,device,devices,keys,pairing_requests,recovery,vault" {
+	if got := jsonKeys(t, st); got != "agent,binding,device,devices,keys,pairing_requests,recovery,ssh_config,vault" {
 		t.Fatalf("fields: %s", got)
 	}
 	if !strings.Contains(mustJSON(t, st), `"agent":null`) {
@@ -99,4 +99,32 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+func TestPassphraseFromStdin(t *testing.T) {
+	for in, want := range map[string]string{
+		"secret\n":        "secret",
+		"secret\r\n":      "secret",
+		" spaced pass \n": " spaced pass ",
+		"\n":              "",
+		"no newline":      "no newline",
+	} {
+		got, err := passphraseFrom(strings.NewReader(in))
+		if err != nil || string(got) != want {
+			t.Errorf("%q: %q %v, want %q", in, got, err, want)
+		}
+	}
+	if _, err := passphraseFrom(strings.NewReader("")); err == nil {
+		t.Error("closed stdin must be an error, not an empty passphrase")
+	}
+	if _, err := passphraseFrom(strings.NewReader(strings.Repeat("a", 5000) + "\n")); err == nil {
+		t.Error("overlong input accepted")
+	}
+}
+
+func TestStatusJSONHasSSHConfig(t *testing.T) {
+	st := statusJSON{SSHConfig: sshConfigJSON{File: "/x", Exists: true, Included: false}}
+	if s := mustJSON(t, st); !strings.Contains(s, `"ssh_config":{"file":"/x","exists":true,"included":false}`) {
+		t.Fatalf("ssh_config: %s", s)
+	}
 }

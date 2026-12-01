@@ -49,6 +49,7 @@ func commandFuncs() map[string]func([]string) error {
 		"version":    cmdVersion,
 		"log":        cmdLog,
 		"lock":       cmdLock,
+		"config":     cmdConfig,
 		"status":     cmdStatus,
 		"pair":       cmdPair,
 		"rebind":     cmdRebind,
@@ -132,6 +133,7 @@ func cmdInit(args []string) error {
 func cmdImport(args []string) error {
 	fs := newFlags("import")
 	name := fs.String("name", "", "name in the vault (default: the key's comment)")
+	passStdin := fs.Bool("passphrase-stdin", false, "read the key's passphrase as one line from stdin (for the app)")
 	hosts, alias := metaFlags(fs)
 	pos, perr := parse(fs, args)
 	if perr != nil {
@@ -146,7 +148,12 @@ func cmdImport(args []string) error {
 		return err
 	}
 	defer clear(pemBytes)
-	key, err := vault.ParseOpenSSH(pemBytes, func() ([]byte, error) { return readPassphrase(path) })
+	key, err := vault.ParseOpenSSH(pemBytes, func() ([]byte, error) {
+		if *passStdin {
+			return passphraseFrom(os.Stdin)
+		}
+		return readPassphrase(path)
+	})
 	if err != nil {
 		return fmt.Errorf("sshvault: %s: %w", path, err)
 	}

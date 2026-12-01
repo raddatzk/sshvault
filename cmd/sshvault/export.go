@@ -21,6 +21,7 @@ func cmdExport(args []string) error {
 	fs := newFlags("export")
 	out := fs.String("out", "", "file to write the private key to (must not exist)")
 	noPass := fs.Bool("no-passphrase", false, "export unencrypted without asking")
+	passStdin := fs.Bool("passphrase-stdin", false, "read the passphrase as one line from stdin, empty = unencrypted (for the app, which asks twice itself)")
 	pos, perr := parse(fs, args)
 	if perr != nil {
 		return perr
@@ -36,8 +37,18 @@ func cmdExport(args []string) error {
 		return fmt.Errorf("sshvault: %s already exists", *out)
 	}
 
+	if *noPass && *passStdin {
+		return argsError(fs, "--no-passphrase and --passphrase-stdin exclude each other")
+	}
 	var pass []byte
-	if !*noPass {
+	if *passStdin {
+		p, err := passphraseFrom(os.Stdin)
+		if err != nil {
+			return err
+		}
+		pass = p
+		defer clear(pass)
+	} else if !*noPass {
 		p, err := readLine("Passphrase for the exported key (empty = unencrypted): ", true)
 		if err != nil {
 			return err

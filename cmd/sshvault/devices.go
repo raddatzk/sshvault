@@ -88,7 +88,7 @@ func cmdStatus(args []string) error {
 		out := statusJSON{
 			Vault: e.vaultDir, Device: deviceJSON{ID: v.Device.ID, Name: v.Device.Name, This: true},
 			Binding: fp, Keys: st.Entries, Recovery: st.Recovery, Devices: []deviceJSON{},
-			PairingRequests: len(reqs), Agent: ag,
+			PairingRequests: len(reqs), SSHConfig: sshConfigState(e), Agent: ag,
 		}
 		for _, d := range st.Devices {
 			out.Devices = append(out.Devices, deviceJSON{ID: d.ID, Name: d.Name, Added: d.Added, This: d.ID == v.Device.ID})
