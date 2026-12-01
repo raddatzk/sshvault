@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 .PHONY: build test test-hw install clean
 
 build:
-	go build -ldflags "-X main.version=$(VERSION)" -o bin/sshvault ./cmd/sshvault
+	go build -ldflags "-X main.version=$(VERSION) $(GOLDFLAGS)" -o bin/sshvault ./cmd/sshvault
 	codesign --force --sign - --options runtime --identifier sshvault bin/sshvault
 	swift build -c release --package-path se
 	mkdir -p bin

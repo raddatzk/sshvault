@@ -38,7 +38,8 @@ VERSION="${VERSION:-$(git -C "$REPO" describe --tags --always --dirty 2>/dev/nul
 SHORT="$(print -r -- "${VERSION#v}" | grep -oE '^[0-9]+(\.[0-9]+){0,2}' || echo 0.0.0)"
 
 echo "== build"
-make -C "$REPO" build VERSION="$VERSION" >/dev/null
+# The app's CLI ignores $SSHVAULT_SE (enclave.AllowHelperOverride): it only uses its bundled helper.
+make -C "$REPO" build VERSION="$VERSION" GOLDFLAGS="-X sshvault/internal/enclave.AllowHelperOverride=no" >/dev/null
 swift build -c release --package-path "$REPO/app" 2>&1 | grep -E 'error|Build complete' || true
 
 echo "== assemble $OUT"

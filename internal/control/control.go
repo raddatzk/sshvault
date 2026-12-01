@@ -8,7 +8,8 @@
 //	                              the first event is the current state
 //
 // The socket can never unlock, sign or export: everything it offers is either readable by
-// the user anyway (state, sign.log) or only makes things safer (lock).
+// the user anyway (state, sign.log) or only makes things safer (lock). Peers must have the same
+// UID and, with a team-signed agent, be the sshvault app or CLI (Verify).
 package control
 
 import (
@@ -76,6 +77,9 @@ type Server struct {
 	Log     *slog.Logger
 	// PeerCred determines UID and PID of the peer; nil = server.PeerCredentials.
 	PeerCred func(*net.UnixConn) (agent.Peer, error)
+	// Verify checks the peer beyond its UID (M6.4: code signature of the app or CLI);
+	// nil = UID only. A peer that fails gets no answer.
+	Verify func(agent.Peer) error
 }
 
 // Serve runs until l is closed and then returns nil.
@@ -114,6 +118,12 @@ func (s *Server) handle(conn net.Conn, peerCred func(*net.UnixConn) (agent.Peer,
 	if peer.UID != uid {
 		s.Log.Warn("control: foreign UID, dropped", "uid", peer.UID, "pid", peer.PID)
 		return
+	}
+	if s.Verify != nil {
+		if err := s.Verify(peer); err != nil {
+			s.Log.Warn("control: peer not trusted, dropped", "pid", peer.PID, "err", err)
+			return
+		}
 	}
 	sc := bufio.NewScanner(conn)
 	sc.Buffer(make([]byte, 0, 512), maxRequest)

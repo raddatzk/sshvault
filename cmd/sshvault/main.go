@@ -51,6 +51,7 @@ func commandFuncs() map[string]func([]string) error {
 		"log":        cmdLog,
 		"lock":       cmdLock,
 		"config":     cmdConfig,
+		"reset":      cmdReset,
 		"status":     cmdStatus,
 		"pair":       cmdPair,
 		"rebind":     cmdRebind,
@@ -436,7 +437,16 @@ func cmdAgent(args []string) error {
 	}
 	go watcher.Run(ctx)
 
-	ctl := &control.Server{Backend: backend, Hub: hub, Log: log}
+	ctl := &control.Server{Backend: backend, Hub: hub, Log: log, Verify: func(p agent.Peer) error {
+		ok, err := env.helper.VerifyPID(p.PID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("not the sshvault app or CLI")
+		}
+		return nil
+	}}
 	go ctl.Serve(cl)
 
 	log.Info("ready", "socket", *socket, "control", *controlPath, "vault", v.Dir, "keys", len(entries), "approve-for", cfg.ApproveFor, "notify", cfg.Notify, "notify-unlock", cfg.NotifyUnlock)

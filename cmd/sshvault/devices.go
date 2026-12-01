@@ -498,3 +498,39 @@ func cmdRotate(args []string) error {
 	ui.done("rotated", fp)
 	return nil
 }
+
+// --- reset: this Mac leaves sshvault
+
+func cmdReset(args []string) error {
+	fs := newFlags("reset")
+	if err := noArgs(fs, args); err != nil {
+		return err
+	}
+	e, err := loadEnv()
+	if err != nil {
+		return err
+	}
+	name := "this Mac"
+	if v, err := e.existingVault(); err == nil {
+		name = v.Device.Name
+	}
+	fmt.Printf("This removes %s's device key (also from the keychain), its binding and local settings\n", name)
+	fmt.Printf("from %s.\nThe vault in iCloud Drive stays; this Mac can only join it again by pairing or recovery.\n", e.home)
+	fmt.Println("Remove this Mac from the vault on another Mac too: sshvault device rm.")
+	if !confirm("Reset sshvault on this Mac?") {
+		return errors.New("sshvault: not reset")
+	}
+	if ag, _ := agentState(e); ag != nil {
+		return errors.New("sshvault: the agent is running; turn it off first (app: Settings → Agent, or brew services stop sshvault)")
+	}
+	if err := e.helper.DeleteKey(); err != nil {
+		return err
+	}
+	for _, f := range []string{"device.key", "device.key.pub", "device.json", "state.json", "config"} {
+		if err := os.Remove(filepath.Join(e.home, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	fmt.Println("Reset. sign.log and backups/ are kept; delete them yourself if you want.")
+	return nil
+}

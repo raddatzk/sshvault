@@ -47,7 +47,31 @@ func loadEnv() (*env, error) {
 		return nil, err
 	}
 	e.helper = &enclave.Helper{Path: path, KeyPath: filepath.Join(e.home, "device.key")}
+	if err := e.chooseKeyStore(); err != nil {
+		return nil, err
+	}
 	return e, nil
+}
+
+// chooseKeyStore keeps the device key in the keychain when the helper can (team-signed app
+// bundle, M6.4) and moves an existing device.key file there once. Ad-hoc builds keep the file.
+func (e *env) chooseKeyStore() error {
+	ok, err := e.helper.KeychainAvailable()
+	if err != nil || !ok {
+		return nil // older or ad-hoc helper: file
+	}
+	account, err := filepath.Abs(e.home)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(e.helper.KeyPath); err == nil {
+		if err := e.helper.MigrateToKeychain(account); err != nil {
+			return fmt.Errorf("sshvault: moving the device key into the keychain: %w", err)
+		}
+		fmt.Fprintln(os.Stderr, "Moved this Mac's device key into the keychain (only sshvault can read it there).")
+	}
+	e.helper.Store = enclave.KeychainStore(account)
+	return nil
 }
 
 // deviceFile is device.json in the local folder: ID and name of this Mac.
@@ -83,6 +107,12 @@ func (e *env) device() (vault.Device, error) {
 	// otherwise the vault key (init, pair approve on the other Mac, recover) would be wrapped
 	// for a substituted key (review M2/M4). This does not help against malware that also
 	// swaps device.key itself (DESIGN.md, threat model).
+	if e.helper.Store == "" {
+		if _, err := os.Stat(e.helper.KeyPath); errors.Is(err, fs.ErrNotExist) {
+			return vault.Device{}, errors.New("sshvault: this Mac's device key is in the keychain of the sshvault app; " +
+				"only the app's sshvault command can use it (brew install --cask raddatzk/tap/sshvault)")
+		}
+	}
 	sePub, err := e.helper.PublicKey()
 	if err != nil {
 		return vault.Device{}, fmt.Errorf("sshvault: device key: %w", err)
@@ -101,6 +131,7 @@ func (e *env) ensureDevice(policy string) (vault.Device, bool, error) {
 	if _, err := os.Stat(e.helper.KeyPath); err == nil {
 		return vault.Device{}, false, fmt.Errorf("sshvault: %s exists, but device.json is missing; not overwriting", e.helper.KeyPath)
 	}
+	// In the keychain the helper itself refuses to overwrite an existing key.
 	if _, err := e.helper.Generate(policy); err != nil {
 		return vault.Device{}, false, err
 	}

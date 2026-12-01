@@ -60,7 +60,10 @@ func readEvents(r io.Reader, events func(string)) {
 // on this Mac), not in the iCloud vault.
 type Helper struct {
 	Path    string
-	KeyPath string
+	KeyPath string // the key blob as a file (ad-hoc builds) and, always, KeyPath.pub
+	// Store "keychain:ACCOUNT" keeps the key blob in the data protection keychain (team-signed
+	// helper in the app bundle, M6.4); "" = the file KeyPath.
+	Store string
 	// Preauth: before unwrapping, evaluate an LAContext with the text and pass the same
 	// context to the Secure Enclave. One dialog with our text instead of the default text (M0).
 	Preauth bool
@@ -68,10 +71,15 @@ type Helper struct {
 	Timeout time.Duration
 }
 
-// FindHelper locates sshvault-se: $SSHVAULT_SE (tests), otherwise next to the sshvault binary.
-// Not in PATH, so that no arbitrary sshvault-se gets to see the vault key.
+// AllowHelperOverride is "no" in the app's build (-ldflags -X): there $SSHVAULT_SE is ignored, so
+// that nobody can hand the signed CLI a helper of their own (it would see the vault key when
+// wrapping it for a new Mac).
+var AllowHelperOverride = "yes"
+
+// FindHelper locates sshvault-se: $SSHVAULT_SE (tests, not in the app), otherwise next to the
+// sshvault binary. Not in PATH, so that no arbitrary sshvault-se gets to see the vault key.
 func FindHelper() (string, error) {
-	if p := os.Getenv("SSHVAULT_SE"); p != "" {
+	if p := os.Getenv("SSHVAULT_SE"); p != "" && AllowHelperOverride == "yes" {
 		return p, nil
 	}
 	if exe, err := os.Executable(); err == nil {
@@ -100,6 +108,8 @@ func findHelperIn(dir string) (string, bool) {
 
 type response struct {
 	OK         bool   `json:"ok"`
+	Available  bool   `json:"available"`
+	Trusted    bool   `json:"trusted"`
 	Error      string `json:"error"`
 	Domain     string `json:"domain"`
 	Code       int    `json:"code"`
@@ -150,8 +160,16 @@ func (h *Helper) run(stdin []byte, args ...string) (*response, error) {
 
 // Generate creates the device key. policy: biometry (Touch ID), presence (Touch ID
 // or password) or none (tests only).
+func (h *Helper) keyArgs() []string {
+	args := []string{"--key", h.KeyPath}
+	if h.Store != "" {
+		args = append(args, "--store", h.Store)
+	}
+	return args
+}
+
 func (h *Helper) Generate(policy string) ([]byte, error) {
-	r, err := h.run(nil, "keygen", "--key", h.KeyPath, "--policy", policy)
+	r, err := h.run(nil, append(append([]string{"keygen"}, h.keyArgs()...), "--policy", policy)...)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +178,7 @@ func (h *Helper) Generate(policy string) ([]byte, error) {
 
 // PublicKey reads the public part of the device key (without Touch ID).
 func (h *Helper) PublicKey() ([]byte, error) {
-	r, err := h.run(nil, "pubkey", "--key", h.KeyPath)
+	r, err := h.run(nil, append([]string{"pubkey"}, h.keyArgs()...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +196,7 @@ func (h *Helper) Wrap(devicePublicKey, plaintext []byte) ([]byte, error) {
 }
 
 func (h *Helper) Unwrap(blob []byte, reason string) ([]byte, error) {
-	args := []string{"unwrap", "--key", h.KeyPath, "--reason", reason}
+	args := append(append([]string{"unwrap"}, h.keyArgs()...), "--reason", reason)
 	if h.Preauth {
 		args = append(args, "--preauth")
 	}
@@ -188,3 +206,38 @@ func (h *Helper) Unwrap(blob []byte, reason string) ([]byte, error) {
 	}
 	return r.Plaintext, nil
 }
+
+// KeychainAvailable reports whether the helper can use the keychain access group (team-signed
+// app bundle with the entitlement).
+func (h *Helper) KeychainAvailable() (bool, error) {
+	r, err := h.run(nil, "keychain")
+	if err != nil {
+		return false, err
+	}
+	return r.Available, nil
+}
+
+// MigrateToKeychain moves the key file KeyPath into the keychain under account.
+func (h *Helper) MigrateToKeychain(account string) error {
+	_, err := h.run(nil, "migrate", "--key", h.KeyPath, "--store", KeychainStore(account))
+	return err
+}
+
+// DeleteKey removes the key blob (file or keychain item); KeyPath.pub is left to the caller.
+func (h *Helper) DeleteKey() error {
+	_, err := h.run(nil, append([]string{"delete-key"}, h.keyArgs()...)...)
+	return err
+}
+
+// VerifyPID reports whether a process is the sshvault app or CLI of the helper's team. An
+// ad-hoc helper has no team and trusts every process (only the UID check applies then).
+func (h *Helper) VerifyPID(pid int) (bool, error) {
+	r, err := h.run(nil, "verify-pid", "--pid", fmt.Sprint(pid))
+	if err != nil {
+		return false, err
+	}
+	return r.Trusted, nil
+}
+
+// KeychainStore is the --store value for an account.
+func KeychainStore(account string) string { return "keychain:" + account }

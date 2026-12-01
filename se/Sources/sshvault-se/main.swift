@@ -1,8 +1,8 @@
-// sshvault-se – Swift helper, started as the M0 spike (DESIGN.md, milestone M0).
+// sshvault-se – Swift helper for the Secure Enclave and Touch ID (DESIGN.md).
 //
-// Answers: do Secure Enclave keys and Touch ID work from a locally signed LaunchAgent without
-// a keychain entitlement? For this, the device key does NOT live in the keychain but as a
-// CryptoKit `dataRepresentation` in a file (usable only on this Mac).
+// The device key is a CryptoKit `dataRepresentation` (usable only with this Mac's Secure
+// Enclave). Ad-hoc builds keep it in a file (M0); the team-signed helper in the app bundle keeps
+// it in the data protection keychain and serves only sshvault itself (M6.4, Hardening.swift).
 //
 // Every output is one JSON line on stdout; exit code 0 = ok, 1 = error, 2 = usage error.
 
@@ -40,17 +40,25 @@ func usage(_ message: String? = nil) -> Never {
     sshvault-se – Secure Enclave helper (M0 spike)
 
       info                                   Secure Enclave / Touch ID available?
-      keygen  --key PATH [--policy P] [--force]
-                                             create the device key; writes PATH and PATH.pub
-      pubkey  --key PATH                     print the public key (without Touch ID)
+      keygen  --key PATH [--store S] [--policy P] [--force]
+                                             create the device key; writes it (PATH or the keychain)
+                                             and PATH.pub
+      pubkey  --key PATH [--store S]         print the public key (without Touch ID)
       wrap    (--pub PATH | --pub-b64 B64) [--in FILE] [--out FILE]
                                              wrap for the public key (ECIES)
-      unwrap  --key PATH [--in FILE] [--reason TEXT] [--preauth]
+      unwrap  --key PATH [--store S] [--in FILE] [--reason TEXT] [--preauth]
                                              unwrap; triggers Touch ID depending on the policy
       Without --in: input as Base64 on stdin. Without --out: result as Base64 in the JSON
       ("blob" or "plaintext"). This is how the Go part talks to the helper.
       prompt  --reason TEXT                  only show the Touch ID dialog
       caller [--team ID]                     show (and check) the code signature of the calling process
+      keychain                               is the keychain usable (signed app with the entitlement)?
+      migrate --key PATH --store S           move the device key file into the keychain
+      delete-key --key PATH [--store S]      remove the device key (sshvault reset)
+      verify-pid --pid PID                   is the process the sshvault app or CLI of our team?
+
+      --store keychain:ACCOUNT keeps the key blob in the keychain instead of the file PATH.
+      A team-signed helper serves only the sshvault app and CLI of the same team.
       watch                                  report lock/sleep as JSON lines until stdin closes
       selftest --dir DIR [--policy P] [--reason TEXT] [--preauth]
                                              on the first run, wrap key + 32 bytes,
@@ -134,8 +142,8 @@ func generateKey(policy: Policy) throws -> SecureEnclave.P256.KeyAgreement.Priva
     return try SecureEnclave.P256.KeyAgreement.PrivateKey(compactRepresentable: false, accessControl: access)
 }
 
-func writeKey(_ key: SecureEnclave.P256.KeyAgreement.PrivateKey, to path: String) throws -> String {
-    try Files.writePrivate(key.dataRepresentation, to: url(path))
+func writeKey(_ key: SecureEnclave.P256.KeyAgreement.PrivateKey, to path: String, store: KeyStore? = nil) throws -> String {
+    try (store ?? .file(path)).write(key.dataRepresentation)
     let pub = key.publicKey.x963Representation.base64EncodedString()
     try Files.writePrivate(Data((pub + "\n").utf8), to: url(path + ".pub"))
     return pub
@@ -160,7 +168,11 @@ func evaluate(_ context: LAContext, reason: String) async throws {
 
 struct UnwrapResult { let plaintext: Data; let millis: Int; let preauthMillis: Int? }
 
-func unwrap(keyPath: String, blob: Data, reason: String, preauth: Bool) async throws -> UnwrapResult {
+func keyStore() -> KeyStore {
+    do { return try KeyStore(store: options["--store"], keyPath: required("--key")) } catch { usage("\(error)") }
+}
+
+func unwrap(keyPath: String, blob: Data, reason: String, preauth: Bool, store: KeyStore? = nil) async throws -> UnwrapResult {
     let context = makeContext(reason: reason)
     var preauthMillis: Int?
     if preauth {
@@ -170,7 +182,7 @@ func unwrap(keyPath: String, blob: Data, reason: String, preauth: Bool) async th
     }
     let start = Date()
     let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(
-        dataRepresentation: read(keyPath), authenticationContext: context)
+        dataRepresentation: try (store ?? .file(keyPath)).read(), authenticationContext: context)
     let plaintext = try ECIES.unwrap(blob) { try key.sharedSecretFromKeyAgreement(with: $0) }
     return UnwrapResult(
         plaintext: plaintext, millis: Int(Date().timeIntervalSince(start) * 1000), preauthMillis: preauthMillis)
@@ -209,23 +221,57 @@ case "info":
     emit(out.merging(processInfo()) { a, _ in a })
 
 case "keygen":
+    requireTrustedCaller()
     let path = required("--key")
-    if FileManager.default.fileExists(atPath: url(path).path), !flags.contains("--force") {
-        usage("\(path) already exists (--force to overwrite)")
+    let store = keyStore()
+    if store.exists() {
+        guard flags.contains("--force") else { usage("the device key already exists (--force to overwrite)") }
+        try? store.delete()
     }
     do {
         let policy = policyOption()
-        let pub = try writeKey(try generateKey(policy: policy), to: path)
-        emit(["ok": true, "key": url(path).path, "publicKey": pub, "policy": policy.rawValue])
+        let pub = try writeKey(try generateKey(policy: policy), to: path, store: store)
+        emit(["ok": true, "key": url(path).path, "publicKey": pub, "policy": policy.rawValue,
+              "store": store == .file(path) ? "file" : "keychain"])
     } catch { fail(error) }
 
 case "pubkey":
+    requireTrustedCaller()
     do {
-        let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: read(required("--key")))
+        let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: try keyStore().read())
         emit(["ok": true, "publicKey": key.publicKey.x963Representation.base64EncodedString()])
     } catch { fail(error) }
 
+case "keychain":
+    emit(["ok": true, "available": keychainAvailable(), "team": ownTeam ?? ""])
+
+case "migrate":
+    requireTrustedCaller()
+    do {
+        guard case .keychain(let account) = keyStore() else { usage("migrate needs --store keychain:ACCOUNT") }
+        try migrateToKeychain(file: required("--key"), account: account)
+        emit(["ok": true])
+    } catch { fail(error) }
+
+case "delete-key":
+    requireTrustedCaller()
+    do {
+        let store = keyStore()
+        if store.exists() { try store.delete() }
+        emit(["ok": true])
+    } catch { fail(error) }
+
+case "verify-pid":
+    requireTrustedCaller()
+    guard let raw = options["--pid"], let pid = pid_t(raw), pid > 0 else { usage("--pid PID") }
+    if let team = ownTeam {
+        emit(["ok": true, "trusted": isTrusted(pid: pid, team: team)])
+    } else {
+        emit(["ok": true, "trusted": true, "unchecked": true]) // ad-hoc build: no team to check against
+    }
+
 case "wrap":
+    requireTrustedCaller()
     do {
         let pub: Data
         if let b64 = options["--pub-b64"] {
@@ -244,10 +290,11 @@ case "wrap":
     } catch { fail(error) }
 
 case "unwrap":
+    requireTrustedCaller()
     do {
         let result = try await unwrap(
             keyPath: required("--key"), blob: options["--in"].map(read) ?? readStdinBase64(),
-            reason: options["--reason"] ?? defaultReason, preauth: flags.contains("--preauth"))
+            reason: options["--reason"] ?? defaultReason, preauth: flags.contains("--preauth"), store: keyStore())
         // Plaintext only goes through the pipe to the calling process (sshvault agent / CLI), never
         // into a file (M5: --out from the M0 spike removed).
         var out: [String: Any] = [
@@ -258,6 +305,7 @@ case "unwrap":
     } catch { fail(error) }
 
 case "prompt":
+    requireTrustedCaller()
     do {
         let reason = required("--reason")
         try await evaluate(LAContext(), reason: reason)
@@ -265,6 +313,7 @@ case "prompt":
     } catch { fail(error) }
 
 case "selftest":
+    requireTrustedCaller()
     // State in the folder: device.key, device.key.pub, vault.wrapped, state.json.
     // The plaintext is never stored, only its SHA-256.
     let dir = url(required("--dir"))

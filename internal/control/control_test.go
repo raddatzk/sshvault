@@ -229,3 +229,31 @@ func TestLongRequestIsRejected(t *testing.T) {
 		}
 	}
 }
+
+// M6.4: with a code signing check, an untrusted peer of the same UID gets no answer.
+func TestVerifyRejectsUntrustedPeer(t *testing.T) {
+	b := &fakeBackend{}
+	path := filepath.Join(shortDir(t), "control.sock")
+	l, err := Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	checked := make(chan int, 4)
+	srv := &Server{Backend: b, Hub: &Hub{}, Log: quiet, Verify: func(p agent.Peer) error {
+		checked <- p.PID
+		return errors.New("not signed by the team")
+	}}
+	go srv.Serve(l)
+	if _, err := Lock(path); err == nil {
+		t.Fatal("an untrusted peer must get no answer")
+	}
+	if pid := <-checked; pid != os.Getpid() {
+		t.Fatalf("checked pid %d", pid)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.locks != 0 {
+		t.Fatal("an untrusted peer reached the backend")
+	}
+}
