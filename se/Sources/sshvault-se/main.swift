@@ -6,6 +6,7 @@
 //
 // Jede Ausgabe ist eine JSON-Zeile auf stdout; Exit-Code 0 = ok, 1 = Fehler, 2 = Bedienfehler.
 
+import AppKit
 import CryptoKit
 import Foundation
 import LocalAuthentication
@@ -49,6 +50,7 @@ func usage(_ message: String? = nil) -> Never {
       Ohne --in: Eingabe als Base64 auf stdin. Ohne --out: Ergebnis als Base64 im JSON
       ("blob" bzw. "plaintext"). So spricht der Go-Teil mit dem Helfer.
       prompt  --reason TEXT                  nur den Touch-ID-Dialog zeigen
+      watch                                  Sperre/Ruhezustand als JSON-Zeilen melden, bis stdin schließt
       selftest --dir DIR [--policy P] [--reason TEXT] [--preauth]
                                              beim ersten Lauf Schlüssel + 32 Byte verpacken,
                                              danach (auch nach Neustart) entpacken und vergleichen
@@ -100,6 +102,11 @@ func readStdinBase64() -> Data {
         .trimmingCharacters(in: .whitespacesAndNewlines)
     guard let data = Data(base64Encoded: text) else { usage("stdin enthält kein Base64") }
     return data
+}
+
+/// Run-Loop für Mitteilungen; synchron, weil RunLoop.run() nicht aus async-Kontext laufen darf.
+func runMainLoopForever() -> Never {
+    while true { RunLoop.main.run() }
 }
 
 enum Policy: String { case biometry, presence, none }
@@ -307,6 +314,36 @@ case "selftest":
         emit(out)
         exit(matches ? 0 : 1)
     } catch { fail(error, out) }
+
+case "watch":
+    // Für den Agent: Bei Bildschirmsperre, Bildschirmschoner, Ruhezustand und Benutzerwechsel
+    // verwirft er Freigaben und Vault Key. Jeder Prozess des Benutzers kann diese Mitteilungen
+    // auch fälschen; das löst aber nur ein zusätzliches Sperren aus, nie ein Entsperren.
+    let distributed = DistributedNotificationCenter.default()
+    for (name, event) in [
+        ("com.apple.screenIsLocked", "locked"),
+        ("com.apple.screensaver.didstart", "screensaver"),
+        ("com.apple.screenIsUnlocked", "unlocked"),
+    ] {
+        distributed.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { _ in
+            emit(["event": event])
+        }
+    }
+    let workspace = NSWorkspace.shared.notificationCenter
+    for (name, event) in [
+        (NSWorkspace.willSleepNotification, "sleep"),
+        (NSWorkspace.screensDidSleepNotification, "screens-sleep"),
+        (NSWorkspace.sessionDidResignActiveNotification, "session-inactive"),
+    ] {
+        workspace.addObserver(forName: name, object: nil, queue: .main) { _ in emit(["event": event]) }
+    }
+    // Endet der Agent, schließt sich stdin: dann ebenfalls beenden.
+    Thread.detachNewThread {
+        _ = FileHandle.standardInput.readDataToEndOfFile()
+        exit(0)
+    }
+    emit(["event": "ready"])
+    runMainLoopForever()
 
 default:
     usage("unbekannter Befehl \(command)")

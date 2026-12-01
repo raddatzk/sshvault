@@ -83,7 +83,7 @@ func TestListReturnsPublicKeysWithComments(t *testing.T) {
 func TestSignEd25519Verifies(t *testing.T) {
 	ed := newEd25519(t)
 	s, _ := newSession(t, AllowAll{}, ed)
-	data := []byte("session data")
+	data := authData([]byte("sid"), "git", ed.PublicKey(), nil)
 
 	sig, err := s.Sign(ed.PublicKey(), data)
 	if err != nil {
@@ -97,7 +97,7 @@ func TestSignEd25519Verifies(t *testing.T) {
 func TestSignRSAHonoursHashFlags(t *testing.T) {
 	r := newRSA(t)
 	s, _ := newSession(t, AllowAll{}, newEd25519(t), r)
-	data := []byte("session data")
+	data := authData([]byte("sid"), "git", r.PublicKey(), nil)
 
 	for flags, format := range map[sshagent.SignatureFlags]string{
 		sshagent.SignatureFlagRsaSha256: ssh.KeyAlgoRSASHA256,
@@ -118,7 +118,8 @@ func TestSignRSAHonoursHashFlags(t *testing.T) {
 
 func TestSignUnknownKeyFails(t *testing.T) {
 	s, _ := newSession(t, AllowAll{}, newEd25519(t))
-	if _, err := s.Sign(newEd25519(t).PublicKey(), []byte("x")); err == nil {
+	other := newEd25519(t).PublicKey()
+	if _, err := s.Sign(other, authData([]byte("sid"), "git", other, nil)); err == nil {
 		t.Fatal("Signatur mit unbekanntem Schlüssel erwartet Fehler")
 	}
 }
@@ -128,7 +129,7 @@ func TestApproverSeesPeerAndKeyAndCanDeny(t *testing.T) {
 	approver := &recordingApprover{err: errors.New("abgelehnt")}
 	s, _ := newSession(t, approver, ed)
 
-	if _, err := s.Sign(ed.PublicKey(), []byte("x")); err == nil {
+	if _, err := s.Sign(ed.PublicKey(), authData([]byte("sid"), "git", ed.PublicKey(), nil)); err == nil {
 		t.Fatal("abgelehnte Freigabe muss die Signatur verhindern")
 	}
 	if len(approver.requests) != 1 {
@@ -154,7 +155,7 @@ func TestApprovalHappensBeforeDecrypt(t *testing.T) {
 		order = append(order, "approve")
 		return errors.New("nein")
 	}), quiet)
-	if _, err := a.Session(Peer{}).Sign(ed.PublicKey(), []byte("x")); err == nil {
+	if _, err := a.Session(Peer{}).Sign(ed.PublicKey(), authData([]byte("sid"), "git", ed.PublicKey(), nil)); err == nil {
 		t.Fatal("abgelehnte Freigabe muss die Signatur verhindern")
 	}
 	if len(order) != 1 || order[0] != "approve" {
@@ -175,7 +176,8 @@ func (k *orderKeys) Signer(e Entry) (ssh.Signer, func(), error) {
 func TestApproverNotAskedForUnknownKey(t *testing.T) {
 	approver := &recordingApprover{}
 	s, _ := newSession(t, approver, newEd25519(t))
-	_, _ = s.Sign(newEd25519(t).PublicKey(), []byte("x"))
+	other := newEd25519(t).PublicKey()
+	_, _ = s.Sign(other, authData([]byte("sid"), "git", other, nil))
 	if len(approver.requests) != 0 {
 		t.Fatal("für unbekannte Schlüssel darf kein Dialog erscheinen")
 	}
@@ -206,9 +208,31 @@ func TestMutationsAreRefused(t *testing.T) {
 	}
 }
 
+func TestAuditSeesResult(t *testing.T) {
+	ed := newEd25519(t)
+	keys := NewMemoryKeys()
+	keys.Add(ed, "ed")
+	var events []Event
+	a := New(keys, AllowAll{}, quiet)
+	a.Audit = func(e Event) { events = append(events, e) }
+	s := a.Session(Peer{PID: 7})
+	if _, err := s.Sign(ed.PublicKey(), authData([]byte("sid"), "git", ed.PublicKey(), nil)); err != nil {
+		t.Fatal(err)
+	}
+	a.Approver = ApproverFunc(func(Request) error { return errors.New("nein") })
+	_, _ = s.Sign(ed.PublicKey(), authData([]byte("sid"), "git", ed.PublicKey(), nil))
+	if len(events) != 2 || events[0].Err != nil || events[0].Alg != ssh.KeyAlgoED25519 || events[1].Err == nil {
+		t.Fatalf("Audit: %+v", events)
+	}
+	_, _ = s.Sign(ed.PublicKey(), []byte("SSHSIG-commit"))
+	if len(events) != 3 || !errors.Is(events[2].Err, ErrNotAuthRequest) || events[2].Request.Comment != "ed" {
+		t.Fatalf("abgelehnte Commit-Signatur nicht im Audit: %+v", events)
+	}
+}
+
 func TestExtensionsUnsupported(t *testing.T) {
 	s, _ := newSession(t, AllowAll{}, newEd25519(t))
-	for _, ext := range []string{"session-bind@openssh.com", "query", "foo@example.com"} {
+	for _, ext := range []string{"query", "foo@example.com"} {
 		if _, err := s.Extension(ext, nil); !errors.Is(err, sshagent.ErrExtensionUnsupported) {
 			t.Errorf("%s: %v, erwartet ErrExtensionUnsupported", ext, err)
 		}

@@ -66,24 +66,52 @@ func (k *Keys) Lookup(pub ssh.PublicKey) (agent.Entry, error) {
 func (k *Keys) Signer(e agent.Entry) (ssh.Signer, func(), error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if k.u == nil {
-		u, err := k.v.Unlock(k.reason)
-		if err != nil {
-			return nil, nil, err
-		}
-		k.u = u
+	if err := k.unlockLocked(k.reason); err != nil {
+		return nil, nil, err
 	}
-	signer, release, err := k.u.Signer(e.ID)
+	signer, info, release, err := k.u.signerWithInfo(e.ID)
 	if err != nil {
 		return nil, nil, err
 	}
-	// Lookup kann aus unauthentisierten Daten stammen: Nur signieren, wenn der entschlüsselte
-	// Schlüssel genau der angefragte ist.
+	// Lookup kann aus unauthentisierten Daten stammen (vor dem Entsperren): Nur signieren,
+	// wenn der entschlüsselte Schlüssel der angefragte ist und der Name, den der
+	// Freigabedialog gezeigt hat, der geprüfte Name ist.
 	if string(signer.PublicKey().Marshal()) != string(e.PublicKey.Marshal()) {
 		release()
 		return nil, nil, tampered("Eintrag %s gehört nicht zum angefragten Schlüssel", e.ID)
 	}
+	if info.Name != e.Comment {
+		release()
+		return nil, nil, tampered("Eintrag %s: Name im Dialog (%q) ist nicht der geprüfte (%q)", e.ID, e.Comment, info.Name)
+	}
 	return signer, release, nil
+}
+
+// Unlocked meldet, ob der Vault Key im Speicher ist.
+func (k *Keys) Unlocked() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.u != nil
+}
+
+// Unlock entsperrt mit dem Text des Freigabedialogs (approve.Vault): ein einziger
+// Touch-ID-Dialog für Freigabe und Secure Enclave.
+func (k *Keys) Unlock(reason string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.unlockLocked(reason)
+}
+
+func (k *Keys) unlockLocked(reason string) error {
+	if k.u != nil {
+		return nil
+	}
+	u, err := k.v.Unlock(reason)
+	if err != nil {
+		return err
+	}
+	k.u = u
+	return nil
 }
 
 // Lock verwirft den Vault Key aus dem Speicher.

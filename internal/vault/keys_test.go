@@ -91,6 +91,45 @@ func TestKeysListVerifiedAfterUnlock(t *testing.T) {
 	}
 }
 
+func TestKeysUnlockWithReason(t *testing.T) {
+	f := newFixture(t)
+	gh := f.importKey("github", genKeys(t)["ed25519"])
+	k := NewKeys(f.vault, "Standardtext")
+	if k.Unlocked() {
+		t.Fatal("frisch gesperrt erwartet")
+	}
+	before := f.enclave.unwraps
+	if err := k.Unlock("für git den Schlüssel „github“ verwenden"); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.Unlock("nochmal"); err != nil || !k.Unlocked() {
+		t.Fatal("zweites Unlock darf nicht erneut entpacken")
+	}
+	entry, _ := k.Lookup(gh.PublicKey)
+	if _, _, err := k.Signer(entry); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.enclave.unwraps - before; got != 1 {
+		t.Fatalf("%d-mal entpackt, erwartet 1", got)
+	}
+	if f.enclave.lastReason != "für git den Schlüssel „github“ verwenden" {
+		t.Fatalf("Secure Enclave bekam %q", f.enclave.lastReason)
+	}
+}
+
+// Der Freigabedialog zeigt den Namen aus Lookup. Vor dem Entsperren ist der nicht geprüft;
+// stimmt er nicht mit dem geprüften Eintrag überein, wird nicht signiert.
+func TestKeysSignerRefusesNameShownInDialogIfNotVerified(t *testing.T) {
+	f := newFixture(t)
+	gh := f.importKey("github", genKeys(t)["ed25519"])
+	k := NewKeys(f.vault, "x")
+	entry, _ := k.Lookup(gh.PublicKey)
+	entry.Comment = "harmlos" // so hätte ein gefälschter Listeneintrag ihn genannt
+	if _, _, err := k.Signer(entry); !errors.Is(err, ErrTampered) {
+		t.Fatalf("falscher Name im Dialog: %v, erwartet ErrTampered", err)
+	}
+}
+
 func TestKeysUnknownKey(t *testing.T) {
 	f := newFixture(t)
 	f.importKey("github", genKeys(t)["ed25519"])

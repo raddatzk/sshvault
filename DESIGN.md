@@ -91,27 +91,31 @@ Der Agent beherrscht nur zwei Nachrichten, Schlüssel auflisten und signieren; a
 Über `golang.org/x/crypto/ssh/agent`, eigene Implementierung des `ExtendedAgent`-Interfaces.
 
 - `REQUEST_IDENTITIES` (11): öffentliche Schlüssel aus dem Tresor, ohne Entsperren.
-- Reihenfolge beim Signieren: Eintrag nachschlagen (ohne Entsperren), Freigabe, erst dann entschlüsseln. So kommt in M3 der Dialog mit Programm und Zielhost vor jeder Touch-ID-Abfrage der Secure Enclave.
-- M3: Der Agent parst die zu signierenden Daten und signiert nur SSH-Anmeldungen, deren Session-ID zur `session-bind`-Erweiterung passt. `SSHSIG` (Datei- und Commit-Signaturen) lehnt er ab, sonst könnte jeder lokale Prozess mit dem Anmeldeschlüssel Commits signieren lassen (Review M2). Den Text für den Dialog liefert der geprüfte Eintrag.
+- Reihenfolge beim Signieren: Daten prüfen, Eintrag nachschlagen (ohne Entsperren), Freigabe, erst dann entschlüsseln. So kommt der Dialog mit Programm und Zielhost vor jeder Touch-ID-Abfrage der Secure Enclave.
+- Signiert werden nur SSH-Anmeldungen (RFC 4252 `publickey` und OpenSSHs `publickey-hostbound-v00`), bei denen der Schlüssel in den Daten der angefragte ist. Ist die Verbindung per `session-bind` gebunden, müssen auch Session-ID und Host-Key passen. `SSHSIG` (Datei- und Commit-Signaturen) und beliebige andere Daten lehnt der Agent ohne Dialog ab und protokolliert den Versuch. Clients ohne `session-bind` (ältere OpenSSH, x/crypto) dürfen sich anmelden; der Zielhost gilt dann als unbekannt.
+- Nach der Freigabe prüft der Agent, dass der geprüfte Name des Eintrags der im Dialog gezeigte ist. Vor dem Entsperren stammt der Name aus der unauthentisierten Liste.
 - `SIGN_REQUEST` (13): Signatur, bei RSA mit den Flags für `rsa-sha2-256` und `rsa-sha2-512`.
 - `ADD_IDENTITY`, `REMOVE_IDENTITY`, `LOCK`/`UNLOCK`: lehnt der Agent ab. Schlüssel kommen nur über die CLI in den Tresor.
-- Erweiterung `session-bind@openssh.com` (OpenSSH ab 8.9): liefert Zielhost und ob die Anfrage weitergeleitet wurde. Damit kann der Dialog den Zielhost nennen und weitergeleitete Anfragen abweisen. x/crypto parst sie nicht; der Agent wertet die Rohdaten in M3 selbst aus (Format: PROTOCOL.agent in OpenSSH).
+- Erweiterung `session-bind@openssh.com` (OpenSSH ab 8.9): liefert Host-Key, Session-ID, die Signatur des Hosts darüber und ob die Anfrage weitergeleitet wurde. x/crypto parst sie nicht; der Agent prüft die Host-Signatur selbst (`internal/agent/bind.go`). Erlaubt ist ein Bind pro Verbindung. Ist `is_forwarding` gesetzt, sperrt der Agent die Verbindung für Signaturen.
+- `session-bind` liefert nur den Host-Key, nicht den eingetippten Namen. Den Namen für Dialog und Regeln sucht der Agent über den Host-Key in `~/.ssh/known_hosts` und `/etc/ssh/ssh_known_hosts`. Gehashte Einträge lassen sich nicht zurückrechnen; dann zeigt der Dialog den Fingerprint.
 
 ### Ablauf einer Freigabe
 
-1. Verbindung am Unix-Socket: UID des Gegenübers prüfen (`LOCAL_PEERCRED`, was `getpeereid` auf macOS intern nutzt), fremde UIDs sofort trennen.
-2. PID des Gegenübers per `LOCAL_PEERPID` holen, Programmpfad und Elternkette auflösen (ssh ← git ← iTerm2).
-3. Liegt eine gültige Freigabe im Cache (gleicher Schlüssel, gleiches Programm, jünger als die Cache-Dauer), direkt signieren.
-4. Sonst `LAContext.evaluatePolicy` mit `deviceOwnerAuthenticationWithBiometrics` und einem Text wie „für git (iTerm2) den Schlüssel github für github.com verwenden“. macOS stellt „„sshvault-se“ möchte“ davor, daher als Satzrest formulieren (M0). Freigaben brauchen ein Zeitlimit, sonst wartet der Helfer unbegrenzt auf einen Dialog.
-5. Ist der Vault Key nicht im Speicher, ihn über die Secure Enclave entpacken. Je nach Zugriffsregel des Geräteschlüssels löst das selbst eine Touch-ID-Abfrage aus. Schritt 4 und 5 teilen sich deshalb einen `LAContext`; laut M0 bleibt es dann bei einem Dialog.
-6. Eintrag entschlüsseln, signieren, Klartext-Schlüssel sofort überschreiben, Mitteilung und Logeintrag schreiben.
+1. Verbindung am Unix-Socket: UID des Gegenübers prüfen (`LOCAL_PEERCRED`, was `getpeereid` auf macOS intern nutzt), fremde UIDs sofort trennen. PID per `LOCAL_PEERPID` merken.
+2. Daten prüfen (siehe Protokoll), Eintrag nachschlagen.
+3. Elternkette vom Kernel lesen (`kern.proc.pid`, Pfad aus `kern.procargs2`): z. B. ssh ← git ← zsh ← login ← iTerm2. Als Programm gilt das erste Glied oberhalb von ssh, das keine Shell ist (hier git), als App die erste `.app` in der Kette (hier iTerm).
+4. Liegt eine gültige Freigabe im Cache, direkt weiter. Der Cache-Schlüssel ist SSH-Schlüssel + Host-Key + Programmpfad + App-Pfad; jede Abweichung fragt neu.
+5. Sonst Touch ID mit dem Text „für git (iTerm) den Schlüssel „github“ für git@github.com verwenden“. macOS stellt „„sshvault-se“ möchte“ davor (M0). Ist der Vault Key nicht im Speicher, erledigt das Entsperren die Freigabe: Der Helfer evaluiert `LAContext` mit diesem Text und gibt denselben Kontext an die Secure Enclave (`unwrap --preauth`). Das ergibt einen Dialog statt zweier. Dialoge brechen nach 60 s ab. Gleichzeitige Anfragen warten aufeinander und nutzen dann den Cache.
+6. Entschlüsseln, signieren, Klartext überschreiben (soweit Go es zulässt).
+7. Jede Anfrage, auch eine abgelehnte, landet im Log `sign.log` (JSON-Zeilen: Zeit, Ergebnis, Schlüssel, Host, Benutzer, Programm, Kette). Nach jeder erfolgreichen Signatur kommt eine Mitteilung über `osascript`; Titel und Text gehen als Argumente hinein, nicht ins Skript.
 
 ### Socket & Konfiguration
 
 - Socket unter `~/Library/Application Support/sshvault/agent.sock`, Ordner `0700`, Socket `0600`. Unix-Socket-Pfade sind auf macOS auf 103 Byte begrenzt; der Agent prüft das vorab. Ein verwaister Socket wird ersetzt, ein laufender Agent nicht.
 - In `~/.ssh/config`: `Host *` → `IdentityAgent` auf diesen Socket (ersetzt dort den heutigen Secretive-Eintrag). `SSH_AUTH_SOCK` wird nicht angefasst.
 - Git-Signing hängt nicht an `SSH_AUTH_SOCK`: `gpg.ssh.program` zeigt auf `~/.local/bin/git-ssh-sign`, das immer den macOS-Agent nutzt (`launchctl getenv SSH_AUTH_SOCK`) und `git_signing` bei Bedarf mit der Passphrase aus dem Schlüsselbund nachlädt. Das ist nötig, weil Programme wie die Claude-App `SSH_AUTH_SOCK` selbst setzen (dort auf Secretive).
-- Cache-Dauer konfigurierbar, Vorschlag 5 Minuten. Bildschirmsperre und Ruhezustand leeren Cache und Vault Key.
+- Freigabedauer in `~/Library/Application Support/sshvault/config`, bewusst lokal und nicht in iCloud. Standard ist 1 Minute, Obergrenze 15 Minuten. Regeln pro Host (Namensmuster aus known_hosts oder `SHA256:`-Fingerprint) und pro Schlüssel; treffen beide zu, gilt der kürzere Wert. `notify yes|no` schaltet die Mitteilungen. Ein Fehler in der Datei verhindert den Start.
+- Sperre: `sshvault-se watch` meldet Bildschirmsperre, Bildschirmschoner, Ruhezustand, schlafende Bildschirme und Benutzerwechsel. Der Agent verwirft dann alle Freigaben und den Vault Key. Läuft der Watcher nicht, gilt der sichere Modus bis zu seinem Neustart (alle 5 s): keine Freigaben im Cache, und der Vault Key wird nach jeder Signatur verworfen. Gefälschte Sperr-Mitteilungen eines lokalen Prozesses können nur zusätzlich sperren.
 
 ## Bedrohungsmodell
 
@@ -175,9 +179,9 @@ Sechs Meilensteine, jeder für sich lauffähig. M0 kommt zuerst, weil er die ris
 | M0 Spike | Swift-Helfer erzeugt Geräteschlüssel, verpackt und entpackt 32 Byte, zeigt Touch ID aus einem LaunchAgent heraus | Entpacken klappt nach Neustart, Dialog erscheint, Entitlement-Frage beantwortet |
 | M1 Agent-MVP | ServeAgent mit einem ed25519-Schlüssel im Speicher, UID-Prüfung, Socket-Rechte | `ssh-add -L` und `ssh -T git@github.com` funktionieren über IdentityAgent; Integrationstest gegen einen x/crypto/ssh-Testserver |
 | M2 Tresor | Dateiformat, Vault Key, AEAD, Manifest mit HMAC, Import aus OpenSSH inkl. Passphrase, CLI import/list/rm | Round-Trip-Tests; veränderte Einträge, vertauschte Dateien und alte Manifeste werden erkannt. **Erledigt**, inkl. `init`, `verify`, Agent aus dem Tresor und Review (siehe unten). |
-| M3 Freigabe | Touch ID pro Signatur, Peer-PID mit Elternkette, session-bind, Cache, Leeren bei Sperre, Mitteilungen, Log | Dialog nennt Programm und Zielhost; nach Bildschirmsperre wird erneut gefragt |
+| M3 Freigabe | Touch ID pro Signatur, Peer-PID mit Elternkette, session-bind, Cache, Leeren bei Sperre, Mitteilungen, Log | Dialog nennt Programm und Zielhost; nach Bildschirmsperre wird erneut gefragt. **Erledigt** (1. Dez. 2026, mit Touch ID: ein Dialog, danach Cache, nach Sperre wieder Dialog; ssh und git gegen github.com). |
 | M4 Geräte & Recovery | pair request/approve, Prüfcode, Recovery mit Argon2id, Rotation des Vault Keys | Zweiter Mac koppelt sich; frisches Gerät kommt nur mit Recovery-Passphrase an die Schlüssel |
-| M5 Betrieb | LaunchAgent-Plist, Installationsskript, ssh/config-Schnipsel, Signatur, optional Homebrew-Tap | Frischer Mac läuft nach Anleitung in unter 10 Minuten |
+| M5 Betrieb | LaunchAgent-Plist, Installationsskript, ssh/config-Schnipsel, Signatur, optional Homebrew-Tap. Aus M3: Der Socket-Pfad enthält ein Leerzeichen („Application Support“). Das stolpert in `GIT_SSH_COMMAND` und `-o IdentityAgent=…`, daher einen Symlink ohne Leerzeichen anbieten (z. B. `~/.ssh/sshvault.sock`). | Frischer Mac läuft nach Anleitung in unter 10 Minuten |
 
 ### Arbeitsweise mit Claude Code
 
@@ -197,7 +201,7 @@ Ein separater Agent ohne Kontext hat M1 und M2 gegen das Bedrohungsmodell geprü
 - **`device.key.pub` statt Secure Enclave (niedrig).** Jetzt vergleicht `init` den öffentlichen Schlüssel mit der Secure Enclave.
 
 Offen und eingeplant:
-- Signieren nur von SSH-Anmeldungen (M3).
+- ~~Signieren nur von SSH-Anmeldungen (M3).~~ Umgesetzt in M3.
 - Helfer per Code-Signatur prüfen und Spike-Funktionen entfernen (M5).
 - MAC über die kanonische JSON-Form: Das Format hängt am Verhalten von `encoding/json`. Bei einem Formatwechsel MAC über Rohbytes oder `ssh.Marshal` erwägen.
 - Zwei Geräte, die gleichzeitig ändern, können sich gegenseitig überschreiben (relevant ab M4).
@@ -207,7 +211,7 @@ Offen und eingeplant:
 - [x] Funktionieren Secure-Enclave-Schlüssel und Touch ID aus einem lokal signierten LaunchAgent ohne Keychain-Entitlement? (M0) – **Ja**, auch nach Neustart: CryptoKit-`dataRepresentation` als Datei, ad-hoc + Hardened Runtime, 0 Entitlements. Details in [se/M0.md](se/M0.md).
 - [ ] Stimmt es, dass ein synchronisierter Schlüsselbund-Eintrag keine Zugriffsregel mit Biometrie erlaubt? Relevant nur, falls Variante A doch interessant wird.
 - [x] Unterstützt `x/crypto/ssh/agent` die Erweiterung `session-bind@openssh.com`, oder muss der Agent sie selbst parsen? – **Selbst parsen** (M1): x/crypto reicht Erweiterungen roh an `ExtendedAgent.Extension` durch. OpenSSH 10.5 sendet `session-bind@openssh.com` tatsächlich (179 Byte bei github.com), pro Verbindung vor der ersten Signatur. Der Zustand gehört deshalb in die Session pro Verbindung.
-- [ ] Cache-Dauer: 0, 1 oder 5 Minuten als Standard, und pro Schlüssel einstellbar?
+- [x] Cache-Dauer: 0, 1 oder 5 Minuten als Standard, und pro Schlüssel einstellbar? – **1 Minute**, einstellbar global, pro Host und pro Schlüssel (M3, siehe „Socket & Konfiguration“).
 - [ ] Wird RSA wirklich gebraucht, oder reichen ed25519 und ECDSA?
 - [ ] Welche Hosts aus der ssh/config sollen über sshvault laufen, welche brauchen einen eigenen Notfallzugang?
 - [ ] Wo liegt die Recovery-Passphrase: Papier im Tresor, Apple Passwörter, beides?

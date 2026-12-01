@@ -15,11 +15,13 @@ import (
 	"strings"
 	"syscall"
 	"text/tabwriter"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/term"
 
 	"sshvault/internal/agent"
+	"sshvault/internal/approve"
 	"sshvault/internal/server"
 	"sshvault/internal/vault"
 )
@@ -44,6 +46,15 @@ Umgebung:
   SSHVAULT_HOME   lokaler Ordner für Geräteschlüssel, Zustand und Socket
                   (Standard: ~/Library/Application Support/sshvault)
   SSHVAULT_SE     Pfad zum Helfer sshvault-se (Standard: neben sshvault)
+
+Freigaben: ~/Library/Application Support/sshvault/config (Standard: approve-for 1m)
+  approve-for 1m
+  notify yes
+  host github.com
+    approve-for 5m
+  key prod
+    approve-for 0
+Signatur-Log: ~/Library/Application Support/sshvault/sign.log
 
 Einbinden in ~/.ssh/config (SSH_AUTH_SOCK bleibt unverändert):
   Host *
@@ -280,9 +291,35 @@ func cmdAgent(args []string) error {
 	if *socket == "" {
 		*socket = filepath.Join(env.home, "agent.sock")
 	}
+	cfg, err := approve.LoadConfig(filepath.Join(env.home, "config"))
+	if err != nil {
+		return err
+	}
+	// Im Agent: ein Dialog mit unserem Text für Freigabe und Secure Enclave (M0), und kein
+	// Dialog bleibt ewig stehen.
+	env.helper.Preauth = true
+	env.helper.Timeout = 60 * time.Second
+
 	keys := vault.NewKeys(v, "den Tresor für SSH entsperren")
 	keys.Warn = func(err error) { log.Warn("Tresor", "err", err) }
 	defer keys.Lock()
+
+	userHome, _ := os.UserHomeDir()
+	approver := &approve.Approver{
+		Prompter:   env.helper,
+		Vault:      keys,
+		Config:     cfg,
+		KnownHosts: []string{filepath.Join(userHome, ".ssh", "known_hosts"), "/etc/ssh/ssh_known_hosts"},
+		Log:        log,
+	}
+	audit := &approve.Audit{Approver: approver, File: filepath.Join(env.home, "sign.log"), Notify: approve.NotifyMacOS, Log: log}
+	ag := agent.New(keys, approver, log)
+	ag.Audit = func(ev agent.Event) {
+		audit.Record(ev)
+		if approver.Degraded() {
+			keys.Lock() // ohne Sperr-Überwachung den Vault Key nicht im Speicher lassen
+		}
+	}
 
 	l, err := server.Listen(*socket)
 	if err != nil {
@@ -300,8 +337,17 @@ func cmdAgent(args []string) error {
 		l.Close()
 		return err
 	}
-	log.Info("bereit", "socket", *socket, "vault", v.Dir, "keys", len(entries))
-	srv := &server.Server{Agent: agent.New(keys, agent.AllowAll{}, log), Log: log}
+	watcher := &approve.LockWatcher{
+		Start:       env.helper.Watch,
+		OnLock:      func() { keys.Lock(); approver.Clear() },
+		SetDegraded: approver.SetDegraded,
+		Log:         log,
+		Backoff:     5 * time.Second,
+	}
+	go watcher.Run(ctx)
+
+	log.Info("bereit", "socket", *socket, "vault", v.Dir, "keys", len(entries), "approve-for", cfg.ApproveFor, "notify", cfg.Notify)
+	srv := &server.Server{Agent: ag, Log: log}
 	err = srv.Serve(l)
 	log.Info("beendet")
 	return err

@@ -3,22 +3,69 @@
 package enclave
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
+
+// Prompt zeigt den Touch-ID-Dialog „„sshvault-se“ möchte <reason>“.
+func (h *Helper) Prompt(reason string) error {
+	_, err := h.run(nil, "prompt", "--reason", reason)
+	return err
+}
+
+// Watch startet `sshvault-se watch` und liefert dessen Ereignisse (locked, sleep, …) bis
+// der Helfer endet oder ctx abläuft. Der Helfer beendet sich selbst, wenn stdin schließt.
+func (h *Helper) Watch(ctx context.Context, events func(string)) error {
+	cmd := exec.CommandContext(ctx, h.Path, "watch")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	defer stdin.Close()
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	readEvents(stdout, events)
+	return cmd.Wait()
+}
+
+func readEvents(r io.Reader, events func(string)) {
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		var ev struct {
+			Event string `json:"event"`
+		}
+		if json.Unmarshal(sc.Bytes(), &ev) == nil && ev.Event != "" {
+			events(ev.Event)
+		}
+	}
+}
 
 // Helper ruft sshvault-se auf. KeyPath ist der Geräteschlüssel (Secure-Enclave-Blob,
 // nur auf diesem Mac verwendbar), nicht im iCloud-Tresor.
 type Helper struct {
 	Path    string
 	KeyPath string
+	// Preauth: vor dem Entpacken LAContext mit dem Text evaluieren und denselben Kontext an
+	// die Secure Enclave geben. Ein Dialog mit unserem Text statt des Standardtexts (M0).
+	Preauth bool
+	// Timeout bricht Dialoge ab, die niemand beantwortet (0 = unbegrenzt).
+	Timeout time.Duration
 }
 
 // FindHelper sucht sshvault-se: $SSHVAULT_SE, neben dem sshvault-Programm, dann im PATH.
@@ -56,12 +103,21 @@ type response struct {
 var ErrCanceled = errors.New("sshvault: Freigabe abgebrochen")
 
 func (h *Helper) run(stdin []byte, args ...string) (*response, error) {
-	cmd := exec.Command(h.Path, args...)
+	ctx := context.Background()
+	if h.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, h.Timeout)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, h.Path, args...)
 	cmd.Stdin = bytes.NewReader(stdin)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()
 	defer clear(stdout.Bytes())
+	if ctx.Err() == context.DeadlineExceeded {
+		return nil, fmt.Errorf("%w (keine Antwort nach %v)", ErrCanceled, h.Timeout)
+	}
 
 	var r response
 	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &r); err != nil {
@@ -112,7 +168,11 @@ func (h *Helper) Wrap(devicePublicKey, plaintext []byte) ([]byte, error) {
 }
 
 func (h *Helper) Unwrap(blob []byte, reason string) ([]byte, error) {
-	r, err := h.run([]byte(base64.StdEncoding.EncodeToString(blob)), "unwrap", "--key", h.KeyPath, "--reason", reason)
+	args := []string{"unwrap", "--key", h.KeyPath, "--reason", reason}
+	if h.Preauth {
+		args = append(args, "--preauth")
+	}
+	r, err := h.run([]byte(base64.StdEncoding.EncodeToString(blob)), args...)
 	if err != nil {
 		return nil, err
 	}

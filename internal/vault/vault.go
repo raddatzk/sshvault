@@ -490,19 +490,30 @@ func (u *Unlocked) Remove(nameOrID string) (Info, error) {
 
 // Signer entschlüsselt einen Eintrag. release überschreibt den Klartext, soweit möglich.
 func (u *Unlocked) Signer(id string) (ssh.Signer, func(), error) {
+	signer, _, release, err := u.signerWithInfo(id)
+	return signer, release, err
+}
+
+// signerWithInfo liefert zusätzlich die geprüften Metadaten des Eintrags.
+func (u *Unlocked) signerWithInfo(id string) (ssh.Signer, Info, func(), error) {
 	m, err := u.load()
 	if err != nil {
-		return nil, nil, err
+		return nil, Info{}, nil, err
 	}
 	hash, ok := m.Entries[id]
 	if !ok {
-		return nil, nil, fmt.Errorf("%w: %s", ErrNotFound, id)
+		return nil, Info{}, nil, fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
 	e, err := u.v.readEntry(id, hash)
 	if err != nil {
-		return nil, nil, err
+		return nil, Info{}, nil, err
 	}
-	return u.decrypt(e)
+	info, err := e.info()
+	if err != nil {
+		return nil, Info{}, nil, err
+	}
+	signer, release, err := u.decrypt(e)
+	return signer, info, release, err
 }
 
 func (u *Unlocked) decrypt(e entryFile) (ssh.Signer, func(), error) {

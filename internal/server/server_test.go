@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,6 +20,20 @@ import (
 
 	"sshvault/internal/agent"
 )
+
+// authData baut eine minimale publickey-Anmeldung (RFC 4252 §7), wie sie der Agent signiert.
+func authData(key ssh.PublicKey) []byte {
+	return ssh.Marshal(struct {
+		SessionID []byte
+		Type      [1]byte
+		User      string
+		Service   string
+		Method    string
+		HasSig    bool
+		Algo      string
+		PubKey    []byte
+	}{[]byte("sid"), [1]byte{50}, "git", "ssh-connection", "publickey", true, key.Type(), key.Marshal()})
+}
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
@@ -200,7 +215,7 @@ func TestServeReportsRealPeer(t *testing.T) {
 	path := startAgent(t, srv)
 
 	client, _ := dialAgent(t, path)
-	if _, err := client.Sign(s.PublicKey(), []byte("x")); err != nil {
+	if _, err := client.Sign(s.PublicKey(), authData(s.PublicKey())); err != nil {
 		t.Fatal(err)
 	}
 	if seen.UID != os.Getuid() || seen.PID != os.Getpid() {
@@ -254,7 +269,7 @@ func TestSSHLoginThroughAgent(t *testing.T) {
 		{"unbekannter Schlüssel", other.PublicKey(), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			addr := sshTestServer(t, tc.authorized)
+			addr, _, _ := sshTestServer(t, tc.authorized)
 			client, _ := dialAgent(t, path)
 			conn, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{
 				User:            "git",
@@ -274,12 +289,20 @@ func TestSSHLoginThroughAgent(t *testing.T) {
 
 // sshTestServer akzeptiert genau einen Schlüssel. RSA nur mit rsa-sha2-*, nicht mit SHA-1:
 // ein erfolgreicher RSA-Login belegt damit, dass der Agent die Hash-Flags beachtet.
-func sshTestServer(t *testing.T, authorized ssh.PublicKey) string {
+// Liefert Adresse, Host-Key und einen Kanal, der jede erfolgreiche Anmeldung meldet.
+func sshTestServer(t *testing.T, authorized ssh.PublicKey) (string, ssh.PublicKey, chan string) {
 	t.Helper()
+	logins := make(chan string, 4)
+	hostKey := signer(t, false)
 	cfg := &ssh.ServerConfig{
 		PublicKeyAuthAlgorithms: []string{
 			ssh.KeyAlgoED25519, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512,
 			ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521,
+		},
+		AuthLogCallback: func(c ssh.ConnMetadata, method string, err error) {
+			if method == "publickey" && err == nil {
+				logins <- c.User()
+			}
 		},
 		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			if string(key.Marshal()) == string(authorized.Marshal()) {
@@ -288,7 +311,7 @@ func sshTestServer(t *testing.T, authorized ssh.PublicKey) string {
 			return nil, errors.New("nicht autorisiert")
 		},
 	}
-	cfg.AddHostKey(signer(t, false))
+	cfg.AddHostKey(hostKey)
 
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -315,5 +338,54 @@ func sshTestServer(t *testing.T, authorized ssh.PublicKey) string {
 			}()
 		}
 	}()
-	return l.Addr().String()
+	return l.Addr().String(), hostKey.PublicKey(), logins
+}
+
+// TestOpenSSHClientThroughAgent: der echte ssh-Client (mit session-bind) meldet sich über
+// den Agent-Socket an. Belegt, dass OpenSSHs session-bind und Anmeldedaten die Prüfung
+// bestehen und der Zielhost bei der Freigabe ankommt.
+func TestOpenSSHClientThroughAgent(t *testing.T) {
+	sshPath, err := exec.LookPath("ssh")
+	if err != nil {
+		t.Skip("kein ssh im PATH")
+	}
+	key := signer(t, false)
+	var seen []agent.Request
+	srv := &Server{}
+	keys := agent.NewMemoryKeys()
+	keys.Add(key, "test")
+	srv.Agent = agent.New(keys, agent.ApproverFunc(func(r agent.Request) error {
+		seen = append(seen, r)
+		return nil
+	}), quiet)
+	sock := startAgent(t, srv)
+
+	addr, hostKey, logins := sshTestServer(t, key.PublicKey())
+	host, port, _ := net.SplitHostPort(addr)
+	pubFile := filepath.Join(shortDir(t), "id.pub")
+	os.WriteFile(pubFile, ssh.MarshalAuthorizedKey(key.PublicKey()), 0o600)
+
+	cmd := exec.Command(sshPath, "-F", "/dev/null",
+		"-o", "IdentityAgent="+sock, "-o", "IdentitiesOnly=yes", "-o", "IdentityFile="+pubFile,
+		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+		"-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-p", port, "git@"+host, "true")
+	out, _ := cmd.CombinedOutput() // Kanal wird abgelehnt, Exit-Code egal; zählt ist die Anmeldung
+
+	select {
+	case user := <-logins:
+		if user != "git" {
+			t.Fatalf("Anmeldung als %q", user)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("keine Anmeldung über den Agent; ssh sagt:\n%s", out)
+	}
+	if len(seen) != 1 {
+		t.Fatalf("%d Freigaben, erwartet 1", len(seen))
+	}
+	if seen[0].HostKey == nil || string(seen[0].HostKey.Marshal()) != string(hostKey.Marshal()) {
+		t.Fatal("Zielhost aus session-bind kam nicht bei der Freigabe an")
+	}
+	if seen[0].User != "git" {
+		t.Errorf("Benutzer %q", seen[0].User)
+	}
 }

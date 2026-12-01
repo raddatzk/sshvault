@@ -24,9 +24,10 @@ import (
 // fakeEnclave ersetzt die Secure Enclave in Tests: verpackt mit AES-GCM unter einem
 // aus dem öffentlichen Geräteschlüssel abgeleiteten Schlüssel. Nur Testdouble, nicht sicher.
 type fakeEnclave struct {
-	pub     []byte
-	unwraps int
-	deny    error
+	pub        []byte
+	unwraps    int
+	deny       error
+	lastReason string
 }
 
 func newFakeEnclave() *fakeEnclave {
@@ -49,8 +50,9 @@ func (f *fakeEnclave) Wrap(pub, plaintext []byte) ([]byte, error) {
 	return a.Seal(nonce, nonce, plaintext, nil), nil
 }
 
-func (f *fakeEnclave) Unwrap(blob []byte, _ string) ([]byte, error) {
+func (f *fakeEnclave) Unwrap(blob []byte, reason string) ([]byte, error) {
 	f.unwraps++
+	f.lastReason = reason
 	if f.deny != nil {
 		return nil, f.deny
 	}

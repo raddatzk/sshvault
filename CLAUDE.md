@@ -12,6 +12,7 @@ Eigener SSH-Agent für macOS (Apple Silicon): Schlüssel verschlüsselt in iClou
 - `internal/server/` – Unix-Socket, Rechte, Peer-UID/-PID.
 - `internal/vault/` – Tresor: Format, Krypto, Manifest mit HMAC, lokaler Zustand (Bindung, Zähler), OpenSSH-Import, `Keys` für den Agent.
 - `internal/enclave/` – Aufruf von `sshvault-se` über stdin/stdout (`Enclave`-Interface des Tresors).
+- `internal/approve/` – Freigabe: Elternkette, Hostname aus known_hosts, Config (`approve-for` pro Host/Schlüssel), Cache, Touch ID, Sperr-Watcher, Signatur-Log und Mitteilungen.
 
 ## Regeln
 
@@ -44,3 +45,4 @@ bin/sshvault init --policy none && bin/sshvault import KEYFILE && bin/sshvault a
 - M0-Ergebnisse (abgeschlossen): [se/M0.md](se/M0.md).
 - Shell-Fallen: `cp` ist ein Alias für `cp -i` (in Skripten `/bin/cp -f`); `rm` auf Variablen nur mit `"${VAR:?}"`.
 - Prüfungen mit `ssh-keygen -Y sign -f KEY.pub` nur ohne die private Datei daneben: sonst signiert ssh-keygen selbst, wenn der Agent ablehnt.
+- Ab M3 signiert der Agent nur SSH-Anmeldungen: `ssh-keygen -Y sign` über den Agent wird immer abgelehnt (gewollt). Jede Signatur braucht Touch ID; ohne Nutzer am Sensor lassen sich nur Ablehnungen, Sperr-Ereignisse (Mitteilung `com.apple.screenIsLocked` selbst posten) und der Watcher prüfen.
