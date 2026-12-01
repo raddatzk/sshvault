@@ -9,6 +9,7 @@ Custom SSH agent for macOS (Apple Silicon): keys encrypted in iCloud Drive, appr
 ## Layout
 
 - `se/` – Swift helper `sshvault-se` (Secure Enclave, Touch ID). Swift package, macOS only.
+- `cmd/sshvault/commands.go` – help texts of all commands (summary, details, examples); options come from each command's FlagSet (`newFlags(name)`, `parse`, `noArgs`). A new command needs an entry there, `help_test.go` enforces it and checks that `--help` never touches the vault.
 - `cmd/sshvault/` – CLI: `init`, `keygen`, `import`, `pubkey`, `export`, `hosts`, `ssh-config`, `list`, `rm`, `verify`, `agent`, `status`, `pair [approve]`, `rebind`, `recovery setup`, `recover`, `device rm`, `rotate`. Paths can be redirected via `SSHVAULT_HOME` (local) and `SSHVAULT_VAULT` (vault), the device name via `SSHVAULT_DEVICE_NAME`.
 - `internal/agent/` – agent protocol (List/Sign only), one session per connection. Interfaces `Keys` (lookup without unlocking, signer only after the approval) and `Approver`.
 - `internal/server/` – Unix socket, permissions, peer UID/PID.

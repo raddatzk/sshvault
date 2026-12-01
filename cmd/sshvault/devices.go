@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"os/signal"
@@ -66,9 +65,9 @@ func boundVault() (*env, *vault.Vault, error) {
 // --- status
 
 func cmdStatus(args []string) error {
-	fs := flag.NewFlagSet("status", flag.ExitOnError)
-	if len(parse(fs, args)) != 0 {
-		usage()
+	fs := newFlags("status")
+	if err := noArgs(fs, args); err != nil {
+		return err
 	}
 	e, v, err := boundVault()
 	if err != nil {
@@ -114,10 +113,10 @@ func cmdPair(args []string) error {
 	if len(args) > 0 && args[0] == "approve" {
 		return cmdPairApprove(args[1:])
 	}
-	fs := flag.NewFlagSet("pair", flag.ExitOnError)
+	fs := newFlags("pair")
 	policy := fs.String("policy", "biometry", "access policy of the device key: biometry, presence, none")
-	if len(parse(fs, args)) != 0 {
-		usage()
+	if err := noArgs(fs, args); err != nil {
+		return err
 	}
 	e, err := loadEnv()
 	if err != nil {
@@ -183,10 +182,13 @@ func cmdPair(args []string) error {
 }
 
 func cmdPairApprove(args []string) error {
-	fs := flag.NewFlagSet("pair approve", flag.ExitOnError)
-	pos := parse(fs, args)
+	fs := newFlags("pair approve")
+	pos, perr := parse(fs, args)
+	if perr != nil {
+		return perr
+	}
 	if len(pos) > 1 {
-		usage()
+		return wrongArgs(fs)
 	}
 	_, v, err := boundVault()
 	if err != nil {
@@ -236,9 +238,9 @@ func cmdPairApprove(args []string) error {
 // --- rebind (after a rotation on another Mac)
 
 func cmdRebind(args []string) error {
-	fs := flag.NewFlagSet("rebind", flag.ExitOnError)
-	if len(parse(fs, args)) != 0 {
-		usage()
+	fs := newFlags("rebind")
+	if err := noArgs(fs, args); err != nil {
+		return err
 	}
 	_, v, err := boundVault()
 	if err != nil {
@@ -269,12 +271,12 @@ func cmdRebind(args []string) error {
 
 func cmdRecovery(args []string) error {
 	if len(args) == 0 || args[0] != "setup" {
-		usage()
+		return usageError{cmd: "recovery setup", msg: "missing subcommand: sshvault recovery setup"}
 	}
-	fs := flag.NewFlagSet("recovery setup", flag.ExitOnError)
+	fs := newFlags("recovery setup")
 	replace := fs.Bool("replace", false, "replace the existing recovery passphrase")
-	if len(parse(fs, args[1:])) != 0 {
-		usage()
+	if err := noArgs(fs, args[1:]); err != nil {
+		return err
 	}
 	_, v, err := boundVault()
 	if err != nil {
@@ -298,10 +300,10 @@ func cmdRecovery(args []string) error {
 }
 
 func cmdRecover(args []string) error {
-	fs := flag.NewFlagSet("recover", flag.ExitOnError)
+	fs := newFlags("recover")
 	policy := fs.String("policy", "biometry", "access policy of the device key: biometry, presence, none")
-	if len(parse(fs, args)) != 0 {
-		usage()
+	if err := noArgs(fs, args); err != nil {
+		return err
 	}
 	e, err := loadEnv()
 	if err != nil {
@@ -341,16 +343,19 @@ func cmdRecover(args []string) error {
 
 func cmdDevice(args []string) error {
 	if len(args) == 0 {
-		usage()
+		return usageError{cmd: "device rm", msg: "missing subcommand: sshvault device rm NAME|ID (or device list)"}
 	}
 	switch args[0] {
 	case "list":
 		return cmdStatus(args[1:])
 	case "rm":
-		fs := flag.NewFlagSet("device rm", flag.ExitOnError)
-		pos := parse(fs, args[1:])
+		fs := newFlags("device rm")
+		pos, perr := parse(fs, args[1:])
+		if perr != nil {
+			return perr
+		}
 		if len(pos) != 1 {
-			usage()
+			return wrongArgs(fs)
 		}
 		_, v, err := boundVault()
 		if err != nil {
@@ -370,17 +375,16 @@ func cmdDevice(args []string) error {
 		fmt.Println("and replace the affected SSH keys.")
 		return nil
 	default:
-		usage()
-		return nil
+		return usageError{cmd: "device rm", msg: fmt.Sprintf("unknown subcommand %q: sshvault device rm NAME|ID (or device list)", args[0])}
 	}
 }
 
 // --- rotate
 
 func cmdRotate(args []string) error {
-	fs := flag.NewFlagSet("rotate", flag.ExitOnError)
-	if len(parse(fs, args)) != 0 {
-		usage()
+	fs := newFlags("rotate")
+	if err := noArgs(fs, args); err != nil {
+		return err
 	}
 	_, v, err := boundVault()
 	if err != nil {

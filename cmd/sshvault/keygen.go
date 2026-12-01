@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"strings"
@@ -15,14 +14,17 @@ import (
 // sshvault keygen NAME: create a new key in the vault. Only the public key goes to stdout
 // (for pbcopy or authorized_keys), notes go to stderr.
 func cmdKeygen(args []string) error {
-	fs := flag.NewFlagSet("keygen", flag.ExitOnError)
+	fs := newFlags("keygen")
 	typ := fs.String("type", "ed25519", "key type: ed25519 or ecdsa (P-256)")
 	comment := fs.String("comment", "", "comment in the public key (default: NAME)")
 	pubFile := fs.String("pub", "", "also write the public key to this file")
 	hosts, alias := metaFlags(fs)
-	pos := parse(fs, args)
+	pos, perr := parse(fs, args)
+	if perr != nil {
+		return perr
+	}
 	if len(pos) != 1 {
-		usage()
+		return wrongArgs(fs)
 	}
 	name := pos[0]
 	if *comment == "" {

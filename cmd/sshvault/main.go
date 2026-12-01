@@ -4,7 +4,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	stdlog "log"
@@ -26,74 +25,15 @@ import (
 	"sshvault/internal/vault"
 )
 
-const usageText = `sshvault – SSH agent with an iCloud vault
-
-  sshvault init [--policy biometry|presence|none] [--replace]
-      create the device key in the Secure Enclave (if needed) and a new vault
-  sshvault keygen NAME [--type ed25519|ecdsa] [--comment TEXT] [--pub FILE] [--hosts H,H] [--alias A]
-      create a new key directly in the vault (never as a file); prints the public key
-  sshvault import PATH [--name NAME] [--hosts H,H] [--alias A]
-      move an existing private OpenSSH key (ed25519, ECDSA, RSA) into the vault
-  sshvault pubkey NAME
-      print the verified public key (authorized_keys line); unlocks the vault
-  sshvault hosts NAME [--hosts H,H] [--add H,H] [--remove H,H] [--alias A] [--no-alias] [--clear]
-      show or change the hosts a key is restricted to; --alias for a second account (github-work)
-  sshvault ssh-config
-      regenerate ~/.ssh/sshvault/config (also done automatically); Include it in ~/.ssh/config
-  sshvault export NAME --out FILE [--no-passphrase]
-      write the private key in OpenSSH format to a new file; passphrase optional (your choice)
-  sshvault list
-      show the keys in the vault (without unlocking)
-  sshvault rm NAME|ID
-      remove a key from the vault
-  sshvault verify
-      unlock the vault and check every entry
-  sshvault agent [--socket PATH] [-v]
-      start the agent
-  sshvault status
-      show vault, binding, devices, recovery (without unlocking)
-  sshvault version
-      print the version
-
-Devices and recovery:
-  sshvault pair [--policy P]            on the NEW Mac: request pairing, show the pairing code
-  sshvault pair approve [ID]            on an already PAIRED Mac: check and approve the request
-  sshvault device rm NAME|ID            remove another device
-  sshvault recovery setup [--replace]   create and set up a recovery passphrase
-  sshvault recover [--policy P]         on a new Mac: join using the recovery passphrase
-  sshvault rotate                       create a new vault key (after losing a device)
-  sshvault rebind                       after a rotation on another Mac: bind again
-
-Environment:
-  SSHVAULT_VAULT  vault folder (default: iCloud Drive/sshvault)
-  SSHVAULT_HOME   local folder for the device key, state and socket
-                  (default: ~/Library/Application Support/sshvault)
-  SSHVAULT_SE     path to the helper sshvault-se (default: next to sshvault)
-  SSHVAULT_DEVICE_NAME  name of this Mac when creating the device key (default: computer name)
-
-Approvals: ~/Library/Application Support/sshvault/config (default: approve-for 1m)
-  approve-for 1m
-  notify yes
-  host github.com
-    approve-for 5m
-  key prod
-    approve-for 0
-Signing log: ~/Library/Application Support/sshvault/sign.log
-
-Install: scripts/install.sh (programs, LaunchAgent, symlink ~/.ssh/sshvault.sock)
-Hook into ~/.ssh/config (SSH_AUTH_SOCK stays unchanged):
-  Host *
-    IdentityAgent ~/.ssh/sshvault.sock
-`
-
 // version is set at build time (-ldflags "-X main.version=…"); "dev" for local builds.
 var version = "dev"
 
 func main() {
-	if len(os.Args) < 2 {
-		usage()
-	}
-	cmds := map[string]func([]string) error{
+	os.Exit(run(os.Args[1:]))
+}
+
+func commandFuncs() map[string]func([]string) error {
+	return map[string]func([]string) error{
 		"init":       cmdInit,
 		"import":     cmdImport,
 		"keygen":     cmdKeygen,
@@ -105,7 +45,7 @@ func main() {
 		"rm":         cmdRemove,
 		"verify":     cmdVerify,
 		"agent":      cmdAgent,
-		"version":    func([]string) error { fmt.Println("sshvault", version); return nil },
+		"version":    cmdVersion,
 		"status":     cmdStatus,
 		"pair":       cmdPair,
 		"rebind":     cmdRebind,
@@ -113,43 +53,55 @@ func main() {
 		"recover":    cmdRecover,
 		"device":     cmdDevice,
 		"rotate":     cmdRotate,
+		"help":       cmdHelp,
 	}
-	run, ok := cmds[os.Args[1]]
+}
+
+// run dispatches and maps the result to an exit code: 0 ok or help, 1 error, 2 usage error.
+func run(args []string) int {
+	if len(args) == 0 {
+		printOverview(os.Stderr)
+		return 2
+	}
+	switch args[0] {
+	case "-h", "-help", "--help":
+		args = []string{"help"}
+	case "-version", "--version":
+		args = []string{"version"}
+	}
+	cmd, ok := commandFuncs()[args[0]]
 	if !ok {
-		usage()
+		fmt.Fprintf(os.Stderr, "sshvault: unknown command %q\nRun 'sshvault help' for a list of commands.\n", args[0])
+		return 2
 	}
-	if err := run(os.Args[2:]); err != nil {
+	err := cmd(args[1:])
+	var ue usageError
+	switch {
+	case err == nil, errors.Is(err, errHelpShown):
+		return 0
+	case errors.As(err, &ue):
+		fmt.Fprintf(os.Stderr, "sshvault %s: %s\nRun 'sshvault help %s' for usage.\n", ue.cmd, ue.msg, ue.cmd)
+		return 2
+	default:
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return 1
 	}
 }
 
-func usage() {
-	fmt.Fprint(os.Stderr, usageText)
-	os.Exit(2)
-}
-
-// parse allows flags before and after the positional arguments (sshvault rm NAME -v).
-func parse(fs *flag.FlagSet, args []string) []string {
-	fs.Usage = usage
-	var positional []string
-	for {
-		fs.Parse(args)
-		args = fs.Args()
-		if len(args) == 0 {
-			return positional
-		}
-		positional = append(positional, args[0])
-		args = args[1:]
+func cmdVersion(args []string) error {
+	if err := noArgs(newFlags("version"), args); err != nil {
+		return err
 	}
+	fmt.Println("sshvault", version)
+	return nil
 }
 
 func cmdInit(args []string) error {
-	fs := flag.NewFlagSet("init", flag.ExitOnError)
+	fs := newFlags("init")
 	policy := fs.String("policy", "biometry", "access policy of the device key: biometry, presence, none")
 	replace := fs.Bool("replace", false, "give up the binding to a previous vault (its keys are then no longer reachable on this Mac)")
-	if len(parse(fs, args)) != 0 {
-		usage()
+	if err := noArgs(fs, args); err != nil {
+		return err
 	}
 	if *policy == "none" {
 		fmt.Fprintln(os.Stderr, "Warning: policy none – the vault key can be unwrapped without Touch ID. For tests only.")
@@ -175,12 +127,15 @@ func cmdInit(args []string) error {
 }
 
 func cmdImport(args []string) error {
-	fs := flag.NewFlagSet("import", flag.ExitOnError)
+	fs := newFlags("import")
 	name := fs.String("name", "", "name in the vault (default: the key's comment)")
 	hosts, alias := metaFlags(fs)
-	pos := parse(fs, args)
+	pos, perr := parse(fs, args)
+	if perr != nil {
+		return perr
+	}
 	if len(pos) != 1 {
-		usage()
+		return wrongArgs(fs)
 	}
 	path := pos[0]
 	pemBytes, err := os.ReadFile(path)
@@ -224,9 +179,9 @@ func cmdImport(args []string) error {
 }
 
 func cmdList(args []string) error {
-	fs := flag.NewFlagSet("list", flag.ExitOnError)
-	if len(parse(fs, args)) != 0 {
-		usage()
+	fs := newFlags("list")
+	if err := noArgs(fs, args); err != nil {
+		return err
 	}
 	env, err := loadEnv()
 	if err != nil {
@@ -242,10 +197,13 @@ func cmdList(args []string) error {
 }
 
 func cmdRemove(args []string) error {
-	fs := flag.NewFlagSet("rm", flag.ExitOnError)
-	pos := parse(fs, args)
+	fs := newFlags("rm")
+	pos, perr := parse(fs, args)
+	if perr != nil {
+		return perr
+	}
 	if len(pos) != 1 {
-		usage()
+		return wrongArgs(fs)
 	}
 	env, err := loadEnv()
 	if err != nil {
@@ -275,9 +233,9 @@ func cmdRemove(args []string) error {
 }
 
 func cmdVerify(args []string) error {
-	fs := flag.NewFlagSet("verify", flag.ExitOnError)
-	if len(parse(fs, args)) != 0 {
-		usage()
+	fs := newFlags("verify")
+	if err := noArgs(fs, args); err != nil {
+		return err
 	}
 	env, err := loadEnv()
 	if err != nil {
@@ -302,11 +260,11 @@ func cmdVerify(args []string) error {
 }
 
 func cmdAgent(args []string) error {
-	fs := flag.NewFlagSet("agent", flag.ExitOnError)
+	fs := newFlags("agent")
 	socket := fs.String("socket", "", "path of the agent socket (default: $SSHVAULT_HOME/agent.sock)")
 	verbose := fs.Bool("v", false, "also log List and extensions")
-	if len(parse(fs, args)) != 0 {
-		usage()
+	if err := noArgs(fs, args); err != nil {
+		return err
 	}
 	level := slog.LevelInfo
 	if *verbose {

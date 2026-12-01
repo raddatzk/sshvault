@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,12 +18,18 @@ import (
 // optional and the user's decision: asked interactively (empty = unencrypted) unless
 // --no-passphrase is given. Every export is logged to sign.log and shown as a notification.
 func cmdExport(args []string) error {
-	fs := flag.NewFlagSet("export", flag.ExitOnError)
+	fs := newFlags("export")
 	out := fs.String("out", "", "file to write the private key to (must not exist)")
 	noPass := fs.Bool("no-passphrase", false, "export unencrypted without asking")
-	pos := parse(fs, args)
-	if len(pos) != 1 || *out == "" {
-		usage()
+	pos, perr := parse(fs, args)
+	if perr != nil {
+		return perr
+	}
+	if len(pos) != 1 {
+		return wrongArgs(fs)
+	}
+	if *out == "" {
+		return argsError(fs, "--out FILE is required")
 	}
 	name := pos[0]
 	if _, err := os.Lstat(*out); err == nil {
@@ -108,10 +113,13 @@ func cmdExport(args []string) error {
 // vault: the list readable without unlocking is unauthenticated, and a swapped public key in
 // authorized_keys would give an attacker access.
 func cmdPubkey(args []string) error {
-	fs := flag.NewFlagSet("pubkey", flag.ExitOnError)
-	pos := parse(fs, args)
+	fs := newFlags("pubkey")
+	pos, perr := parse(fs, args)
+	if perr != nil {
+		return perr
+	}
 	if len(pos) != 1 {
-		usage()
+		return wrongArgs(fs)
 	}
 	_, v, err := boundVault()
 	if err != nil {

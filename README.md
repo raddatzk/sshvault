@@ -222,7 +222,7 @@ The paired Mac then shows a vault fingerprint; confirm on the new Mac that it is
 | `sshvault agent [--socket PATH] [-v]` | run the agent (normally via LaunchAgent or `brew services`) |
 | `sshvault version` | version |
 
-`sshvault` without arguments prints all options. `--policy none` creates a device key without Touch ID and is meant for tests only.
+`sshvault help` lists all commands; `sshvault help COMMAND` (or `sshvault COMMAND --help`) shows a command's options and examples, and `sshvault help environment` the paths and environment variables. `--policy none` creates a device key without Touch ID and is meant for tests only.
 
 ## Files and locations
 

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -102,14 +101,17 @@ const includeHint = "Use it from the top of ~/.ssh/config:  Include ~/.ssh/sshva
 // Same host-list syntax as keygen and import (--hosts, commas). Without options it shows the
 // current assignment.
 func cmdHosts(args []string) error {
-	fs := flag.NewFlagSet("hosts", flag.ExitOnError)
+	fs := newFlags("hosts")
 	set := fs.String("hosts", "", "replace the hosts (comma-separated)")
 	add := fs.String("add", "", "add hosts (comma-separated)")
 	remove := fs.String("remove", "", "remove hosts (comma-separated)")
 	alias := fs.String("alias", "", "set the ssh_config alias")
 	noAlias := fs.Bool("no-alias", false, "remove the alias")
 	clearAll := fs.Bool("clear", false, "remove all hosts and the alias (key usable for any host)")
-	pos := parse(fs, args)
+	pos, perr := parse(fs, args)
+	if perr != nil {
+		return perr
+	}
 	setGiven := false
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "hosts" {
@@ -117,15 +119,15 @@ func cmdHosts(args []string) error {
 		}
 	})
 	if len(pos) > 1 {
-		return fmt.Errorf("sshvault: give hosts with --hosts, --add or --remove (comma-separated), e.g. sshvault hosts %s --add %s", pos[0], strings.Join(pos[1:], ","))
+		return argsError(fs, "give hosts with --hosts, --add or --remove (comma-separated), e.g. sshvault hosts %s --add %s", pos[0], strings.Join(pos[1:], ","))
 	}
 	if len(pos) != 1 {
-		usage()
+		return wrongArgs(fs)
 	}
 	name := pos[0]
 	change := setGiven || *add != "" || *remove != "" || *alias != "" || *noAlias || *clearAll
 	if *clearAll && (setGiven || *add != "" || *remove != "" || *alias != "") {
-		return errors.New("sshvault: --clear cannot be combined with other changes")
+		return argsError(fs, "--clear cannot be combined with other changes")
 	}
 	e, v, err := boundVault()
 	if err != nil {
@@ -170,9 +172,9 @@ func cmdHosts(args []string) error {
 
 // sshvault ssh-config: regenerate ~/.ssh/sshvault/config now.
 func cmdSSHConfig(args []string) error {
-	fs := flag.NewFlagSet("ssh-config", flag.ExitOnError)
-	if len(parse(fs, args)) != 0 {
-		usage()
+	fs := newFlags("ssh-config")
+	if err := noArgs(fs, args); err != nil {
+		return err
 	}
 	e, v, err := boundVault()
 	if err != nil {
