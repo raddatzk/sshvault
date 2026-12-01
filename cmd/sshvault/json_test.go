@@ -61,7 +61,7 @@ func TestStatusJSON(t *testing.T) {
 		Vault: "/v", Device: deviceJSON{ID: "d1", Name: "Mac", This: true}, Binding: "fp",
 		Devices: []deviceJSON{{ID: "d1", Name: "Mac", Added: "2026-12-01", This: true}},
 	}
-	if got := jsonKeys(t, st); got != "agent,binding,device,devices,keys,pairing_requests,recovery,ssh_config,vault" {
+	if got := jsonKeys(t, st); got != "agent,binding,bound,device,devices,keys,pairing_requests,recovery,ssh_config,vault,vault_exists" {
 		t.Fatalf("fields: %s", got)
 	}
 	if !strings.Contains(mustJSON(t, st), `"agent":null`) {

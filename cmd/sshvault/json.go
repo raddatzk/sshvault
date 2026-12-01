@@ -55,12 +55,14 @@ type deviceJSON struct {
 
 type statusJSON struct {
 	Vault           string         `json:"vault"`
+	VaultExists     bool           `json:"vault_exists"` // a vault is in the vault folder (maybe not yet joined)
+	Bound           bool           `json:"bound"`        // this Mac is set up and bound; false: the rest is mostly empty
 	Device          deviceJSON     `json:"device"`
 	Binding         string         `json:"binding"` // vault fingerprint; "" = not bound
 	Keys            int            `json:"keys"`
 	Recovery        bool           `json:"recovery"`
 	Devices         []deviceJSON   `json:"devices"`
-	PairingRequests int            `json:"pairing_requests"`
+	PairingRequests []pairingJSON  `json:"pairing_requests"` // open requests of new Macs (unverified until approved)
 	SSHConfig       sshConfigJSON  `json:"ssh_config"`
 	Agent           *control.State `json:"agent"` // null = agent not running
 }
@@ -70,6 +72,13 @@ type sshConfigJSON struct {
 	File     string `json:"file"`
 	Exists   bool   `json:"exists"`
 	Included bool   `json:"included"`
+}
+
+type pairingJSON struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Created string `json:"created"`
+	Code    string `json:"code"` // pairing code, to compare with the new Mac
 }
 
 func printJSON(v any) error {
