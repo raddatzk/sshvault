@@ -129,6 +129,10 @@ Via `golang.org/x/crypto/ssh/agent`, with a custom implementation of the `Extend
 - Approval duration in `~/Library/Application Support/sshvault/config`, deliberately local and not in iCloud. Default is 1 minute, upper limit 15 minutes. Rules per host (name pattern from known_hosts or `SHA256:` fingerprint) and per key; if both match, the shorter value applies. `notify yes|no` toggles the notifications. An error in the file prevents startup.
 - Locking: `sshvault-se watch` reports screen lock, screen saver, sleep, sleeping displays and user switching. The agent then discards all approvals and the vault key. If the watcher is not running, safe mode applies until it is restarted (every 5 s): no approvals in the cache, and the vault key is discarded after every signature. Forged lock notifications from a local process can only cause additional locking.
 
+## Versions and compatibility
+
+Manifest and entries carry `format: 1`. New optional fields keep the format (older vaults keep their bytes and hashes), but an older sshvault does not know them: strict decoding treats unknown fields as untrusted. It reports them as "written by a newer sshvault – update sshvault on this Mac" (`ErrNewerVersion`) instead of plain tampering, while still refusing the data (`errors.Is(err, ErrTampered)` stays true, because an attacker could add unknown fields as well). A higher `format` number is reported the same way. Rule for changes: optional fields for additions, a new format number only for changes older versions must not read at all. Users keep all Macs on the same version.
+
 ## Hosts and aliases
 
 A key can be restricted to hosts and, for a second account on the same service, given an ssh_config alias. Both are stored in the vault entry (`hosts`, `alias`; optional fields, older entries keep their bytes), so they sync to every Mac and are covered by the manifest hash. Values from iCloud are validated on read with the same conservative character set as user input, because they end up in a generated ssh_config.

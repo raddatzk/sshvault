@@ -33,6 +33,15 @@ scripts/install.sh
 
 This builds sshvault (see [Building](#building)), installs both programs to `~/Library/Application Support/sshvault/bin`, links `~/.local/bin/sshvault` and creates `~/.ssh/sshvault.sock` (a socket path without spaces, for `~/.ssh/config`). It loads the LaunchAgent `sshvault.agent` only once this Mac is bound to a vault, so run it again after `sshvault init`. `scripts/install.sh status` shows what is installed.
 
+### Update
+
+```bash
+brew upgrade sshvault && brew services restart sshvault    # Homebrew
+git pull && scripts/install.sh                             # from source
+```
+
+Keep **all Macs on the same version**. A newer sshvault may store data an older one does not know yet (e.g. hosts on a key); the older one then refuses that data with "written by a newer sshvault – update sshvault on this Mac". `brew pin sshvault` holds a version back if needed.
+
 ### Uninstall
 
 ```bash
@@ -276,11 +285,13 @@ make test-hw    # helper against the real Secure Enclave (no dialog)
    git tag -s v0.1.0 -m "sshvault 0.1.0" && git push origin main v0.1.0
    ```
 2. Clone the tap repository `github.com/raddatzk/homebrew-tap` next to sshvault.
-3. Render the formula from `packaging/homebrew/sshvault.rb.tmpl` with the checksum of GitHub's tag archive:
+3. Render the formula from `packaging/homebrew/sshvault.rb.tmpl` with the checksum of GitHub's tag archive; the script commits it in the tap ("sshvault 0.1.0") but does not push:
    ```bash
    scripts/release.sh v0.1.0 ../homebrew-tap
    ```
-4. Commit and push `Formula/sshvault.rb` in the tap. Users then install with `brew install raddatzk/tap/sshvault`.
+4. Push the tap: `git -C ../homebrew-tap push`. Users then install or upgrade with `brew install raddatzk/tap/sshvault` / `brew upgrade sshvault`.
+
+The tap's git history is the version history of the formula. If a release adds new fields to the vault format, tell users to update all their Macs before using the new feature.
 
 The formula builds both programs, signs them ad hoc with hardened runtime, installs them side by side in `libexec`, and defines `brew services` for the agent. It does not touch `$HOME`; its caveats list the setup steps.
 

@@ -46,6 +46,24 @@ var (
 	ErrAlreadyBound   = errors.New("sshvault: this device is already bound to a vault; create a new one only with --replace")
 )
 
+// ErrNewerVersion: the vault contains data from a newer sshvault (unknown fields or a higher
+// format). Such data is still refused like tampering (errors.Is(err, ErrTampered) is true),
+// because an attacker could add unknown fields as well; only the message differs.
+var ErrNewerVersion = errors.New("sshvault: vault written by a newer sshvault")
+
+type newerVersionError struct{ what, detail string }
+
+func (e newerVersionError) Error() string {
+	return fmt.Sprintf("sshvault: %s was written by a newer sshvault (%s) – update sshvault on this Mac "+
+		"(brew upgrade sshvault). If all Macs run the same version, treat it as tampering.", e.what, e.detail)
+}
+
+func (e newerVersionError) Is(target error) bool {
+	return target == ErrNewerVersion || target == ErrTampered
+}
+
+func newerVersion(what, detail string) error { return newerVersionError{what: what, detail: detail} }
+
 func tampered(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrTampered}, args...)...)
 }
@@ -135,7 +153,14 @@ func (v *Vault) readManifest() (Manifest, error) {
 		return m, err
 	}
 	if err := decodeStrict(raw, &m); err != nil {
+		var uf unknownFieldError
+		if errors.As(err, &uf) {
+			return m, newerVersion("manifest.json", uf.Error())
+		}
 		return m, tampered("manifest.json: %v", err)
+	}
+	if m.Format > formatVersion {
+		return m, newerVersion("manifest.json", fmt.Sprintf("format %d", m.Format))
 	}
 	if m.Format != formatVersion {
 		return m, fmt.Errorf("sshvault: vault format %d is not supported", m.Format)
@@ -256,7 +281,14 @@ func (v *Vault) readEntry(id, hash string) (entryFile, error) {
 		return e, tampered("entry %s has been modified", id)
 	}
 	if err := decodeStrict(raw, &e); err != nil {
+		var uf unknownFieldError
+		if errors.As(err, &uf) {
+			return e, newerVersion("entry "+id, uf.Error())
+		}
 		return e, tampered("entry %s: %v", id, err)
+	}
+	if e.Format > formatVersion {
+		return e, newerVersion("entry "+id, fmt.Sprintf("format %d", e.Format))
 	}
 	if e.ID != id || e.Format != formatVersion {
 		return e, tampered("entry %s does not belong here", id)

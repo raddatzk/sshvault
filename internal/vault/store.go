@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // readFile reads a vault file. If iCloud has evicted it (“Optimize Mac Storage”), a
@@ -59,6 +60,10 @@ func decodeStrict(raw []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
+		// encoding/json has no typed error for this case; recognise its message.
+		if field, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+			return unknownFieldError{field: field}
+		}
 		return err
 	}
 	if dec.More() {
@@ -66,3 +71,7 @@ func decodeStrict(raw []byte, v any) error {
 	}
 	return nil
 }
+
+type unknownFieldError struct{ field string }
+
+func (e unknownFieldError) Error() string { return "unknown field " + e.field }

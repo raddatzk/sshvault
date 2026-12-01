@@ -27,6 +27,7 @@ Custom SSH agent for macOS (Apple Silicon): keys encrypted in iCloud Drive, appr
 - Hardware parts behind Go interfaces (`Enclave`, `Approver`), so that `go test ./...` runs without Touch ID and without the Secure Enclave.
 - Keep dependencies minimal; commit `go.sum`.
 - Commit signing is **not** sshvault's concern: the agent only signs SSH logins. Never redirect `SSH_AUTH_SOCK`; sshvault is wired in only via `~/.ssh/config` (`Include ~/.ssh/sshvault/config`, `IdentityAgent`).
+- Vault format: additions as optional fields (`omitempty`, existing files keep their bytes and hashes); bump `formatVersion` only for incompatible changes. Older versions report unknown fields as `ErrNewerVersion` (still refused), see DESIGN.md "Versions and compatibility".
 - No private keys, vault keys or passphrases in logs, test fixtures with real keys, or commits.
 - After M2 and M4: review by a separate agent without context, using the threat model from DESIGN.md as checklist.
 

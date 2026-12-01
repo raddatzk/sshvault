@@ -5,7 +5,8 @@
 #
 #   TAG      an existing tag that is already pushed to GitHub, e.g. v0.1.0
 #   TAP_DIR  checkout of your tap repository (homebrew-tap); the formula is written to
-#            TAP_DIR/Formula/sshvault.rb. Without it, the formula is printed to stdout.
+#            TAP_DIR/Formula/sshvault.rb and committed there ("sshvault 0.1.0"), not pushed.
+#            Without it, the formula is printed to stdout.
 #
 # The repository is taken from the "origin" remote (github.com/<owner>/<repo>). The checksum
 # is computed from the archive GitHub serves for the tag, which is what Homebrew downloads.
@@ -40,8 +41,19 @@ formula=$(print -r -- "$formula" | sed '1,3d')
 if [[ -z "$TAP_DIR" ]]; then
   print -r -- "$formula"
 else
+  git -C "$TAP_DIR" rev-parse --git-dir >/dev/null 2>&1 || {
+    echo "release: $TAP_DIR is not a git repository (clone github.com/${slug%%/*}/homebrew-tap)" >&2; exit 1; }
   mkdir -p "$TAP_DIR/Formula"
   print -r -- "$formula" > "$TAP_DIR/Formula/sshvault.rb"
   echo "release: wrote $TAP_DIR/Formula/sshvault.rb ($TAG, sha256 $sha)" >&2
-  echo "release: next: cd $TAP_DIR && git add Formula/sshvault.rb && git commit -m 'sshvault $TAG' && git push" >&2
+  git -C "$TAP_DIR" add Formula/sshvault.rb
+  if git -C "$TAP_DIR" diff --cached --quiet -- Formula/sshvault.rb; then
+    echo "release: formula unchanged, nothing to commit" >&2
+  else
+    # Commit only the formula; other changes in the tap stay untouched.
+    git -C "$TAP_DIR" commit -q -m "sshvault ${TAG#v}" -- Formula/sshvault.rb
+    echo "release: committed $(git -C "$TAP_DIR" log -1 --format='%h %s')" >&2
+  fi
+  echo "release: publish with: git -C $TAP_DIR push" >&2
+  echo "release: users: update sshvault on all Macs before using new features (older versions refuse newer vault data)" >&2
 fi
