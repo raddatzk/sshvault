@@ -65,7 +65,7 @@ Switching from the formula to the app moves the device key into the keychain on 
 
 ## Requirements
 
-- Mac with Apple Silicon and Touch ID, iCloud Drive turned on
+- Mac with Apple Silicon, iCloud Drive turned on. Approvals take Touch ID or the Mac password, so they also work with the lid closed and on Macs without Touch ID.
 - OpenSSH 8.9 or newer as SSH client (macOS ships a recent one)
 - To build (also for Homebrew): Command Line Tools (`xcode-select --install`); Go comes with Homebrew or `brew install go`. Xcode itself is not needed.
 

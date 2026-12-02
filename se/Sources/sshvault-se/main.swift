@@ -81,7 +81,7 @@ func usage(_ message: String? = nil) -> Never {
                                              on the first run, wrap key + 32 bytes,
                                              afterwards (also after a reboot) unwrap and compare
 
-      Policy P: biometry (default, .biometryCurrentSet) | presence (.userPresence) | none
+      Policy P: presence (default, .userPresence: Touch ID or the Mac password) | none (tests)
       --preauth: first LAContext.evaluatePolicy, then use the same context for the Secure Enclave
                  (checks whether steps 4 and 5 from DESIGN.md get by with a single prompt)
 
@@ -140,10 +140,10 @@ func runMainLoopForever() -> Never {
     while true { RunLoop.main.run() }
 }
 
-enum Policy: String { case biometry, presence, none }
+enum Policy: String { case presence, none }
 
 func policyOption() -> Policy {
-    let raw = options["--policy"] ?? "biometry"
+    let raw = options["--policy"] ?? "presence"
     guard let policy = Policy(rawValue: raw) else { usage("unknown policy \(raw)") }
     return policy
 }
@@ -153,7 +153,6 @@ func policyOption() -> Policy {
 func generateKey(policy: Policy) throws -> SecureEnclave.P256.KeyAgreement.PrivateKey {
     var accessFlags: SecAccessControlCreateFlags = [.privateKeyUsage]
     switch policy {
-    case .biometry: accessFlags.insert(.biometryCurrentSet)
     case .presence: accessFlags.insert(.userPresence)
     case .none: break
     }
@@ -183,9 +182,10 @@ func makeContext(reason: String?) -> LAContext {
     return context
 }
 
-/// Evaluates Touch ID. Runs async so that the process's run loop can serve the dialog.
+/// Asks for Touch ID or the Mac password (DESIGN.md, "Touch ID or password"): also with the lid
+/// closed and on Macs without Touch ID. Runs async so that the process's run loop can serve the dialog.
 func evaluate(_ context: LAContext, reason: String) async throws {
-    _ = try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+    _ = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
 }
 
 struct UnwrapResult { let plaintext: Data; let millis: Int; let preauthMillis: Int? }

@@ -56,7 +56,7 @@ bin/sshvault init --policy none && bin/sshvault import KEYFILE && bin/sshvault a
 - The interactive commands (pair, pair approve, rebind, recovery setup, recover, rotate) take `--steps` for the app: JSON steps on stdout, answers on stdin (`cmd/sshvault/steps.go`).
 - Tests with the signed app's CLI (`build/sshvault.app/Contents/Helpers/sshvault`) put the device key of the test home into the real keychain; clean up with `sshvault reset` on that test home. `reset` asks for Touch ID (also with `--policy none`): announce it to the user first.
 - The team-signed helper only takes requests over fd 3 from the app or CLI; calling it directly from a shell is refused (intended).
-- Run tests and scripts that trigger Touch ID (policy `biometry`/`presence`) only on request; without a user at the sensor use only `--policy none`.
+- Run tests and scripts that trigger Touch ID (policy `presence`) only on request; without a user at the sensor use only `--policy none`.
 - M0 results (completed): [se/M0.md](se/M0.md).
 - Shell pitfalls: `cp` may be aliased to `cp -i` (in scripts use `/bin/cp -f`); `rm` on variables only with `"${VAR:?}"`. Never restore files with `git checkout` while there are uncommitted changes; use backup copies.
 - Checks with `ssh-keygen -Y sign -f KEY.pub` only without the private file next to it: otherwise ssh-keygen signs by itself when the agent refuses.

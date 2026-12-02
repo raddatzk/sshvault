@@ -105,7 +105,7 @@ func cmdVersion(args []string) error {
 
 func cmdInit(args []string) error {
 	fs := newFlags("init")
-	policy := fs.String("policy", "biometry", "access policy of the device key: biometry, presence, none")
+	policy := fs.String("policy", "presence", "access policy of the device key: presence (Touch ID or the Mac password), none (tests only)")
 	replace := fs.Bool("replace", false, "give up the binding to a previous vault (its keys are then no longer reachable on this Mac)")
 	if err := noArgs(fs, args); err != nil {
 		return err
