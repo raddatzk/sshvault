@@ -75,7 +75,6 @@
 "Drop approvals and the vault key, like a screen lock" = "Freigaben und Tresorschlüssel verwerfen, wie bei einer Bildschirmsperre";
 "ECDSA P-256" = "ECDSA P-256";
 "Edit Hosts…" = "Hosts bearbeiten …";
-"Edit…" = "Bearbeiten …";
 "Enter the recovery passphrase you saved when you set up recovery. Upper and lower case and dashes do not matter." = "Gib die Wiederherstellungs-Passphrase ein, die du beim Einrichten gesichert hast. Groß- und Kleinschreibung und Bindestriche spielen keine Rolle.";
 "Every other Mac then has to confirm the new fingerprint (Devices → Check after a rotation). A backup of the previous state stays on this Mac." = "Jeder andere Mac muss danach den neuen Fingerabdruck bestätigen (Geräte → Nach einer Erneuerung prüfen). Eine Sicherung des bisherigen Stands bleibt auf diesem Mac.";
 "Export “%@”" = "„%@“ exportieren";
