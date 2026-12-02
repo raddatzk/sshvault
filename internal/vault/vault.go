@@ -112,8 +112,8 @@ type entryFile struct {
 	PublicKey string `json:"public_key"` // authorized_keys line without comment
 	Created   string `json:"created"`
 	// Hosts and Aliases are optional (omitempty): entries without them keep their bytes and hash.
-	Hosts   []string            `json:"hosts,omitempty"`
-	Aliases map[string][]string `json:"aliases,omitempty"` // host → ssh_config aliases
+	Hosts   []string `json:"hosts,omitempty"`
+	Aliases aliasMap `json:"aliases,omitempty"` // host → ssh_config aliases
 
 	Nonce      []byte `json:"nonce"`
 	Ciphertext []byte `json:"ciphertext"`

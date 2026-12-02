@@ -159,3 +159,34 @@ func TestInvalidMetaFromICloudRejected(t *testing.T) {
 		t.Fatalf("invalid alias from iCloud: %d entries, %v", len(list), err)
 	}
 }
+
+// Between v0.1.0-40 and -41 an alias was stored as a single string per host. Such entries are
+// read as one alias (and written as a list the next time they change).
+func TestSingleStringAliasIsRead(t *testing.T) {
+	f := newFixture(t)
+	f.importKey("github", genKeys(t)["ed25519"])
+	u := f.unlock()
+	info, _ := u.SetMeta("github", Meta{Hosts: []string{"github.com"}})
+	m, _ := u.load()
+	u.Close()
+	f.editJSON(f.entryPath(info), func(e map[string]any) { e["aliases"] = map[string]any{"github.com": "gh"} })
+	raw, _ := os.ReadFile(f.entryPath(info))
+	m.Entries[info.ID] = fileHash(raw)
+	u = f.unlock()
+	defer u.Close()
+	if err := u.v.writeManifest(m, u.keys.mac); err != nil {
+		t.Fatal(err)
+	}
+	list, err := f.vault.List()
+	if err != nil || len(list) != 1 || !slices.Equal(list[0].Aliases["github.com"], []string{"gh"}) {
+		t.Fatalf("%+v %v", list, err)
+	}
+	info, err = u.SetMeta("github", Meta{Hosts: list[0].Hosts, Aliases: list[0].Aliases})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = os.ReadFile(f.entryPath(info))
+	if !strings.Contains(string(raw), `"github.com": [`) {
+		t.Fatalf("written as a list again:\n%s", raw)
+	}
+}

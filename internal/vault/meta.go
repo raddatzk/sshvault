@@ -2,6 +2,7 @@ package vault
 
 import (
 	"crypto"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -78,6 +79,32 @@ func (m Meta) normalize() (Meta, error) {
 		}
 	}
 	return out, nil
+}
+
+// aliasMap is how an entry stores its aliases: host → list. It also reads a single string per
+// host, as v0.1.0-40 wrote it for a short while (one alias per host).
+type aliasMap map[string][]string
+
+func (a *aliasMap) UnmarshalJSON(b []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	out := aliasMap{}
+	for host, v := range raw {
+		var one string
+		if err := json.Unmarshal(v, &one); err == nil {
+			out[host] = []string{one}
+			continue
+		}
+		var list []string
+		if err := json.Unmarshal(v, &list); err != nil {
+			return fmt.Errorf("aliases of %q: %w", host, err)
+		}
+		out[host] = list
+	}
+	*a = out
+	return nil
 }
 
 // sameAliases compares two alias maps (order of a host's aliases counts).
