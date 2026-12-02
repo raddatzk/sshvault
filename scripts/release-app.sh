@@ -116,7 +116,7 @@ fi
 if (( ! DRY )) && [[ -z "${CI:-}" ]]; then
   cat >&2 <<EOF
 release-app: publish (in this order, the cask points at the uploaded zip):
-  gh release create $TAG "$ZIP" --repo $slug --title "sshvault $VERSION" --notes-from-tag   # or: gh release upload $TAG "$ZIP"
+  gh release create $TAG "$ZIP" --title "sshvault $VERSION" --notes-from-tag   # in $REPO_DIR; or: gh release upload $TAG "$ZIP" --repo $slug
   ${TAP_DIR:+git -C $TAP_DIR push}
 EOF
 fi
