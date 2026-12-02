@@ -17,13 +17,13 @@ struct Key: Codable, Identifiable, Hashable {
     var hosts: [String]
     var aliases: [HostAlias]?
 
-    /// The ssh_config alias of a host, if it has one (then ssh selects the key only through it).
-    func alias(of host: String) -> String? { aliases?.first { $0.host == host }?.alias }
+    /// The ssh_config aliases of a host (then ssh selects the key only through them).
+    func aliases(of host: String) -> [String] { aliases?.first { $0.host == host }?.aliases ?? [] }
 }
 
 struct HostAlias: Codable, Hashable {
     var host: String
-    var alias: String
+    var aliases: [String]
 }
 
 struct Device: Codable, Identifiable, Hashable {

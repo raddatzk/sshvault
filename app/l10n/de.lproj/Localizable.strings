@@ -29,7 +29,7 @@
 "Agent %@, pid %lld" = "Agent %@, PID %lld";
 "Agent not running" = "Agent läuft nicht";
 "Agent" = "Agent";
-"Alias" = "Alias";
+"Aliases" = "Aliase";
 "All" = "Alle";
 "Allow sshvault under Login Items in System Settings." = "Erlaube sshvault in den Systemeinstellungen unter „Anmeldeobjekte“.";
 "Another sshvault agent is running (%@). Stop it before using this one: brew services stop sshvault, or scripts/install.sh uninstall." = "Ein anderer sshvault-Agent läuft (%@). Beende ihn, bevor du diesen nutzt: brew services stop sshvault oder scripts/install.sh uninstall.";
@@ -248,6 +248,6 @@
 "vault key rotated" = "Tresorschlüssel erneuert";
 "~/.ssh/config does not include the sshvault config" = "~/.ssh/config bindet die sshvault-Konfiguration nicht ein";
 "Add Host" = "Host hinzufügen";
-"Alias (optional)" = "Alias (optional)";
-"No hosts: the key is offered to any host. Patterns like *.example.com and SHA256: host key fingerprints work. An alias is a name of its own for a host (ssh cloud, or git@github-work for a second account); a host with an alias is selected only through it." = "Keine Hosts: Der Schlüssel wird jedem Host angeboten. Muster wie *.example.com und SHA256:-Fingerabdrücke von Hostschlüsseln funktionieren. Ein Alias ist ein eigener Name für einen Host (ssh cloud, oder git@github-work für ein zweites Konto); ein Host mit Alias wird nur über diesen ausgewählt.";
+"Aliases (optional)" = "Aliase (optional)";
+"No hosts: the key is offered to any host. Patterns like *.example.com and SHA256: host key fingerprints work. An alias is a name of its own for a host (ssh cloud, or git@github-work for a second account), several separated by commas; a host with aliases is selected only through them." = "Keine Hosts: Der Schlüssel wird jedem Host angeboten. Muster wie *.example.com und SHA256:-Fingerabdrücke von Hostschlüsseln funktionieren. Ein Alias ist ein eigener Name für einen Host (ssh cloud, oder git@github-work für ein zweites Konto), mehrere durch Kommas getrennt; ein Host mit Aliasen wird nur über diese ausgewählt.";
 "Remove this host" = "Diesen Host entfernen";

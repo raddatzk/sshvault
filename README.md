@@ -4,7 +4,7 @@ An SSH agent for macOS that keeps your SSH keys encrypted in iCloud Drive and as
 
 - **Keys in a vault, not in `~/.ssh`.** Private keys are encrypted in iCloud Drive and synced to every Mac you pair. New keys are generated directly in the vault and never exist as a file.
 - **Touch ID per use.** The dialog names the program, key and target host, e.g. *“sshvault-se” wants to use the key “github” for git@github.com from git (iTerm)*. An approval can be reused for a short, configurable time.
-- **Keys bound to hosts.** A key can be restricted to hosts (`github.com`) and is then neither offered nor usable anywhere else. Each host can get an alias: a short name of its own, or a second account on the same service.
+- **Keys bound to hosts.** A key can be restricted to hosts (`github.com`) and is then neither offered nor usable anywhere else. Each host can get aliases: short names of its own, or a second account on the same service.
 - **Several Macs, no lock-in.** Pair further Macs with a pairing code, recover with a recovery passphrase, export keys again whenever you want.
 
 ## Install and uninstall
@@ -162,8 +162,8 @@ You get one dialog, *“sshvault-se” wants to unlock the SSH vault and use the
 ```bash
 sshvault keygen github      --hosts github.com
 sshvault keygen github-work --hosts github.com --alias github.com=github-work
-sshvault hosts personal --hosts cloud.example.com,github.com --alias cloud.example.com=cloud
-sshvault hosts personal --alias cloud.example.com=                # remove that alias
+sshvault hosts personal --hosts cloud.example.com,github.com --alias cloud.example.com=cloud,cloud.example.com=ce
+sshvault hosts personal --alias cloud.example.com=                # remove its aliases
 sshvault hosts prod --add '*.prod.example.com,db.example.com'
 sshvault hosts prod --remove db.example.com
 sshvault hosts prod --hosts 'a.example.com, b.example.com'   # replace the list
@@ -174,7 +174,7 @@ sshvault hosts prod                                           # show
 - Host lists use the same syntax everywhere: comma-separated, patterns like `*.example.com` in quotes. A host can also be given as a host key fingerprint (`SHA256:…`).
 - **Offering:** when you connect, the agent offers only the keys for that host (or the unrestricted ones if none match). No more "Too many authentication failures".
 - **Enforcement:** a key with hosts signs only for those hosts, checked against the server's host key. Anything else is refused without a dialog.
-- **Aliases:** each concrete host of a key can get an alias (`HOST=ALIAS`; in the app a column next to the host). sshvault writes a `Host ALIAS` block with `HostName HOST` into `~/.ssh/sshvault/config`, and the key is then selected only through the alias. A short name: `ssh cloud` for `cloud.example.com`. A second account: `git clone git@github-work:company/repo.git` uses `github-work`, `git@github.com:…` uses `github`. Only the key is set: user, port forwards and the like stay in your own `~/.ssh/config` (e.g. a `Host cloud` block with `User`).
+- **Aliases:** each concrete host of a key can get one or more aliases (`HOST=ALIAS`, repeated for more; in the app a column next to the host, separated by commas). sshvault writes a `Host ALIAS …` block with `HostName HOST` into `~/.ssh/sshvault/config`, and the key is then selected only through the aliases. Short names: `ssh cloud` or `ssh ce` for `cloud.example.com`. A second account: `git clone git@github-work:company/repo.git` uses `github-work`, `git@github.com:…` uses `github`. Only the key is set: user, port forwards and the like stay in your own `~/.ssh/config` (e.g. a `Host cloud` block with `User`).
 - The generated `~/.ssh/sshvault/config` and its `.pub` files are updated automatically after `keygen`, `import`, `rm`, `hosts`, and whenever the agent unlocks, so hosts set on another Mac arrive too. `sshvault ssh-config` regenerates it by hand.
 - Host names are recognised from `~/.ssh/known_hosts` via the server's host key. Hashed `known_hosts` entries cannot be read back; use the `SHA256:` fingerprint for such hosts.
 

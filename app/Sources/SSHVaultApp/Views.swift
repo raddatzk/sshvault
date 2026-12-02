@@ -125,7 +125,10 @@ struct KeyDetail: View {
                 }
                 ForEach(key.hosts, id: \.self) { host in
                     LabeledContent(host) {
-                        if let alias = key.alias(of: host) { Text(verbatim: "ssh \(alias)").font(.system(.body, design: .monospaced)) }
+                        let aliases = key.aliases(of: host)
+                        if !aliases.isEmpty {
+                            Text(verbatim: aliases.map { "ssh \($0)" }.joined(separator: ", ")).font(.system(.body, design: .monospaced))
+                        }
                     }
                 }
                 Button("Edit Hosts…") { sheet = .hosts(key) }
@@ -198,7 +201,7 @@ struct HostsView: View {
     }
 
     private func connectHint(_ row: HostRow) -> String {
-        if let alias = row.key.alias(of: row.host) { return "ssh \(alias)" }
+        if let alias = row.key.aliases(of: row.host).first { return "ssh \(alias)" }
         if row.host.contains("*") || row.host.hasPrefix("SHA256:") { return "" }
         return "ssh \(row.host)"
     }
@@ -598,7 +601,8 @@ func shortType(_ type: String) -> String {
 func hostsText(_ key: Key) -> String {
     guard !key.hosts.isEmpty else { return String(localized: "any host") }
     return key.hosts.map { host in
-        key.alias(of: host).map { String(localized: "\(host) (alias \($0))") } ?? host
+        let aliases = key.aliases(of: host)
+        return aliases.isEmpty ? host : String(localized: "\(host) (alias \(aliases.joined(separator: ", ")))")
     }.joined(separator: ", ")
 }
 

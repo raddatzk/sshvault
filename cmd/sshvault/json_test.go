@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -51,11 +52,11 @@ func TestKeyJSON(t *testing.T) {
 		k.PublicKey != strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.PublicKey())))+" me@mac" {
 		t.Errorf("values: %+v", k)
 	}
-	info.Hosts, info.Aliases = []string{"github.com"}, map[string]string{"github.com": "github-work"}
+	info.Hosts, info.Aliases = []string{"github.com"}, map[string][]string{"github.com": {"github-work"}}
 	if got := jsonKeys(t, toKeyJSON(info)); got != "aliases,comment,created,fingerprint,hosts,id,name,public_key,type" {
 		t.Fatalf("fields with alias: %s", got)
 	}
-	if a := toKeyJSON(info).Aliases; len(a) != 1 || a[0] != (aliasJSON{Host: "github.com", Alias: "github-work"}) {
+	if a := toKeyJSON(info).Aliases; len(a) != 1 || a[0].Host != "github.com" || !slices.Equal(a[0].Aliases, []string{"github-work"}) {
 		t.Fatalf("aliases: %+v", a)
 	}
 }

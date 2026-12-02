@@ -17,7 +17,7 @@ import (
 // metaFlags adds --hosts and --alias to a command.
 func metaFlags(fs *flag.FlagSet) (*string, *string) {
 	hosts := fs.String("hosts", "", "comma-separated hosts the key is restricted to (github.com,*.example.com)")
-	alias := fs.String("alias", "", "ssh_config aliases for hosts, HOST=ALIAS (comma-separated)")
+	alias := fs.String("alias", "", "ssh_config aliases for hosts, HOST=ALIAS (comma-separated, a host may appear several times)")
 	return hosts, alias
 }
 
@@ -30,24 +30,32 @@ func meta(hosts, aliases string) (vault.Meta, error) {
 	return vault.Meta{Hosts: parseHosts(hosts), Aliases: a}, nil
 }
 
-// parseAliases reads HOST=ALIAS pairs (comma or whitespace separated). HOST= is kept with an
-// empty alias: "remove the alias of HOST" for sshvault hosts.
-func parseAliases(s string) (map[string]string, error) {
-	out := map[string]string{}
+// parseAliases reads HOST=ALIAS pairs (comma or whitespace separated); a host may appear
+// several times for several aliases. HOST= is kept with no aliases: "remove the aliases of
+// HOST" for sshvault hosts.
+func parseAliases(s string) (map[string][]string, error) {
+	out := map[string][]string{}
 	for _, p := range parseHosts(s) {
 		host, alias, ok := strings.Cut(p, "=")
 		if !ok || host == "" || strings.Contains(alias, "=") {
 			return nil, fmt.Errorf("sshvault: --alias takes HOST=ALIAS, e.g. --alias github.com=github-work (got %q)", p)
 		}
-		out[strings.ToLower(host)] = alias
+		h := strings.ToLower(host)
+		if alias == "" {
+			if _, ok := out[h]; !ok {
+				out[h] = nil
+			}
+			continue
+		}
+		out[h] = append(out[h], alias)
 	}
 	return out, nil
 }
 
 // editAliases keeps the current aliases of hosts that are still assigned (none with
-// removeAll), then applies set (an empty alias removes one).
-func editAliases(current map[string]string, hosts []string, set map[string]string, removeAll bool) map[string]string {
-	out := map[string]string{}
+// removeAll), then gives each host in set exactly its aliases there (none removes them).
+func editAliases(current map[string][]string, hosts []string, set map[string][]string, removeAll bool) map[string][]string {
+	out := map[string][]string{}
 	if !removeAll {
 		for h, a := range current {
 			if slices.Contains(hosts, h) {
@@ -56,7 +64,7 @@ func editAliases(current map[string]string, hosts []string, set map[string]strin
 		}
 	}
 	for h, a := range set {
-		if a == "" {
+		if len(a) == 0 {
 			delete(out, h)
 		} else {
 			out[h] = a
@@ -103,8 +111,8 @@ func describeMeta(i vault.Info) string {
 	parts := make([]string, len(i.Hosts))
 	for n, h := range i.Hosts {
 		parts[n] = h
-		if a := i.Aliases[h]; a != "" {
-			parts[n] += " (alias " + a + ")"
+		if a := i.Aliases[h]; len(a) > 0 {
+			parts[n] += " (alias " + strings.Join(a, " ") + ")"
 		}
 	}
 	return strings.Join(parts, ",")

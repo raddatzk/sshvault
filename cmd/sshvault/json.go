@@ -49,15 +49,15 @@ func toKeyJSON(i vault.Info) keyJSON {
 }
 
 type aliasJSON struct {
-	Host  string `json:"host"`
-	Alias string `json:"alias"`
+	Host    string   `json:"host"`
+	Aliases []string `json:"aliases"`
 }
 
 func aliasesJSON(i vault.Info) []aliasJSON {
 	var out []aliasJSON
 	for _, h := range i.Hosts {
-		if a := i.Aliases[h]; a != "" {
-			out = append(out, aliasJSON{Host: h, Alias: a})
+		if a := i.Aliases[h]; len(a) > 0 {
+			out = append(out, aliasJSON{Host: h, Aliases: a})
 		}
 	}
 	return out

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -62,15 +63,15 @@ func TestEditHosts(t *testing.T) {
 }
 
 func TestParseAliases(t *testing.T) {
-	got, err := parseAliases("cloud.example.com=cloud, GitHub.com=github-work,old.example=")
+	got, err := parseAliases("cloud.example.com=cloud, GitHub.com=github-work,old.example=,cloud.example.com=ce")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 3 || got["cloud.example.com"] != "cloud" || got["github.com"] != "github-work" {
+	if len(got) != 3 || !slices.Equal(got["cloud.example.com"], []string{"cloud", "ce"}) || !slices.Equal(got["github.com"], []string{"github-work"}) {
 		t.Fatalf("%v", got)
 	}
-	if a, ok := got["old.example"]; !ok || a != "" {
-		t.Fatal("HOST= removes an alias and must be kept as empty")
+	if a, ok := got["old.example"]; !ok || len(a) != 0 {
+		t.Fatal("HOST= removes the aliases of HOST and must be kept as empty")
 	}
 	for _, bad := range []string{"github-work", "=x", "a=b=c"} {
 		if _, err := parseAliases(bad); err == nil {
@@ -83,10 +84,11 @@ func TestParseAliases(t *testing.T) {
 }
 
 func TestEditAliases(t *testing.T) {
-	cur := map[string]string{"cloud.example.com": "cloud", "github.com": "gh"}
-	// Aliases of hosts that are gone are dropped; given ones are set; empty removes.
-	got := editAliases(cur, []string{"cloud.example.com", "a.example"}, map[string]string{"a.example": "a", "cloud.example.com": ""}, false)
-	if len(got) != 1 || got["a.example"] != "a" {
+	cur := map[string][]string{"cloud.example.com": {"cloud"}, "github.com": {"gh"}}
+	// Aliases of hosts that are gone are dropped; given hosts get exactly the given aliases;
+	// HOST= removes them.
+	got := editAliases(cur, []string{"cloud.example.com", "a.example"}, map[string][]string{"a.example": {"a", "b"}, "cloud.example.com": nil}, false)
+	if len(got) != 1 || !slices.Equal(got["a.example"], []string{"a", "b"}) {
 		t.Fatalf("%v", got)
 	}
 	got = editAliases(cur, []string{"cloud.example.com", "github.com"}, nil, true)
@@ -94,7 +96,7 @@ func TestEditAliases(t *testing.T) {
 		t.Fatalf("--no-alias: %v", got)
 	}
 	got = editAliases(cur, []string{"cloud.example.com", "github.com"}, nil, false)
-	if len(got) != 2 || cur["github.com"] != "gh" {
+	if len(got) != 2 || !slices.Equal(cur["github.com"], []string{"gh"}) {
 		t.Fatalf("keep: %v", got)
 	}
 }

@@ -15,7 +15,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -113,8 +112,8 @@ type entryFile struct {
 	PublicKey string `json:"public_key"` // authorized_keys line without comment
 	Created   string `json:"created"`
 	// Hosts and Aliases are optional (omitempty): entries without them keep their bytes and hash.
-	Hosts   []string          `json:"hosts,omitempty"`
-	Aliases map[string]string `json:"aliases,omitempty"` // host → ssh_config alias
+	Hosts   []string            `json:"hosts,omitempty"`
+	Aliases map[string][]string `json:"aliases,omitempty"` // host → ssh_config aliases
 
 	Nonce      []byte `json:"nonce"`
 	Ciphertext []byte `json:"ciphertext"`
@@ -127,8 +126,8 @@ type Info struct {
 	Comment   string
 	PublicKey ssh.PublicKey
 	Created   string
-	Hosts     []string          // see Meta
-	Aliases   map[string]string // host → alias, see Meta
+	Hosts     []string            // see Meta
+	Aliases   map[string][]string // host → aliases, see Meta
 }
 
 type Vault struct {
@@ -306,7 +305,7 @@ func (e entryFile) info() (Info, error) {
 	// Hosts and alias come from iCloud and end up in the generated ssh config: validate them
 	// like user input. Normalisation must not change them (they were stored normalised).
 	meta, err := Meta{Hosts: e.Hosts, Aliases: e.Aliases}.normalize()
-	if err != nil || strings.Join(meta.Hosts, "\x00") != strings.Join(e.Hosts, "\x00") || !maps.Equal(meta.Aliases, e.Aliases) {
+	if err != nil || strings.Join(meta.Hosts, "\x00") != strings.Join(e.Hosts, "\x00") || !sameAliases(meta.Aliases, e.Aliases) {
 		return Info{}, tampered("entry %s: invalid hosts or alias", e.ID)
 	}
 	return Info{ID: e.ID, Name: printable(e.Name), Comment: printable(e.Comment), PublicKey: pub, Created: e.Created,

@@ -93,11 +93,12 @@ var commands = []command{
 
 	{Name: "hosts", Args: "NAME", Group: groupHosts,
 		Summary: "show or change the hosts a key is restricted to",
-		Details: "A key with hosts is only offered to and only signs for those hosts (host name patterns or SHA256: host key fingerprints). --alias gives a host an ssh_config alias (HOST=ALIAS): a short name, or a second account on the same service; a host with an alias is selected only through it. Without options, shows the current assignment. Host lists are comma-separated; quote patterns with *.",
+		Details: "A key with hosts is only offered to and only signs for those hosts (host name patterns or SHA256: host key fingerprints). --alias gives a host ssh_config aliases (HOST=ALIAS, repeat the host for more): short names, or a second account on the same service; a host with aliases is selected only through them. Without options, shows the current assignment. Host lists are comma-separated; quote patterns with *.",
 		Examples: []string{
 			"sshvault hosts prod --add '*.prod.example.com,db.example.com'",
 			"sshvault hosts prod --remove db.example.com",
 			"sshvault hosts github-work --alias github.com=github-work",
+			"sshvault hosts personal --alias cloud.example.com=cloud,cloud.example.com=ce",
 			"sshvault hosts personal --alias cloud.example.com=",
 			"sshvault hosts prod --clear",
 		}},

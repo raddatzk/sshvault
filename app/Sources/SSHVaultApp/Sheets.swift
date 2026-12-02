@@ -11,21 +11,22 @@ struct HostEntry: Identifiable, Equatable {
     var alias = ""
 
     var trimmedHost: String { host.trimmingCharacters(in: .whitespaces) }
-    var trimmedAlias: String { alias.trimmingCharacters(in: .whitespaces) }
+    /// The alias field holds several aliases, separated by commas or spaces.
+    var aliasList: [String] { alias.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init) }
     /// Only a concrete host name can have an alias (it becomes the alias's HostName).
     var canHaveAlias: Bool { !trimmedHost.contains("*") && !trimmedHost.contains("?") && !trimmedHost.hasPrefix("SHA256:") }
 
     static func list(for key: Key) -> [HostEntry] {
-        key.hosts.map { HostEntry(host: $0, alias: key.alias(of: $0) ?? "") }
+        key.hosts.map { HostEntry(host: $0, alias: key.aliases(of: $0).joined(separator: ", ")) }
     }
 }
 
 extension [HostEntry] {
     var hostNames: [String] { map(\.trimmedHost).filter { !$0.isEmpty } }
-    /// HOST=ALIAS for the CLI's --alias.
+    /// HOST=ALIAS for the CLI's --alias, one pair per alias.
     var aliasPairs: [String] {
-        filter { !$0.trimmedHost.isEmpty && !$0.trimmedAlias.isEmpty && $0.canHaveAlias }
-            .map { "\($0.trimmedHost)=\($0.trimmedAlias)" }
+        filter { !$0.trimmedHost.isEmpty && $0.canHaveAlias }
+            .flatMap { e in e.aliasList.map { "\(e.trimmedHost)=\($0)" } }
     }
 }
 
@@ -59,7 +60,7 @@ private struct HostFields: View {
                 HStack(spacing: 8) {
                     TextField("Host", text: $entry.host, prompt: Text(verbatim: "github.com"))
                         .labelsHidden()
-                    TextField("Alias", text: $entry.alias, prompt: Text("Alias (optional)"))
+                    TextField("Aliases", text: $entry.alias, prompt: Text("Aliases (optional)"))
                         .labelsHidden()
                         .disabled(!entry.canHaveAlias)
                         .frame(width: 150)
@@ -77,7 +78,7 @@ private struct HostFields: View {
         } header: {
             Text("Hosts")
         } footer: {
-            Text("No hosts: the key is offered to any host. Patterns like *.example.com and SHA256: host key fingerprints work. An alias is a name of its own for a host (ssh cloud, or git@github-work for a second account); a host with an alias is selected only through it.")
+            Text("No hosts: the key is offered to any host. Patterns like *.example.com and SHA256: host key fingerprints work. An alias is a name of its own for a host (ssh cloud, or git@github-work for a second account), several separated by commas; a host with aliases is selected only through them.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

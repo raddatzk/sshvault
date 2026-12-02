@@ -3,8 +3,10 @@ package vault
 import (
 	"crypto"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -13,13 +15,13 @@ import (
 //   - Hosts: host name patterns as in ssh_config (github.com, *.prod.example.com) or a host key
 //     fingerprint (SHA256:…). The agent offers the key only for matching hosts and refuses to
 //     sign for any other host (checked against the host key from session-bind).
-//   - Aliases: per concrete host an optional ssh_config Host alias (github.com → github-work for
-//     a second account, cloud.example.com → cloud as a short name). Only used to generate
-//     ~/.ssh/sshvault/config; it selects, it does not enforce. A host with an alias is selected
-//     only through its alias.
+//   - Aliases: per concrete host optional ssh_config Host aliases (github.com → github-work for
+//     a second account, cloud.example.com → cloud, ce as short names). Only used to generate
+//     ~/.ssh/sshvault/config; they select, they do not enforce. A host with aliases is selected
+//     only through them.
 type Meta struct {
 	Hosts   []string
-	Aliases map[string]string // host → alias
+	Aliases map[string][]string // host → aliases
 }
 
 var (
@@ -50,30 +52,37 @@ func (m Meta) normalize() (Meta, error) {
 		out.Hosts = append(out.Hosts, h)
 	}
 	used := map[string]bool{}
-	for host, alias := range m.Aliases {
-		if alias == "" {
-			continue
-		}
+	for host, aliases := range m.Aliases {
 		h := strings.ToLower(host)
-		if !seen[h] {
-			return Meta{}, fmt.Errorf("sshvault: alias %q is for host %q, which is not assigned", alias, host)
+		for _, alias := range aliases {
+			if alias == "" {
+				continue
+			}
+			if !seen[h] {
+				return Meta{}, fmt.Errorf("sshvault: alias %q is for host %q, which is not assigned", alias, host)
+			}
+			if !concreteHost(h) {
+				return Meta{}, fmt.Errorf("sshvault: alias %q needs a concrete host to connect to, not %q", alias, host)
+			}
+			if !aliasPattern.MatchString(alias) {
+				return Meta{}, fmt.Errorf("sshvault: invalid alias %q (letters, digits, . _ -)", alias)
+			}
+			if used[alias] || seen[strings.ToLower(alias)] {
+				return Meta{}, fmt.Errorf("sshvault: alias %q is used twice or is also a host", alias)
+			}
+			used[alias] = true
+			if out.Aliases == nil {
+				out.Aliases = map[string][]string{}
+			}
+			out.Aliases[h] = append(out.Aliases[h], alias)
 		}
-		if !concreteHost(h) {
-			return Meta{}, fmt.Errorf("sshvault: alias %q needs a concrete host to connect to, not %q", alias, host)
-		}
-		if !aliasPattern.MatchString(alias) {
-			return Meta{}, fmt.Errorf("sshvault: invalid alias %q (letters, digits, . _ -)", alias)
-		}
-		if used[alias] || seen[strings.ToLower(alias)] {
-			return Meta{}, fmt.Errorf("sshvault: alias %q is used twice or is also a host", alias)
-		}
-		used[alias] = true
-		if out.Aliases == nil {
-			out.Aliases = map[string]string{}
-		}
-		out.Aliases[h] = alias
 	}
 	return out, nil
+}
+
+// sameAliases compares two alias maps (order of a host's aliases counts).
+func sameAliases(a, b map[string][]string) bool {
+	return maps.EqualFunc(a, b, slices.Equal[[]string])
 }
 
 // concreteHost: a host name without wildcards (an alias can connect to it).
@@ -145,7 +154,7 @@ func (u *Unlocked) SetMeta(nameOrID string, meta Meta) (Info, error) {
 }
 
 // checkAliasFree makes sure no other entry (except skipID) uses one of the aliases.
-func (u *Unlocked) checkAliasFree(m Manifest, aliases map[string]string, skipID string) error {
+func (u *Unlocked) checkAliasFree(m Manifest, aliases map[string][]string, skipID string) error {
 	if len(aliases) == 0 {
 		return nil
 	}
@@ -157,10 +166,12 @@ func (u *Unlocked) checkAliasFree(m Manifest, aliases map[string]string, skipID 
 		if err != nil {
 			continue
 		}
-		for _, other := range e.Aliases {
-			for _, alias := range aliases {
-				if other == alias {
-					return fmt.Errorf("%w: alias %q is used by %s", ErrDuplicate, alias, e.Name)
+		for _, others := range e.Aliases {
+			for _, list := range aliases {
+				for _, alias := range list {
+					if slices.Contains(others, alias) {
+						return fmt.Errorf("%w: alias %q is used by %s", ErrDuplicate, alias, e.Name)
+					}
 				}
 			}
 		}
