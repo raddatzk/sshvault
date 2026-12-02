@@ -157,5 +157,10 @@ codesign --force --options runtime "$TS" --sign "$IDENTITY" \
 codesign --force --options runtime "$TS" --sign "$IDENTITY" "${ENT[@]}" "$OUT/$HELPER_APP"
 codesign --force --options runtime "$TS" --sign "$IDENTITY" "$OUT"
 codesign --verify --deep --strict "$OUT"
+# A development build must not stand in for the installed app: LaunchServices would otherwise
+# know two bundles with the same identifiers (notifications then fail for the helper).
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+"$LSREGISTER" -u "$OUT/$HELPER_APP" >/dev/null 2>&1 || true
+"$LSREGISTER" -u "$OUT" >/dev/null 2>&1 || true
 echo "== ok: $OUT"
 codesign -dv "$OUT" 2>&1 | grep -E '^(Identifier|TeamIdentifier|Authority=Apple Development|Authority=Developer ID)' || true

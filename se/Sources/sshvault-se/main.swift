@@ -426,6 +426,10 @@ case "notify":
     guard Bundle.main.bundleURL.pathExtension == "app", Bundle.main.bundleIdentifier != nil else {
         fail(SEError.invalidInput("notifications need the helper inside the app bundle"), ["unsupported": true])
     }
+    // macOS only lets a bundle post that LaunchServices knows; a helper nested in
+    // Contents/Helpers is not registered when the app is installed (tried: "Notifications are
+    // not allowed for this application" until it was).
+    LSRegisterURL(Bundle.main.bundleURL as CFURL, false)
     let center = UNUserNotificationCenter.current()
     do {
         guard try await center.requestAuthorization(options: [.alert, .sound]) else {
