@@ -100,8 +100,9 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "$zip" --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" "$zip" --repo "$GITHUB_REPOSITORY" --verify-tag \
-              --title "sshvault ${TAG#v}" --notes-from-tag
+            # --notes-from-tag reads the tag from this checkout and refuses --repo; gh takes the
+            # repository from the origin remote here.
+            gh release create "$TAG" "$zip" --verify-tag --title "sshvault ${TAG#v}" --notes-from-tag
           fi
 
       - name: Formula
