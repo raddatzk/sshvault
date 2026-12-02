@@ -254,3 +254,9 @@
 "Open Notification Settings" = "Mitteilungseinstellungen öffnen";
 "Send Test Notification" = "Testmitteilung senden";
 "These notices disappear from Notification Center after a few seconds; exports, pairings and other changes to the vault stay. The first notification asks macOS for permission." = "Diese Hinweise verschwinden nach ein paar Sekunden aus der Mitteilungszentrale; Exporte, Kopplungen und andere Änderungen am Tresor bleiben stehen. Bei der ersten Mitteilung fragt macOS um Erlaubnis.";
+"Clear Activity…" = "Aktivität löschen …";
+"Clear the activity log?" = "Aktivitätsprotokoll löschen?";
+"Clear" = "Löschen";
+"All entries are removed on this Mac. One entry records that the log was cleared." = "Alle Einträge auf diesem Mac werden entfernt. Ein Eintrag hält fest, dass das Protokoll gelöscht wurde.";
+"Clearing the activity log…" = "Lösche das Aktivitätsprotokoll …";
+"log cleared" = "Protokoll gelöscht";

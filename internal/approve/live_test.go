@@ -141,6 +141,37 @@ not json
 	}
 }
 
+// Clearing empties sign.log but leaves one line saying who cleared it: a cleared log you did
+// not expect stands out like an unexpected signature.
+func TestClearLogLeavesAMarker(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sign.log")
+	os.WriteFile(file, []byte(`{"time":"2026-12-01T10:00:00Z","result":"signed","key":"a","program":"ssh","chain":"ssh"}
+{"time":"2026-12-01T11:00:00Z","result":"exported","key":"c","program":"sshvault","chain":"sshvault"}
+`), 0o600)
+	caller := Description{Program: "sshvault", App: "sshvault"}
+	if err := ClearLog(file, caller); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := ReadLog(file, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 1 || lines[0].Result != "log-cleared" || lines[0].Program != "sshvault" || lines[0].Time == "" {
+		t.Fatalf("after clearing: %+v", lines)
+	}
+	if fi, err := os.Stat(file); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("sign.log mode: %v %v", fi.Mode(), err)
+	}
+	// A log that does not exist yet is created with only the marker.
+	missing := filepath.Join(t.TempDir(), "sign.log")
+	if err := ClearLog(missing, caller); err != nil {
+		t.Fatal(err)
+	}
+	if lines, _ := ReadLog(missing, 0); len(lines) != 1 {
+		t.Fatalf("new log: %+v", lines)
+	}
+}
+
 // The dialog speaks the system language, the log stays English.
 func TestDialogInGerman(t *testing.T) {
 	f := newFixture(t, "")

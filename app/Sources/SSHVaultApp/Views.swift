@@ -234,6 +234,7 @@ struct ActivityView: View {
     @Environment(AppModel.self) private var model
     @State private var search = ""
     @State private var result = "all"
+    @State private var confirmingClear = false
 
     private var filtered: [LogEntry] {
         model.log.filter { e in
@@ -269,6 +270,15 @@ struct ActivityView: View {
                 }
                 .pickerStyle(.menu)
             }
+            ToolbarItem {
+                Button("Clear Activity…", systemImage: "trash") { confirmingClear = true }
+                    .disabled(model.log.isEmpty)
+            }
+        }
+        .confirmationDialog("Clear the activity log?", isPresented: $confirmingClear) {
+            Button("Clear", role: .destructive) { Task { await model.clearLog() } }
+        } message: {
+            Text("All entries are removed on this Mac. One entry records that the log was cleared.")
         }
         .overlay {
             if filtered.isEmpty && !model.loading {
@@ -629,6 +639,7 @@ func resultTitle(_ result: String) -> String {
     case "rotated": return String(localized: "vault key rotated")
     case "device-removed": return String(localized: "Mac removed")
     case "reset": return String(localized: "reset")
+    case "log-cleared": return String(localized: "log cleared")
     default: return result
     }
 }
@@ -643,6 +654,7 @@ func resultSymbol(_ result: String) -> String {
     switch result {
     case "signed": return "checkmark.circle"
     case "denied": return "xmark.circle"
+    case "log-cleared": return "trash"
     default: return "square.and.arrow.up"
     }
 }

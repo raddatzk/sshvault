@@ -243,7 +243,7 @@ The paired Mac then shows a vault fingerprint; confirm on the new Mac that it is
 | `sshvault hosts NAME …` | hosts and aliases of a key |
 | `sshvault ssh-config` | regenerate `~/.ssh/sshvault/config` |
 | `sshvault status [--json]` | vault, binding, devices, recovery, agent state |
-| `sshvault log [-n N] [--json]` | signature log |
+| `sshvault log [-n N] [--json] [--clear]` | signature log; `--clear` empties it down to one line that records the clearing |
 | `sshvault lock` | drop approvals and the vault key in the running agent |
 | `sshvault config [--json] [--set-json]` | approval settings: show, or replace with JSON from stdin |
 | `sshvault device rm NAME\|ID` | remove another Mac |

@@ -124,12 +124,21 @@ func cmdLog(args []string) error {
 	fs := newFlags("log")
 	n := fs.Int("n", 20, "number of entries, 0 = all")
 	asJSON := fs.Bool("json", false, "machine-readable output")
+	clearLog := fs.Bool("clear", false, "empty the log; one line records who cleared it")
 	if err := noArgs(fs, args); err != nil {
 		return err
 	}
 	e, err := loadEnv()
 	if err != nil {
 		return err
+	}
+	if *clearLog {
+		if err := approve.ClearLog(filepath.Join(e.home, "sign.log"), approve.Caller()); err != nil {
+			return err
+		}
+		e.notify("sshvault", note(i18n.NoteLogClear), false)
+		fmt.Println("Activity log cleared.")
+		return nil
 	}
 	lines, err := approve.ReadLog(filepath.Join(e.home, "sign.log"), *n)
 	if err != nil {
