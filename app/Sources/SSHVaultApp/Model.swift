@@ -350,7 +350,7 @@ final class AppModel {
         while !Task.isCancelled {
             do {
                 let lines = try ControlSocket.events(path: Self.controlSocket)
-                for try await line in lines {
+                for await line in lines {
                     guard let ev = try? decoder.decode(ControlEvent.self, from: Data(line.utf8)) else { continue }
                     if let st = ev.state { agent = .running(st) }
                     if let sig = ev.signature { log.insert(LogEntry(line: sig), at: 0) }
@@ -457,9 +457,9 @@ enum ControlSocket {
     }
 
     /// The events stream as lines; the first line ({"ok":true}) is skipped.
-    static func events(path: String) throws -> AsyncDropFirstSequence<AsyncLineSequence<FileHandle.AsyncBytes>> {
+    static func events(path: String) throws -> AsyncDropFirstSequence<AsyncStream<String>> {
         let h = try connect(path: path)
         h.write(Data("{\"cmd\":\"events\"}\n".utf8))
-        return h.bytes.lines.dropFirst()
+        return Lines.of(h).dropFirst()
     }
 }

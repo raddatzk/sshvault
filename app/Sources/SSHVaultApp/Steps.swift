@@ -58,14 +58,18 @@ final class StepSession {
             state = .failed(error.localizedDescription)
             return
         }
-        errorTask = Task.detached { err.fileHandleForReading.readDataToEndOfFile() }
+        // stderr on a dispatch queue, not a task: a blocking read would hold a thread of the
+        // cooperative pool for as long as the command runs.
+        errorTask = Task {
+            await withCheckedContinuation { c in
+                DispatchQueue.global().async { c.resume(returning: err.fileHandleForReading.readDataToEndOfFile()) }
+            }
+        }
         Task { [weak self] in
-            do {
-                for try await line in out.fileHandleForReading.bytes.lines {
-                    guard let step = try? JSONDecoder().decode(CLIStep.self, from: Data(line.utf8)) else { continue }
-                    self?.receive(step)
-                }
-            } catch {}
+            for await line in Lines.of(out.fileHandleForReading) {
+                guard let step = try? JSONDecoder().decode(CLIStep.self, from: Data(line.utf8)) else { continue }
+                self?.receive(step)
+            }
             await self?.finish()
         }
     }
