@@ -54,7 +54,7 @@ Keep **all Macs on the same version**. A newer sshvault may store data an older 
 ### Uninstall
 
 ```bash
-brew uninstall --cask sshvault                            # app; turn off Settings → Agent first (or add --zap: also stops the agent, removes logs and generated config)
+brew uninstall --cask sshvault                            # app, stops the agent (--zap also removes logs and the generated ssh config)
 brew services stop sshvault && brew uninstall sshvault    # formula
 scripts/install.sh uninstall                               # from source
 ```
