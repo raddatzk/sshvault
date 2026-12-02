@@ -4,9 +4,29 @@ import SwiftUI
 // Sheets for changing keys (M6.2). Every change runs the bundled CLI, which unlocks the vault
 // with Touch ID; passphrases go over a pipe (--passphrase-stdin), never argv or environment.
 
-/// Comma or whitespace separated host list, as the CLI's --hosts.
-func parseHostList(_ s: String) -> [String] {
-    s.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
+/// One row of a key's host list: a host (pattern or SHA256: fingerprint) and an optional alias.
+struct HostEntry: Identifiable, Equatable {
+    let id = UUID()
+    var host = ""
+    var alias = ""
+
+    var trimmedHost: String { host.trimmingCharacters(in: .whitespaces) }
+    var trimmedAlias: String { alias.trimmingCharacters(in: .whitespaces) }
+    /// Only a concrete host name can have an alias (it becomes the alias's HostName).
+    var canHaveAlias: Bool { !trimmedHost.contains("*") && !trimmedHost.contains("?") && !trimmedHost.hasPrefix("SHA256:") }
+
+    static func list(for key: Key) -> [HostEntry] {
+        key.hosts.map { HostEntry(host: $0, alias: key.alias(of: $0) ?? "") }
+    }
+}
+
+extension [HostEntry] {
+    var hostNames: [String] { map(\.trimmedHost).filter { !$0.isEmpty } }
+    /// HOST=ALIAS for the CLI's --alias.
+    var aliasPairs: [String] {
+        filter { !$0.trimmedHost.isEmpty && !$0.trimmedAlias.isEmpty && $0.canHaveAlias }
+            .map { "\($0.trimmedHost)=\($0.trimmedAlias)" }
+    }
 }
 
 private struct SheetButtons: View {
@@ -29,17 +49,37 @@ private struct SheetButtons: View {
     }
 }
 
+/// The host list of a key: one row per host with an optional alias.
 private struct HostFields: View {
-    @Binding var hosts: String
-    @Binding var alias: String
+    @Binding var entries: [HostEntry]
 
     var body: some View {
-        TextField("Hosts", text: $hosts, prompt: Text("github.com, *.example.com"))
-        Text("Empty: the key is offered to any host. Patterns like *.example.com and SHA256: host key fingerprints work.")
-            .font(.caption).foregroundStyle(.secondary)
-        TextField("Alias", text: $alias, prompt: Text("optional, e.g. github-work"))
-        Text("An alias is a host name of its own for a second account on the same service: ssh git@github-work.")
-            .font(.caption).foregroundStyle(.secondary)
+        Section {
+            ForEach($entries) { $entry in
+                HStack(spacing: 8) {
+                    TextField("Host", text: $entry.host, prompt: Text(verbatim: "github.com"))
+                        .labelsHidden()
+                    TextField("Alias", text: $entry.alias, prompt: Text("Alias (optional)"))
+                        .labelsHidden()
+                        .disabled(!entry.canHaveAlias)
+                        .frame(width: 150)
+                    Button {
+                        entries.removeAll { $0.id == entry.id }
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Remove this host")
+                }
+            }
+            Button("Add Host", systemImage: "plus") { entries.append(HostEntry()) }
+                .buttonStyle(.borderless)
+        } header: {
+            Text("Hosts")
+        } footer: {
+            Text("No hosts: the key is offered to any host. Patterns like *.example.com and SHA256: host key fingerprints work. An alias is a name of its own for a host (ssh cloud, or git@github-work for a second account); a host with an alias is selected only through it.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -50,8 +90,7 @@ struct GenerateSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var type = "ed25519"
-    @State private var hosts = ""
-    @State private var alias = ""
+    @State private var hosts: [HostEntry] = []
     @State private var publicKey: String?
 
     var body: some View {
@@ -74,15 +113,14 @@ struct GenerateSheet: View {
                         Text("ed25519 (recommended)").tag("ed25519")
                         Text("ECDSA P-256").tag("ecdsa")
                     }
-                    HostFields(hosts: $hosts, alias: $alias)
+                    HostFields(entries: $hosts)
                 }
                 .formStyle(.grouped)
                 Text("The private key is created in memory and stored encrypted in the vault; it never exists as a file.")
                     .font(.caption).foregroundStyle(.secondary)
                 SheetButtons(action: "Generate", enabled: !name.trimmingCharacters(in: .whitespaces).isEmpty) {
                     Task {
-                        publicKey = await model.generate(name: name.trimmingCharacters(in: .whitespaces), type: type,
-                                                         hosts: parseHostList(hosts), alias: alias.trimmingCharacters(in: .whitespaces))
+                        publicKey = await model.generate(name: name.trimmingCharacters(in: .whitespaces), type: type, hosts: hosts)
                     }
                 }
             }
@@ -99,8 +137,7 @@ struct ImportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var path: String?
     @State private var name = ""
-    @State private var hosts = ""
-    @State private var alias = ""
+    @State private var hosts: [HostEntry] = []
     @State private var passphrase = ""
     @State private var needsPassphrase = false
 
@@ -117,10 +154,10 @@ struct ImportSheet: View {
                     }
                 }
                 TextField("Name", text: $name, prompt: Text("default: the key's comment"))
-                HostFields(hosts: $hosts, alias: $alias)
                 if needsPassphrase {
                     SecureField("Passphrase", text: $passphrase, prompt: Text("passphrase of the key file"))
                 }
+                HostFields(entries: $hosts)
             }
             .formStyle(.grouped)
             Text(needsPassphrase ? LocalizedStringKey("The key file is encrypted. Enter its passphrase.")
@@ -130,8 +167,7 @@ struct ImportSheet: View {
                 guard let path else { return }
                 Task {
                     let result = await model.importKey(path: path, name: name.trimmingCharacters(in: .whitespaces),
-                                                       hosts: parseHostList(hosts), alias: alias.trimmingCharacters(in: .whitespaces),
-                                                       passphrase: needsPassphrase ? passphrase : nil)
+                                                       hosts: hosts, passphrase: needsPassphrase ? passphrase : nil)
                     passphrase = ""
                     switch result {
                     case .done: dismiss()
@@ -219,18 +255,17 @@ struct EditHostsSheet: View {
     let key: Key
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var hosts = ""
-    @State private var alias = ""
+    @State private var hosts: [HostEntry] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Hosts of “\(key.name)”").font(.title2.weight(.semibold))
-            Form { HostFields(hosts: $hosts, alias: $alias) }.formStyle(.grouped)
+            Form { HostFields(entries: $hosts) }.formStyle(.grouped)
             Text("The agent offers the key only to these hosts, and ~/.ssh/sshvault/config is regenerated.")
                 .font(.caption).foregroundStyle(.secondary)
             SheetButtons(action: "Save", enabled: true) {
                 Task {
-                    if await model.setHosts(name: key.name, hosts: parseHostList(hosts), alias: alias.trimmingCharacters(in: .whitespaces)) {
+                    if await model.setHosts(name: key.name, hosts: hosts) {
                         dismiss()
                     }
                 }
@@ -239,8 +274,8 @@ struct EditHostsSheet: View {
         .padding(20)
         .frame(width: 520)
         .onAppear {
-            hosts = key.hosts.joined(separator: ", ")
-            alias = key.alias ?? ""
+            hosts = HostEntry.list(for: key)
+            if hosts.isEmpty { hosts = [HostEntry()] }
         }
     }
 }

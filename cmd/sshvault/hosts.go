@@ -17,8 +17,52 @@ import (
 // metaFlags adds --hosts and --alias to a command.
 func metaFlags(fs *flag.FlagSet) (*string, *string) {
 	hosts := fs.String("hosts", "", "comma-separated hosts the key is restricted to (github.com,*.example.com)")
-	alias := fs.String("alias", "", "ssh_config alias for a second account on the same host (needs --hosts)")
+	alias := fs.String("alias", "", "ssh_config aliases for hosts, HOST=ALIAS (comma-separated)")
 	return hosts, alias
+}
+
+// meta builds the hosts and aliases given to keygen and import.
+func meta(hosts, aliases string) (vault.Meta, error) {
+	a, err := parseAliases(aliases)
+	if err != nil {
+		return vault.Meta{}, err
+	}
+	return vault.Meta{Hosts: parseHosts(hosts), Aliases: a}, nil
+}
+
+// parseAliases reads HOST=ALIAS pairs (comma or whitespace separated). HOST= is kept with an
+// empty alias: "remove the alias of HOST" for sshvault hosts.
+func parseAliases(s string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, p := range parseHosts(s) {
+		host, alias, ok := strings.Cut(p, "=")
+		if !ok || host == "" || strings.Contains(alias, "=") {
+			return nil, fmt.Errorf("sshvault: --alias takes HOST=ALIAS, e.g. --alias github.com=github-work (got %q)", p)
+		}
+		out[strings.ToLower(host)] = alias
+	}
+	return out, nil
+}
+
+// editAliases keeps the current aliases of hosts that are still assigned (none with
+// removeAll), then applies set (an empty alias removes one).
+func editAliases(current map[string]string, hosts []string, set map[string]string, removeAll bool) map[string]string {
+	out := map[string]string{}
+	if !removeAll {
+		for h, a := range current {
+			if slices.Contains(hosts, h) {
+				out[h] = a
+			}
+		}
+	}
+	for h, a := range set {
+		if a == "" {
+			delete(out, h)
+		} else {
+			out[h] = a
+		}
+	}
+	return out
 }
 
 // parseHosts reads a host list as given to --hosts, --add and --remove: separated by commas
@@ -53,14 +97,17 @@ func editHosts(current, set []string, setGiven bool, add, remove []string) ([]st
 }
 
 func describeMeta(i vault.Info) string {
-	s := strings.Join(i.Hosts, ",")
-	if i.Alias != "" {
-		s += " (alias " + i.Alias + ")"
-	}
-	if s == "" {
+	if len(i.Hosts) == 0 {
 		return "any"
 	}
-	return s
+	parts := make([]string, len(i.Hosts))
+	for n, h := range i.Hosts {
+		parts[n] = h
+		if a := i.Aliases[h]; a != "" {
+			parts[n] += " (alias " + a + ")"
+		}
+	}
+	return strings.Join(parts, ",")
 }
 
 // sshConfigDir is ~/.ssh/sshvault; the agent socket is referenced through the symlink
@@ -88,7 +135,7 @@ func writeSSHConfig(e *env, u *vault.Unlocked) (string, error) {
 	}
 	keys := make([]sshconfig.Key, 0, len(infos))
 	for _, i := range infos {
-		keys = append(keys, sshconfig.Key{Name: i.Name, Comment: i.Comment, PublicKey: i.PublicKey, Hosts: i.Hosts, Alias: i.Alias})
+		keys = append(keys, sshconfig.Key{Name: i.Name, Comment: i.Comment, PublicKey: i.PublicKey, Hosts: i.Hosts, Aliases: i.Aliases})
 	}
 	dir, socket := sshConfigPaths(e)
 	return filepath.Join(dir, "config"), sshconfig.Write(dir, socket, keys)
@@ -102,7 +149,7 @@ func refreshSSHConfig(e *env, u *vault.Unlocked) {
 
 const includeHint = "Use it from the top of ~/.ssh/config:  Include ~/.ssh/sshvault/config"
 
-// sshvault hosts NAME [--hosts H,H] [--add H,H] [--remove H,H] [--alias A] [--no-alias] [--clear]
+// sshvault hosts NAME [--hosts H,H] [--add H,H] [--remove H,H] [--alias H=A,H=] [--no-alias] [--clear]
 // Same host-list syntax as keygen and import (--hosts, commas). Without options it shows the
 // current assignment.
 func cmdHosts(args []string) error {
@@ -110,9 +157,9 @@ func cmdHosts(args []string) error {
 	set := fs.String("hosts", "", "replace the hosts (comma-separated)")
 	add := fs.String("add", "", "add hosts (comma-separated)")
 	remove := fs.String("remove", "", "remove hosts (comma-separated)")
-	alias := fs.String("alias", "", "set the ssh_config alias")
-	noAlias := fs.Bool("no-alias", false, "remove the alias")
-	clearAll := fs.Bool("clear", false, "remove all hosts and the alias (key usable for any host)")
+	alias := fs.String("alias", "", "set aliases, HOST=ALIAS (comma-separated; HOST= removes one)")
+	noAlias := fs.Bool("no-alias", false, "remove all aliases")
+	clearAll := fs.Bool("clear", false, "remove all hosts and aliases (key usable for any host)")
 	pos, perr := parse(fs, args)
 	if perr != nil {
 		return perr
@@ -130,6 +177,10 @@ func cmdHosts(args []string) error {
 		return wrongArgs(fs)
 	}
 	name := pos[0]
+	setAliases, err := parseAliases(*alias)
+	if err != nil {
+		return err
+	}
 	change := setGiven || *add != "" || *remove != "" || *alias != "" || *noAlias || *clearAll
 	if *clearAll && (setGiven || *add != "" || *remove != "" || *alias != "") {
 		return argsError(fs, "--clear cannot be combined with other changes")
@@ -152,19 +203,17 @@ func cmdHosts(args []string) error {
 		return err
 	}
 	if change {
-		meta := vault.Meta{Alias: info.Alias}
+		var meta vault.Meta
 		if !*clearAll {
 			if meta.Hosts, err = editHosts(info.Hosts, parseHosts(*set), setGiven, parseHosts(*add), parseHosts(*remove)); err != nil {
 				return err
 			}
-		} else {
-			meta.Alias = ""
-		}
-		if *alias != "" {
-			meta.Alias = *alias
-		}
-		if *noAlias {
-			meta.Alias = ""
+			// Host names are stored lower case; compare like that.
+			lower := make([]string, len(meta.Hosts))
+			for i, h := range meta.Hosts {
+				lower[i] = strings.ToLower(h)
+			}
+			meta.Aliases = editAliases(info.Aliases, lower, setAliases, *noAlias)
 		}
 		if info, err = u.SetMeta(name, meta); err != nil {
 			return err

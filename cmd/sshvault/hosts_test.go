@@ -60,3 +60,41 @@ func TestEditHosts(t *testing.T) {
 		t.Error("editHosts must not modify its input")
 	}
 }
+
+func TestParseAliases(t *testing.T) {
+	got, err := parseAliases("cloud.example.com=cloud, GitHub.com=github-work,old.example=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got["cloud.example.com"] != "cloud" || got["github.com"] != "github-work" {
+		t.Fatalf("%v", got)
+	}
+	if a, ok := got["old.example"]; !ok || a != "" {
+		t.Fatal("HOST= removes an alias and must be kept as empty")
+	}
+	for _, bad := range []string{"github-work", "=x", "a=b=c"} {
+		if _, err := parseAliases(bad); err == nil {
+			t.Errorf("%q must be rejected", bad)
+		}
+	}
+	if m, err := parseAliases(""); err != nil || len(m) != 0 {
+		t.Fatalf("empty: %v %v", m, err)
+	}
+}
+
+func TestEditAliases(t *testing.T) {
+	cur := map[string]string{"cloud.example.com": "cloud", "github.com": "gh"}
+	// Aliases of hosts that are gone are dropped; given ones are set; empty removes.
+	got := editAliases(cur, []string{"cloud.example.com", "a.example"}, map[string]string{"a.example": "a", "cloud.example.com": ""}, false)
+	if len(got) != 1 || got["a.example"] != "a" {
+		t.Fatalf("%v", got)
+	}
+	got = editAliases(cur, []string{"cloud.example.com", "github.com"}, nil, true)
+	if len(got) != 0 {
+		t.Fatalf("--no-alias: %v", got)
+	}
+	got = editAliases(cur, []string{"cloud.example.com", "github.com"}, nil, false)
+	if len(got) != 2 || cur["github.com"] != "gh" {
+		t.Fatalf("keep: %v", got)
+	}
+}

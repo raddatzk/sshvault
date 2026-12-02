@@ -32,7 +32,6 @@
 "Alias" = "Alias";
 "All" = "Alle";
 "Allow sshvault under Login Items in System Settings." = "Erlaube sshvault in den Systemeinstellungen unter „Anmeldeobjekte“.";
-"An alias is a host name of its own for a second account on the same service: ssh git@github-work." = "Ein Alias ist ein eigener Hostname für ein zweites Konto beim selben Dienst: ssh git@github-work.";
 "Another sshvault agent is running (%@). Stop it before using this one: brew services stop sshvault, or scripts/install.sh uninstall." = "Ein anderer sshvault-Agent läuft (%@). Beende ihn, bevor du diesen nutzt: brew services stop sshvault oder scripts/install.sh uninstall.";
 "Applies per program, host and key. A screen lock or sleep drops all approvals." = "Gilt pro Programm, Host und Schlüssel. Bildschirmsperre oder Ruhezustand verwerfen alle Freigaben.";
 "Approvals" = "Freigaben";
@@ -77,7 +76,6 @@
 "ECDSA P-256" = "ECDSA P-256";
 "Edit Hosts…" = "Hosts bearbeiten …";
 "Edit…" = "Bearbeiten …";
-"Empty: the key is offered to any host. Patterns like *.example.com and SHA256: host key fingerprints work." = "Leer: Der Schlüssel wird jedem Host angeboten. Muster wie *.example.com und SHA256:-Fingerabdrücke von Hostschlüsseln funktionieren.";
 "Enter the recovery passphrase you saved when you set up recovery. Upper and lower case and dashes do not matter." = "Gib die Wiederherstellungs-Passphrase ein, die du beim Einrichten gesichert hast. Groß- und Kleinschreibung und Bindestriche spielen keine Rolle.";
 "Every other Mac then has to confirm the new fingerprint (Devices → Check after a rotation). A backup of the previous state stays on this Mac." = "Jeder andere Mac muss danach den neuen Fingerabdruck bestätigen (Geräte → Nach einer Erneuerung prüfen). Eine Sicherung des bisherigen Stands bleibt auf diesem Mac.";
 "Export “%@”" = "„%@“ exportieren";
@@ -238,10 +236,8 @@
 "ed25519 (recommended)" = "ed25519 (empfohlen)";
 "exported unencrypted" = "unverschlüsselt exportiert";
 "exported" = "exportiert";
-"github.com, *.example.com" = "github.com, *.example.com";
 "lock watcher not running: nothing is remembered" = "Sperrüberwachung läuft nicht: nichts wird gemerkt";
 "none chosen" = "keine ausgewählt";
-"optional, e.g. github-work" = "optional, z. B. github-work";
 "passphrase of the key file" = "Passphrase der Schlüsseldatei";
 "recovery replaced" = "Wiederherstellung ersetzt";
 "recovery set up" = "Wiederherstellung eingerichtet";
@@ -251,3 +247,7 @@
 "vault key not in memory" = "Tresorschlüssel nicht im Speicher";
 "vault key rotated" = "Tresorschlüssel erneuert";
 "~/.ssh/config does not include the sshvault config" = "~/.ssh/config bindet die sshvault-Konfiguration nicht ein";
+"Add Host" = "Host hinzufügen";
+"Alias (optional)" = "Alias (optional)";
+"No hosts: the key is offered to any host. Patterns like *.example.com and SHA256: host key fingerprints work. An alias is a name of its own for a host (ssh cloud, or git@github-work for a second account); a host with an alias is selected only through it." = "Keine Hosts: Der Schlüssel wird jedem Host angeboten. Muster wie *.example.com und SHA256:-Fingerabdrücke von Hostschlüsseln funktionieren. Ein Alias ist ein eigener Name für einen Host (ssh cloud, oder git@github-work für ein zweites Konto); ein Host mit Alias wird nur über diesen ausgewählt.";
+"Remove this host" = "Diesen Host entfernen";

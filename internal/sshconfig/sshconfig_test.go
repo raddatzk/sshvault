@@ -21,9 +21,11 @@ func pub(t *testing.T) ssh.PublicKey {
 func keys(t *testing.T) []Key {
 	return []Key{
 		{Name: "github", PublicKey: pub(t), Comment: "me", Hosts: []string{"github.com"}},
-		{Name: "github-work", PublicKey: pub(t), Hosts: []string{"github.com"}, Alias: "github-work"},
+		{Name: "github-work", PublicKey: pub(t), Hosts: []string{"github.com"}, Aliases: map[string]string{"github.com": "github-work"}},
 		{Name: "prod", PublicKey: pub(t), Hosts: []string{"*.prod.example.com", "SHA256:abc"}},
-		{Name: "old/../weird name", PublicKey: pub(t), Hosts: []string{"[git.example.com]:2222"}, Alias: "gitex"},
+		{Name: "old/../weird name", PublicKey: pub(t), Hosts: []string{"[git.example.com]:2222"}, Aliases: map[string]string{"[git.example.com]:2222": "gitex"}},
+		// One key, several hosts, an alias for only one of them.
+		{Name: "personal", PublicKey: pub(t), Hosts: []string{"cloud.example.com", "gitlab.com"}, Aliases: map[string]string{"cloud.example.com": "cloud"}},
 		{Name: "any", PublicKey: pub(t)}, // no hosts: not part of the generated config
 	}
 }
@@ -43,6 +45,8 @@ func TestWrite(t *testing.T) {
 		"Host github.com\n  IdentityFile " + filepath.Join(dir, "github.pub") + "\n",
 		"Host *.prod.example.com\n",
 		"Host gitex\n  HostName git.example.com\n  Port 2222\n",
+		"Host cloud\n  HostName cloud.example.com\n  IdentityFile " + filepath.Join(dir, "personal.pub") + "\n",
+		"Host gitlab.com\n  IdentityFile " + filepath.Join(dir, "personal.pub") + "\n",
 	} {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("config missing:\n%s\n--- got:\n%s", want, cfg)
@@ -50,6 +54,9 @@ func TestWrite(t *testing.T) {
 	}
 	if strings.Index(cfg, "Host github-work") > strings.Index(cfg, "Host github.com") {
 		t.Error("alias blocks must come before host blocks")
+	}
+	if strings.Contains(cfg, "Host cloud.example.com") {
+		t.Error("a host with an alias is selected only through its alias")
 	}
 	if strings.Contains(cfg, "SHA256:abc") || strings.Contains(cfg, "any.pub") {
 		t.Error("fingerprint patterns and unscoped keys do not belong in ssh_config")
@@ -114,6 +121,10 @@ func TestOpenSSHReadsGeneratedConfig(t *testing.T) {
 	gh := effective("github.com")
 	if !strings.Contains(gh, "identityfile "+filepath.Join(dir, "github.pub")+"\n") || strings.Contains(gh, "github-work.pub") {
 		t.Errorf("github.com picks the wrong keys:\n%s", grep(gh, "identityfile"))
+	}
+	cloud := effective("cloud")
+	if !strings.Contains(cloud, "hostname cloud.example.com\n") || !strings.Contains(cloud, "identityfile "+filepath.Join(dir, "personal.pub")+"\n") {
+		t.Errorf("cloud:\n%s", grep(cloud, "identityfile"))
 	}
 	if !strings.Contains(effective("gitex"), "port 2222\n") {
 		t.Error("gitex: port missing")

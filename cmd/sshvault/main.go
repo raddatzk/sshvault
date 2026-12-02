@@ -180,7 +180,11 @@ func cmdImport(args []string) error {
 		return err
 	}
 	defer u.Close()
-	info, err := u.ImportWithMeta(key, *name, comment, vault.Meta{Hosts: parseHosts(*hosts), Alias: *alias})
+	m, err := meta(*hosts, *alias)
+	if err != nil {
+		return err
+	}
+	info, err := u.ImportWithMeta(key, *name, comment, m)
 	if err != nil {
 		return err
 	}

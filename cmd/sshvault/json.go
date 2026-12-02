@@ -27,7 +27,9 @@ type keyJSON struct {
 	PublicKey   string   `json:"public_key"` // authorized_keys line with comment
 	Created     string   `json:"created"`
 	Hosts       []string `json:"hosts"` // [] = any host
-	Alias       string   `json:"alias,omitempty"`
+	// A list in host order rather than an object: host names are data, not field names
+	// (the app's snake_case key conversion would otherwise rewrite them).
+	Aliases []aliasJSON `json:"aliases,omitempty"`
 }
 
 func toKeyJSON(i vault.Info) keyJSON {
@@ -42,8 +44,23 @@ func toKeyJSON(i vault.Info) keyJSON {
 	return keyJSON{
 		ID: i.ID, Name: i.Name, Comment: i.Comment, Type: i.PublicKey.Type(),
 		Fingerprint: ssh.FingerprintSHA256(i.PublicKey), PublicKey: line, Created: i.Created,
-		Hosts: hosts, Alias: i.Alias,
+		Hosts: hosts, Aliases: aliasesJSON(i),
 	}
+}
+
+type aliasJSON struct {
+	Host  string `json:"host"`
+	Alias string `json:"alias"`
+}
+
+func aliasesJSON(i vault.Info) []aliasJSON {
+	var out []aliasJSON
+	for _, h := range i.Hosts {
+		if a := i.Aliases[h]; a != "" {
+			out = append(out, aliasJSON{Host: h, Alias: a})
+		}
+	}
+	return out
 }
 
 type deviceJSON struct {

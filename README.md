@@ -4,7 +4,7 @@ An SSH agent for macOS that keeps your SSH keys encrypted in iCloud Drive and as
 
 - **Keys in a vault, not in `~/.ssh`.** Private keys are encrypted in iCloud Drive and synced to every Mac you pair. New keys are generated directly in the vault and never exist as a file.
 - **Touch ID per use.** The dialog names the program, key and target host, e.g. *“sshvault-se” wants to use the key “github” for git@github.com from git (iTerm)*. An approval can be reused for a short, configurable time.
-- **Keys bound to hosts.** A key can be restricted to hosts (`github.com`) and is then neither offered nor usable anywhere else. Aliases handle a second account on the same service.
+- **Keys bound to hosts.** A key can be restricted to hosts (`github.com`) and is then neither offered nor usable anywhere else. Each host can get an alias: a short name of its own, or a second account on the same service.
 - **Several Macs, no lock-in.** Pair further Macs with a pairing code, recover with a recovery passphrase, export keys again whenever you want.
 
 ## Install and uninstall
@@ -147,8 +147,8 @@ You get one dialog, *“sshvault-se” wants to unlock the SSH vault and use the
 
 | Task | Command |
 |---|---|
-| Generate a key in the vault | `sshvault keygen NAME [--type ed25519\|ecdsa] [--hosts H,H] [--alias A] [--pub FILE]` |
-| Import an existing key | `sshvault import PATH [--name NAME] [--hosts H,H] [--alias A]` (asks for its passphrase if encrypted) |
+| Generate a key in the vault | `sshvault keygen NAME [--type ed25519\|ecdsa] [--hosts H,H] [--alias H=A,H=A] [--pub FILE]` |
+| Import an existing key | `sshvault import PATH [--name NAME] [--hosts H,H] [--alias H=A,H=A]` (asks for its passphrase if encrypted) |
 | List keys | `sshvault list` (no Touch ID; shows type, fingerprint, hosts) |
 | Public key for `authorized_keys` | `sshvault pubkey NAME` (unlocks: prints only the verified key) |
 | Remove a key | `sshvault rm NAME` |
@@ -157,11 +157,13 @@ You get one dialog, *“sshvault-se” wants to unlock the SSH vault and use the
 
 **Export** writes the key in OpenSSH format to a new file (mode 0600, never stdout). A passphrase is optional and your choice; leave it empty or use `--no-passphrase` for an unencrypted file. The Touch ID dialog says when the export is unencrypted, and every export is logged and notified. Once exported, the key exists outside the vault, and SSDs, snapshots and backups may keep copies even after deleting the file. For backups, use the recovery passphrase. `sshvault import` reads an exported file back in.
 
-### Hosts and second accounts
+### Hosts and aliases
 
 ```bash
 sshvault keygen github      --hosts github.com
-sshvault keygen github-work --hosts github.com --alias github-work
+sshvault keygen github-work --hosts github.com --alias github.com=github-work
+sshvault hosts personal --hosts cloud.example.com,github.com --alias cloud.example.com=cloud
+sshvault hosts personal --alias cloud.example.com=                # remove that alias
 sshvault hosts prod --add '*.prod.example.com,db.example.com'
 sshvault hosts prod --remove db.example.com
 sshvault hosts prod --hosts 'a.example.com, b.example.com'   # replace the list
@@ -172,7 +174,7 @@ sshvault hosts prod                                           # show
 - Host lists use the same syntax everywhere: comma-separated, patterns like `*.example.com` in quotes. A host can also be given as a host key fingerprint (`SHA256:…`).
 - **Offering:** when you connect, the agent offers only the keys for that host (or the unrestricted ones if none match). No more "Too many authentication failures".
 - **Enforcement:** a key with hosts signs only for those hosts, checked against the server's host key. Anything else is refused without a dialog.
-- **Second account:** with the alias, `git clone git@github-work:company/repo.git` uses `github-work` and `git@github.com:…` uses `github`. sshvault writes the matching `Host github-work` block (with `HostName github.com`) into `~/.ssh/sshvault/config`.
+- **Aliases:** each concrete host of a key can get an alias (`HOST=ALIAS`; in the app a column next to the host). sshvault writes a `Host ALIAS` block with `HostName HOST` into `~/.ssh/sshvault/config`, and the key is then selected only through the alias. A short name: `ssh cloud` for `cloud.example.com`. A second account: `git clone git@github-work:company/repo.git` uses `github-work`, `git@github.com:…` uses `github`. Only the key is set: user, port forwards and the like stay in your own `~/.ssh/config` (e.g. a `Host cloud` block with `User`).
 - The generated `~/.ssh/sshvault/config` and its `.pub` files are updated automatically after `keygen`, `import`, `rm`, `hosts`, and whenever the agent unlocks, so hosts set on another Mac arrive too. `sshvault ssh-config` regenerates it by hand.
 - Host names are recognised from `~/.ssh/known_hosts` via the server's host key. Hashed `known_hosts` entries cannot be read back; use the `SHA256:` fingerprint for such hosts.
 
@@ -237,7 +239,7 @@ The paired Mac then shows a vault fingerprint; confirm on the new Mac that it is
 | `sshvault recovery setup [--replace]` | create the recovery passphrase |
 | `sshvault recover` | join with the recovery passphrase |
 | `sshvault keygen`, `import`, `pubkey`, `export`, `rm`, `list`, `verify` | manage keys (see [Managing keys](#managing-keys)) |
-| `sshvault hosts NAME …` | hosts and alias of a key |
+| `sshvault hosts NAME …` | hosts and aliases of a key |
 | `sshvault ssh-config` | regenerate `~/.ssh/sshvault/config` |
 | `sshvault status [--json]` | vault, binding, devices, recovery, agent state |
 | `sshvault log [-n N] [--json]` | signature log |

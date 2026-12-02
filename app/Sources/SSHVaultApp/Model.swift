@@ -15,7 +15,15 @@ struct Key: Codable, Identifiable, Hashable {
     var publicKey: String
     var created: String
     var hosts: [String]
-    var alias: String?
+    var aliases: [HostAlias]?
+
+    /// The ssh_config alias of a host, if it has one (then ssh selects the key only through it).
+    func alias(of host: String) -> String? { aliases?.first { $0.host == host }?.alias }
+}
+
+struct HostAlias: Codable, Hashable {
+    var host: String
+    var alias: String
 }
 
 struct Device: Codable, Identifiable, Hashable {
@@ -191,10 +199,8 @@ final class AppModel {
         }
     }
 
-    func generate(name: String, type: String, hosts: [String], alias: String) async -> String? {
-        var args = ["keygen", "--type", type]
-        if !hosts.isEmpty { args += ["--hosts", hosts.joined(separator: ",")] }
-        if !alias.isEmpty { args += ["--alias", alias] }
+    func generate(name: String, type: String, hosts: [HostEntry]) async -> String? {
+        var args = ["keygen", "--type", type] + Self.hostArgs(hosts)
         args += ["--", name]
         guard let out = await change(String(localized: "Generating \(name)…"), args) else { return nil }
         return String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -204,11 +210,10 @@ final class AppModel {
     /// the result is .needsPassphrase.
     enum ImportResult { case done, needsPassphrase, failed }
 
-    func importKey(path: String, name: String, hosts: [String], alias: String, passphrase: String?) async -> ImportResult {
+    func importKey(path: String, name: String, hosts: [HostEntry], passphrase: String?) async -> ImportResult {
         var args = ["import", "--passphrase-stdin"]
         if !name.isEmpty { args += ["--name", name] }
-        if !hosts.isEmpty { args += ["--hosts", hosts.joined(separator: ",")] }
-        if !alias.isEmpty { args += ["--alias", alias] }
+        args += Self.hostArgs(hosts)
         args += ["--", path]
         busy = String(localized: "Importing…")
         defer { busy = nil }
@@ -249,9 +254,10 @@ final class AppModel {
         await change(String(localized: "Removing \(name)…"), ["rm", "--", name])
     }
 
-    func setHosts(name: String, hosts: [String], alias: String) async -> Bool {
-        var args = ["hosts", "--hosts", hosts.joined(separator: ",")]
-        args += alias.isEmpty ? ["--no-alias"] : ["--alias", alias]
+    func setHosts(name: String, hosts: [HostEntry]) async -> Bool {
+        // --hosts replaces the list, --no-alias drops the old aliases, --alias sets the new ones.
+        var args = ["hosts", "--hosts", hosts.hostNames.joined(separator: ","), "--no-alias"]
+        if !hosts.aliasPairs.isEmpty { args += ["--alias", hosts.aliasPairs.joined(separator: ",")] }
         args += ["--", name]
         return await change(String(localized: "Saving hosts of \(name)…"), args) != nil
     }
@@ -259,6 +265,14 @@ final class AppModel {
     func loadSettings() async -> Settings? {
         do { return try await Self.runJSON(["config", "--json"]) }
         catch { actionError = error.localizedDescription; return nil }
+    }
+
+    /// --hosts and --alias for keygen and import.
+    nonisolated static func hostArgs(_ hosts: [HostEntry]) -> [String] {
+        var args: [String] = []
+        if !hosts.hostNames.isEmpty { args += ["--hosts", hosts.hostNames.joined(separator: ",")] }
+        if !hosts.aliasPairs.isEmpty { args += ["--alias", hosts.aliasPairs.joined(separator: ",")] }
+        return args
     }
 
     func saveSettings(_ settings: Settings) async -> Bool {
