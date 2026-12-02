@@ -178,9 +178,23 @@ struct HostsView: View {
                 TableColumn("Connect with") { row in
                     Text(connectHint(row)).font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
                 }
+                // An icon instead of "Edit…": the text wrapped in the narrow column (German).
                 TableColumn("") { row in
-                    Button("Edit…") { sheet = .hosts(row.key) }.buttonStyle(.link)
-                }.width(60)
+                    Button { sheet = .hosts(row.key) } label: {
+                        Image(systemName: "pencil")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Edit Hosts…")
+                    .accessibilityLabel("Edit Hosts…")
+                    .frame(maxWidth: .infinity)
+                }.width(28)
+            }
+            .contextMenu(forSelectionType: HostRow.ID.self) { ids in
+                if let row = row(for: ids) {
+                    Button("Edit Hosts…") { sheet = .hosts(row.key) }
+                }
+            } primaryAction: { ids in
+                if let row = row(for: ids) { sheet = .hosts(row.key) }
             }
             let anyKeys = model.keys.filter { $0.hosts.isEmpty }
             if !anyKeys.isEmpty {
@@ -198,6 +212,11 @@ struct HostsView: View {
         }
         .sheet(item: $sheet) { KeySheetView(sheet: $0) }
         .navigationTitle("Hosts")
+    }
+
+    private func row(for ids: Set<HostRow.ID>) -> HostRow? {
+        guard let id = ids.first else { return nil }
+        return rows.first { $0.id == id }
     }
 
     private func connectHint(_ row: HostRow) -> String {
