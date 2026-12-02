@@ -44,7 +44,7 @@ This builds sshvault (see [Building](#building)), installs both programs to `~/L
 ### Update
 
 ```bash
-brew upgrade --cask sshvault                               # app; the old agent keeps running, then Settings → Agent → Restart Agent
+brew upgrade --cask sshvault                               # app; restarts the agent
 brew upgrade sshvault && brew services restart sshvault    # formula
 git pull && scripts/install.sh                             # from source
 ```

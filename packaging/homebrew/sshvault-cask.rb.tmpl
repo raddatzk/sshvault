@@ -20,10 +20,19 @@ cask "sshvault" do
   # brew runs uninstall on upgrades too. "launchctl" would boot the agent's job out there, and it
   # stayed stopped until the next login (the login item stays enabled), so the job is removed only
   # by zap. "signal" is skipped on upgrade and reinstall: uninstall stops the agent (it exits 0 on
-  # TERM, so launchd does not start it again), an upgrade keeps the old one running and the app
-  # offers to restart it.
+  # TERM, so launchd does not start it again).
   uninstall quit:   "me.raddatz.sshvault",
             signal: [["TERM", "me.raddatz.sshvault.agent"]]
+
+  # An upgrade replaces the bundle under the running agent, and the new helper no longer trusts
+  # the old process (its binary is gone): restart it from the new bundle. Fails quietly when the
+  # agent is not registered (fresh install, agent turned off).
+  postflight do
+    system_command "/bin/launchctl",
+                   args:         ["kickstart", "-k", "gui/#{Process.uid}/me.raddatz.sshvault.agent"],
+                   must_succeed: false,
+                   print_stderr: false
+  end
 
   # ~/Library/Application Support/sshvault is kept on purpose: it holds this Mac's binding to the
   # vault (the device key itself is in the keychain). To leave the vault: sshvault reset first.
