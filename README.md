@@ -44,7 +44,7 @@ This builds sshvault (see [Building](#building)), installs both programs to `~/L
 ### Update
 
 ```bash
-brew upgrade --cask sshvault                               # app; then Settings → Agent → Restart Agent
+brew upgrade --cask sshvault                               # app; the old agent keeps running, then Settings → Agent → Restart Agent
 brew upgrade sshvault && brew services restart sshvault    # formula
 git pull && scripts/install.sh                             # from source
 ```
@@ -54,7 +54,7 @@ Keep **all Macs on the same version**. A newer sshvault may store data an older 
 ### Uninstall
 
 ```bash
-brew uninstall --cask sshvault                            # app (stops the agent)
+brew uninstall --cask sshvault                            # app; turn off Settings → Agent first (or add --zap: also stops the agent, removes logs and generated config)
 brew services stop sshvault && brew uninstall sshvault    # formula
 scripts/install.sh uninstall                               # from source
 ```

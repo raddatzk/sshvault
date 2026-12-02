@@ -29,16 +29,47 @@ enum AgentService {
         try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
     }
 
-    /// Restarts the agent (e.g. after an update the old process keeps running).
+    private static var target: String { "gui/\(getuid())/\(label)" }
+
+    /// Whether launchd has the agent's job loaded. The login item can be enabled while the job is
+    /// not: casks up to v0.1.0-35 booted it out on every upgrade, and it then stayed stopped until
+    /// the next login.
+    static var isLoaded: Bool { (try? launchctl(["print", target])) == 0 }
+
+    /// Restarts the agent (e.g. after an update the old process keeps running). If launchd has no
+    /// job for it although the login item is enabled, registering again loads and starts it.
     static func restart() throws {
+        guard isLoaded else {
+            try reload()
+            return
+        }
+        let status = try launchctl(["kickstart", "-k", target])
+        if status != 0 {
+            throw CLIError(message: String(localized: "The agent could not be restarted (launchctl \(status))."))
+        }
+    }
+
+    /// The login item is enabled but launchd has no job: register again (RunAtLoad starts it).
+    /// Does nothing otherwise, so it is safe to call at every app start.
+    static func reloadIfMissing() {
+        guard service.status == .enabled, !isLoaded else { return }
+        try? reload()
+    }
+
+    private static func reload() throws {
+        try? service.unregister()
+        try service.register()
+    }
+
+    private static func launchctl(_ args: [String]) throws -> Int32 {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        p.arguments = ["kickstart", "-k", "gui/\(getuid())/\(label)"]
+        p.arguments = args
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
         try p.run()
         p.waitUntilExit()
-        if p.terminationStatus != 0 {
-            throw CLIError(message: String(localized: "The agent could not be restarted (launchctl \(p.terminationStatus))."))
-        }
+        return p.terminationStatus
     }
 
     /// Executable path of a process, or nil.

@@ -505,8 +505,10 @@ struct AgentStatusFooter: View {
             }
             .help(model.agent.detail)
             .accessibilityElement(children: .combine)
-            if case .notRunning = model.agent, !model.agentAtLogin.isOn, model.status?.bound == true {
-                Button("Start Agent") { model.setAgentAtLogin(true) }
+            if case .notRunning = model.agent, model.agentAtLogin != .requiresApproval, model.status?.bound == true {
+                Button("Start Agent") {
+                    if model.agentAtLogin == .enabled { model.restartAgent() } else { model.setAgentAtLogin(true) }
+                }
                     .controlSize(.small)
                     .frame(maxWidth: .infinity)
                     .help("Run the agent now and at every login")

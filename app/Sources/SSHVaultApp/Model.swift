@@ -146,6 +146,7 @@ final class AppModel {
     }
 
     func start() {
+        if eventsTask == nil { AgentService.reloadIfMissing() }
         refreshServices()
         guard eventsTask == nil else { return }
         Task { await refresh() }
@@ -300,6 +301,7 @@ final class AppModel {
 
     func restartAgent() {
         do { try AgentService.restart() } catch { actionError = error.localizedDescription }
+        refreshServices()
     }
 
     /// A running agent that this app did not start (scripts/install.sh, brew services): its

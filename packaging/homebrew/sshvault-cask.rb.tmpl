@@ -17,16 +17,19 @@ cask "sshvault" do
   # The CLI from inside the app; it finds its helper next to its real path.
   binary "#{appdir}/sshvault.app/Contents/Helpers/sshvault"
 
-  uninstall launchctl: "me.raddatz.sshvault.agent",
-            quit:      "me.raddatz.sshvault"
+  # No "launchctl" here: brew runs uninstall on every upgrade too, and booting the agent's job out
+  # left it stopped until the next login (the login item stays enabled). Upgrades keep the old
+  # agent running; the app then offers to restart it. --zap removes the job.
+  uninstall quit: "me.raddatz.sshvault"
 
   # ~/Library/Application Support/sshvault is kept on purpose: it holds this Mac's binding to the
   # vault (the device key itself is in the keychain). To leave the vault: sshvault reset first.
-  zap trash: [
-    "~/.ssh/sshvault",
-    "~/.ssh/sshvault.sock",
-    "~/Library/Logs/sshvault",
-  ]
+  zap launchctl: "me.raddatz.sshvault.agent",
+      trash:     [
+        "~/.ssh/sshvault",
+        "~/.ssh/sshvault.sock",
+        "~/Library/Logs/sshvault",
+      ]
 
   caveats <<~EOS
     Open sshvault and set up this Mac (new vault, join from another Mac, or the
