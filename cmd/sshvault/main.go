@@ -36,30 +36,31 @@ func main() {
 
 func commandFuncs() map[string]func([]string) error {
 	return map[string]func([]string) error{
-		"init":       cmdInit,
-		"import":     cmdImport,
-		"keygen":     cmdKeygen,
-		"hosts":      cmdHosts,
-		"ssh-config": cmdSSHConfig,
-		"export":     cmdExport,
-		"pubkey":     cmdPubkey,
-		"list":       cmdList,
-		"rm":         cmdRemove,
-		"verify":     cmdVerify,
-		"agent":      cmdAgent,
-		"version":    cmdVersion,
-		"log":        cmdLog,
-		"lock":       cmdLock,
-		"config":     cmdConfig,
-		"reset":      cmdReset,
-		"status":     cmdStatus,
-		"pair":       cmdPair,
-		"rebind":     cmdRebind,
-		"recovery":   cmdRecovery,
-		"recover":    cmdRecover,
-		"device":     cmdDevice,
-		"rotate":     cmdRotate,
-		"help":       cmdHelp,
+		"init":              cmdInit,
+		"import":            cmdImport,
+		"keygen":            cmdKeygen,
+		"hosts":             cmdHosts,
+		"ssh-config":        cmdSSHConfig,
+		"export":            cmdExport,
+		"pubkey":            cmdPubkey,
+		"list":              cmdList,
+		"rm":                cmdRemove,
+		"verify":            cmdVerify,
+		"agent":             cmdAgent,
+		"version":           cmdVersion,
+		"log":               cmdLog,
+		"lock":              cmdLock,
+		"test-notification": cmdTestNotification,
+		"config":            cmdConfig,
+		"reset":             cmdReset,
+		"status":            cmdStatus,
+		"pair":              cmdPair,
+		"rebind":            cmdRebind,
+		"recovery":          cmdRecovery,
+		"recover":           cmdRecover,
+		"device":            cmdDevice,
+		"rotate":            cmdRotate,
+		"help":              cmdHelp,
 	}
 }
 
@@ -365,7 +366,7 @@ func cmdAgent(args []string) error {
 		st := backend.State()
 		hub.Publish(control.Event{Type: "state", State: &st})
 	}
-	audit := &approve.Audit{Approver: approver, File: filepath.Join(env.home, "sign.log"), Notify: approve.NotifyMacOS, Log: log,
+	audit := &approve.Audit{Approver: approver, File: filepath.Join(env.home, "sign.log"), Notify: func(title, text string) { go env.notify(title, text, true) }, Log: log,
 		Publish: func(l approve.LogLine) { hub.Publish(control.Event{Type: "signature", Signature: &l}) }}
 	ag := agent.New(keys, approver, log)
 	ag.HostNames = func(k ssh.PublicKey) []string { return approve.HostNames(k, approver.KnownHosts...) }
@@ -406,7 +407,7 @@ func cmdAgent(args []string) error {
 	// notify-unlock is read at the time of the notice, so reload-config applies to it.
 	notices := &approve.VaultNotices{Enabled: true, Lang: lang, Notify: func(title, text string) {
 		if approver.CurrentConfig().NotifyUnlock {
-			approve.NotifyMacOS(title, text)
+			go env.notify(title, text, true)
 		}
 	}}
 	writeConfig := keys.OnUnlock

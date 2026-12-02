@@ -11,6 +11,7 @@ import CryptoKit
 import Foundation
 import LocalAuthentication
 import SECore
+import UserNotifications
 
 // MARK: - Output
 
@@ -68,6 +69,9 @@ func usage(_ message: String? = nil) -> Never {
       migrate --key PATH --store S           move the device key file into the keychain
       delete-key --key PATH [--store S]      remove the device key (sshvault reset)
       verify-token --token B64               is the process with this audit token the sshvault app or CLI?
+      notify --text T [--title T] [--remove-after SECONDS]
+                                             show a notification as sshvault (helper inside the app
+                                             bundle only); asks macOS for permission the first time
 
       --store keychain:ACCOUNT keeps the key blob in the keychain instead of the file PATH.
       A team-signed helper takes requests only over fd 3, a socket whose peer is the sshvault app
@@ -413,6 +417,41 @@ case "caller":
         }
     }
     emit(out)
+
+case "notify":
+    // Notifications as sshvault itself (instead of osascript, where they appeared as Script
+    // Editor and stayed in Notification Center). --remove-after takes it away again: signatures
+    // and unlock notices only need to show up briefly; sign.log keeps the record.
+    requireTrustedCaller()
+    guard Bundle.main.bundleURL.pathExtension == "app", Bundle.main.bundleIdentifier != nil else {
+        fail(SEError.invalidInput("notifications need the helper inside the app bundle"), ["unsupported": true])
+    }
+    let center = UNUserNotificationCenter.current()
+    do {
+        guard try await center.requestAuthorization(options: [.alert, .sound]) else {
+            fail(SEError.invalidInput("notifications are turned off for sshvault"), ["denied": true])
+        }
+        let content = UNMutableNotificationContent()
+        content.title = options["--title"] ?? "" // macOS shows "sshvault" above it anyway
+        content.body = required("--text")
+        let id = UUID().uuidString
+        let req = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            center.add(req) { error in
+                if let error { done.resume(throwing: error) } else { done.resume() }
+            }
+        }
+        emit(["ok": true])
+        // The caller has its answer; it does not wait for the removal.
+        if let fd = request.channel { close(fd) }
+        if let s = options["--remove-after"], let seconds = Double(s), seconds > 0 {
+            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            center.removeDeliveredNotifications(withIdentifiers: [id])
+            // Removal is asynchronous; give it a moment before the process ends.
+            try await Task.sleep(nanoseconds: 300_000_000)
+        }
+        exit(0)
+    } catch { fail(error) }
 
 case "watch":
     // For the agent: on screen lock, screen saver, sleep and user switch it discards

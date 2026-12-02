@@ -185,6 +185,7 @@ sshvault hosts prod                                           # show
 | Vault, binding, devices, recovery, agent state | `sshvault status` |
 | Every signature, export and refusal | `sshvault log` (from `~/Library/Application Support/sshvault/sign.log`, JSON lines) |
 | Lock now (drop approvals and vault key) | `sshvault lock` |
+| Test a notification (the first one asks macOS for permission; in the app they vanish from Notification Center after a few seconds) | `sshvault test-notification` |
 | Agent output | `$(brew --prefix)/var/log/sshvault.log` (Homebrew) or `~/Library/Logs/sshvault/agent.log` (from source) |
 
 ### What sshvault refuses

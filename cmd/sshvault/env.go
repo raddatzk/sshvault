@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"sshvault/internal/approve"
 	"sshvault/internal/enclave"
@@ -221,5 +222,27 @@ func recordAction(e *env, result, subject, fingerprint, notification string) {
 	if err := approve.RecordAction(filepath.Join(e.home, "sign.log"), result, subject, fingerprint, approve.Caller()); err != nil {
 		fmt.Fprintln(os.Stderr, "warning: could not write sign.log:", err)
 	}
-	approve.NotifyMacOS("sshvault", notification)
+	e.notify("sshvault", notification, false)
+}
+
+// transientNotice is how long signature and unlock notices stay in Notification Center.
+const transientNotice = 8 * time.Second
+
+// notify shows a notification as sshvault through the helper in the app bundle; transient ones
+// (signatures, unlock notices) are removed again after transientNotice, sensitive actions stay.
+// Where the helper cannot post (ad-hoc builds) it falls back to osascript. If the user turned
+// sshvault's notifications off in System Settings, nothing is shown.
+func (e *env) notify(title, text string, transient bool) {
+	var after time.Duration
+	if transient {
+		after = transientNotice
+	}
+	helperTitle := title
+	if helperTitle == "sshvault" {
+		helperTitle = "" // macOS already shows the app name
+	}
+	err := e.helper.Notify(helperTitle, text, after)
+	if err != nil && !errors.Is(err, enclave.ErrNotificationsOff) {
+		approve.NotifyMacOS(title, text)
+	}
 }

@@ -325,9 +325,20 @@ struct SettingsView: View {
                 Text("Applies per program, host and key. A screen lock or sleep drops all approvals.")
                     .font(.caption).foregroundStyle(.secondary)
             } header: { Text("Approvals") }
-            Section("Notifications") {
+            Section {
                 Toggle("After every signature", isOn: s.notify)
                 Toggle("When the vault is unlocked and locked again", isOn: s.notifyUnlock)
+                HStack {
+                    Button("Send Test Notification") { Task { await model.testNotification() } }
+                    Button("Open Notification Settings") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
+                    }
+                }
+            } header: {
+                Text("Notifications")
+            } footer: {
+                Text("These notices disappear from Notification Center after a few seconds; exports, pairings and other changes to the vault stay. The first notification asks macOS for permission.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             RulesSection(title: "Host rules", placeholder: "github.com *.example.com", rules: s.hosts,
                          suggestions: Array(Set(model.keys.flatMap(\.hosts))).sorted(), menuHelp: "Add a host of your keys",

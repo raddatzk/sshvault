@@ -116,7 +116,7 @@ func cmdExport(args []string) error {
 	if !encrypted {
 		text = note(i18n.NoteExportedPl, info.Name)
 	}
-	approve.NotifyMacOS("sshvault", text)
+	e.notify("sshvault", text, false)
 	fmt.Fprintf(os.Stderr, "Exported %s (%s %s) to %s, %s.\n", info.Name, info.PublicKey.Type(), fp, *out, state)
 	if !encrypted {
 		fmt.Fprintln(os.Stderr, "The file holds the plain private key. SSDs, snapshots and backups may keep copies even after deleting it.")

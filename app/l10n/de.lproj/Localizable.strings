@@ -251,3 +251,6 @@
 "Aliases (optional)" = "Aliase (optional)";
 "No hosts: the key is offered to any host. Patterns like *.example.com and SHA256: host key fingerprints work. An alias is a name of its own for a host (ssh cloud, or git@github-work for a second account), several separated by commas; a host with aliases is selected only through them." = "Keine Hosts: Der Schlüssel wird jedem Host angeboten. Muster wie *.example.com und SHA256:-Fingerabdrücke von Hostschlüsseln funktionieren. Ein Alias ist ein eigener Name für einen Host (ssh cloud, oder git@github-work für ein zweites Konto), mehrere durch Kommas getrennt; ein Host mit Aliasen wird nur über diese ausgewählt.";
 "Remove this host" = "Diesen Host entfernen";
+"Open Notification Settings" = "Mitteilungseinstellungen öffnen";
+"Send Test Notification" = "Testmitteilung senden";
+"These notices disappear from Notification Center after a few seconds; exports, pairings and other changes to the vault stay. The first notification asks macOS for permission." = "Diese Hinweise verschwinden nach ein paar Sekunden aus der Mitteilungszentrale; Exporte, Kopplungen und andere Änderungen am Tresor bleiben stehen. Bei der ersten Mitteilung fragt macOS um Erlaubnis.";

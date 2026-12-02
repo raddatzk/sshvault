@@ -6,9 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"sshvault/internal/approve"
 	"sshvault/internal/control"
+	"sshvault/internal/enclave"
+	"sshvault/internal/i18n"
 	"sshvault/internal/vault"
 )
 
@@ -86,6 +89,33 @@ func cmdLock(args []string) error {
 		return err
 	}
 	fmt.Printf("Locked: approvals and vault key dropped. Agent %s\n", describeAgent(&st))
+	return nil
+}
+
+// sshvault test-notification: shows a notice the way signatures are shown. The first one asks
+// macOS for permission to show notifications.
+func cmdTestNotification(args []string) error {
+	fs := newFlags("test-notification")
+	if err := noArgs(fs, args); err != nil {
+		return err
+	}
+	e, err := loadEnv()
+	if err != nil {
+		return err
+	}
+	text := note(i18n.NoteTest)
+	switch err := e.helper.Notify("", text, transientNotice); {
+	case err == nil:
+		fmt.Println("Shown as sshvault; it is removed from Notification Center after a few seconds.")
+	case errors.Is(err, enclave.ErrNotificationsOff):
+		return errors.New("sshvault: notifications are turned off for sshvault (System Settings → Notifications → sshvault)")
+	case errors.Is(err, enclave.ErrNoNotifications):
+		approve.NotifyMacOS("sshvault", text)
+		time.Sleep(time.Second) // osascript runs in the background
+		fmt.Println("Shown via osascript (this build's helper is not inside the app bundle); macOS lists it under Script Editor.")
+	default:
+		return err
+	}
 	return nil
 }
 

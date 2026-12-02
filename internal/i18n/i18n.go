@@ -53,6 +53,7 @@ const (
 	NoteRotated    = "note-rotated"
 	NoteDeviceRm   = "note-device-removed" // notification: device
 	NoteReset      = "note-reset"
+	NoteTest       = "note-test"
 )
 
 var catalog = map[string]map[string]string{
@@ -93,6 +94,7 @@ var catalog = map[string]map[string]string{
 		NoteRotated:    "Vault key rotated",
 		NoteDeviceRm:   "Mac %s removed from the vault",
 		NoteReset:      "sshvault was reset on this Mac",
+		NoteTest:       "Notifications work. This one disappears again in a few seconds.",
 	},
 	"de": {
 		CreateKey:      "einen neuen Schlüssel „%s“ im Tresor anlegen",
@@ -131,6 +133,7 @@ var catalog = map[string]map[string]string{
 		NoteRotated:    "Tresorschlüssel erneuert",
 		NoteDeviceRm:   "Mac %s aus dem Tresor entfernt",
 		NoteReset:      "sshvault wurde auf diesem Mac zurückgesetzt",
+		NoteTest:       "Mitteilungen funktionieren. Diese verschwindet in ein paar Sekunden wieder.",
 	},
 }
 

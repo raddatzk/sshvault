@@ -25,6 +25,30 @@ func (h *Helper) Prompt(reason string) error {
 	return err
 }
 
+// ErrNotificationsOff: the user turned off notifications for sshvault (System Settings).
+var ErrNotificationsOff = errors.New("sshvault: notifications are turned off for sshvault")
+
+// ErrNoNotifications: the helper cannot post notifications (not inside the app bundle).
+var ErrNoNotifications = errors.New("sshvault: the helper cannot post notifications")
+
+// Notify shows a notification as sshvault. With removeAfter > 0 it is removed from Notification
+// Center again after that time; Notify returns as soon as it is shown (the helper keeps running
+// for the removal). The first call asks macOS for permission.
+func (h *Helper) Notify(title, text string, removeAfter time.Duration) error {
+	if !strings.Contains(h.Path, ".app/Contents/MacOS/") {
+		return ErrNoNotifications
+	}
+	args := []string{"notify", "--text", text}
+	if title != "" {
+		args = append(args, "--title", title)
+	}
+	if removeAfter > 0 {
+		args = append(args, "--remove-after", fmt.Sprintf("%.1f", removeAfter.Seconds()))
+	}
+	_, err := h.runDetached(args...)
+	return err
+}
+
 // Watch starts `sshvault-se watch` and delivers its events (locked, sleep, …) until the
 // helper exits or ctx expires. The helper exits on its own when stdin closes.
 func (h *Helper) Watch(ctx context.Context, events func(string)) error {
@@ -108,16 +132,18 @@ func findHelperIn(dir string) (string, bool) {
 }
 
 type response struct {
-	OK         bool   `json:"ok"`
-	Available  bool   `json:"available"`
-	Trusted    bool   `json:"trusted"`
-	Error      string `json:"error"`
-	Domain     string `json:"domain"`
-	Code       int    `json:"code"`
-	PublicKey  string `json:"publicKey"`
-	Blob       []byte `json:"blob"`
-	Plaintext  []byte `json:"plaintext"` // []byte: json decodes Base64 directly, without an intermediate string
-	Underlying string `json:"underlying"`
+	OK          bool   `json:"ok"`
+	Available   bool   `json:"available"`
+	Trusted     bool   `json:"trusted"`
+	Error       string `json:"error"`
+	Domain      string `json:"domain"`
+	Code        int    `json:"code"`
+	PublicKey   string `json:"publicKey"`
+	Blob        []byte `json:"blob"`
+	Plaintext   []byte `json:"plaintext"` // []byte: json decodes Base64 directly, without an intermediate string
+	Underlying  string `json:"underlying"`
+	Denied      bool   `json:"denied"`      // notify: the user turned notifications off
+	Unsupported bool   `json:"unsupported"` // notify: the helper is not inside the app bundle
 }
 
 // ErrCanceled: Touch ID dialog canceled or declined.
@@ -128,20 +154,39 @@ var ErrCanceled = errors.New("sshvault: approval canceled")
 // the audit token of the socket's peer, i.e. this process as it is now (M6.4, review after M6):
 // a process that starts the helper and then execs our CLI cannot pass that check.
 func (h *Helper) run(stdin []byte, args ...string) (*response, error) {
+	return h.exchange(false, stdin, args...)
+}
+
+// runDetached is run for a helper that keeps working after its answer (notify): it returns with
+// the answer and leaves the helper running, without the timeout that would kill it.
+func (h *Helper) runDetached(args ...string) (*response, error) {
+	return h.exchange(true, nil, args...)
+}
+
+func (h *Helper) exchange(detached bool, stdin []byte, args ...string) (*response, error) {
 	ctx := context.Background()
-	if h.Timeout > 0 {
+	if h.Timeout > 0 && !detached {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, h.Timeout)
 		defer cancel()
 	}
+	// Neither end may leak into a child under its own number (also not into another goroutine's
+	// fork, hence ForkLock): fd 3 is a dup of theirs (dup2 clears close-on-exec there), and a
+	// second copy would keep the socket open after the helper closes fd 3 (notify answers and
+	// keeps running).
+	syscall.ForkLock.RLock()
 	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err == nil {
+		syscall.CloseOnExec(fds[0])
+		syscall.CloseOnExec(fds[1])
+	}
+	syscall.ForkLock.RUnlock()
 	if err != nil {
 		return nil, fmt.Errorf("sshvault-se: socketpair: %w", err)
 	}
 	ours := os.NewFile(uintptr(fds[0]), "sshvault-se request")
 	theirs := os.NewFile(uintptr(fds[1]), "sshvault-se channel")
 	defer ours.Close()
-	syscall.CloseOnExec(fds[0])
 
 	cmd := exec.CommandContext(ctx, h.Path)
 	cmd.ExtraFiles = []*os.File{theirs} // fd 3 in the helper
@@ -162,7 +207,12 @@ func (h *Helper) run(stdin []byte, args ...string) (*response, error) {
 	clear(req)
 	answer, _ := io.ReadAll(io.LimitReader(ours, 1<<20))
 	defer clear(answer)
-	runErr := cmd.Wait()
+	var runErr error
+	if detached {
+		go cmd.Wait() // reap it once it is done
+	} else {
+		runErr = cmd.Wait()
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return nil, fmt.Errorf("%w (no answer after %v)", ErrCanceled, h.Timeout)
 	}
@@ -176,6 +226,12 @@ func (h *Helper) run(stdin []byte, args ...string) (*response, error) {
 			return nil, fmt.Errorf("sshvault-se %s: %v: %s", args[0], runErr, strings.TrimSpace(stderr.String()))
 		}
 		return nil, fmt.Errorf("sshvault-se %s: unreadable response: %v", args[0], err)
+	}
+	if !r.OK && r.Denied {
+		return nil, ErrNotificationsOff
+	}
+	if !r.OK && r.Unsupported {
+		return nil, ErrNoNotifications
 	}
 	if !r.OK {
 		// LAErrorUserCancel (-2), SystemCancel (-4), AppCancel (-9); CryptoKit reports

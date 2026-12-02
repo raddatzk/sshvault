@@ -332,6 +332,11 @@ final class AppModel {
         return st.version != AgentService.bundledVersion
     }
 
+    /// Shows a notice the way signatures are shown (and asks macOS for permission the first time).
+    func testNotification() async {
+        do { _ = try await Self.run(["test-notification"]) } catch { actionError = error.localizedDescription }
+    }
+
     /// Drops approvals and the vault key in the agent (like a screen lock).
     func lockNow() {
         Task.detached {
