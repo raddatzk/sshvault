@@ -27,11 +27,11 @@ cask "sshvault" do
   # An upgrade replaces the bundle under the running agent, and the new helper no longer trusts
   # the old process (its binary is gone): restart it from the new bundle. Fails quietly when the
   # agent is not registered (fresh install, agent turned off).
-  postflight do
-    system_command "/bin/launchctl",
-                   args:         ["kickstart", "-k", "gui/#{Process.uid}/me.raddatz.sshvault.agent"],
-                   must_succeed: false,
-                   print_stderr: false
+  postflight_steps do
+    run "/bin/launchctl",
+        args:         ["kickstart", "-k", "gui/#{Process.uid}/me.raddatz.sshvault.agent"],
+        must_succeed: false,
+        print_stderr: false
   end
 
   # ~/Library/Application Support/sshvault is kept on purpose: it holds this Mac's binding to the
