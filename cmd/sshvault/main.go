@@ -366,6 +366,7 @@ func cmdAgent(args []string) error {
 		st := backend.State()
 		hub.Publish(control.Event{Type: "state", State: &st})
 	}
+	approver.OnExpire = publishState
 	audit := &approve.Audit{Approver: approver, File: filepath.Join(env.home, "sign.log"), Notify: func(title, text string) { go env.notify(title, text, true) }, Log: log,
 		Publish: func(l approve.LogLine) { hub.Publish(control.Event{Type: "signature", Signature: &l}) }}
 	ag := agent.New(keys, approver, log)

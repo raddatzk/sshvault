@@ -38,6 +38,10 @@ type Approver struct {
 	Now        func() time.Time
 	Log        *slog.Logger
 	Lang       string // language of the dialog texts (i18n); "" = English
+	// OnExpire runs (without locks) when a remembered approval has run out, so the agent can
+	// announce the new count: nothing else happens at that moment that would.
+	OnExpire  func()
+	AfterFunc func(time.Duration, func()) // default: time.AfterFunc; replaced in tests
 
 	// dialog serializes approvals: one dialog at a time, concurrent requests wait and then use
 	// the cache. mu only guards the state below and is never held during a dialog, so status
@@ -156,6 +160,7 @@ func (a *Approver) Approve(req agent.Request) error {
 			a.cache = map[string]time.Time{}
 		}
 		a.cache[key] = a.now().Add(ttl)
+		a.afterFunc(ttl, a.expire)
 	}
 	a.mu.Unlock()
 	a.Log.Info("approved", "text", d.Text, "chain", d.Process.String(), "valid_for", ttl)
@@ -186,6 +191,30 @@ func (a *Approver) Degraded() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.degraded
+}
+
+func (a *Approver) afterFunc(d time.Duration, fn func()) {
+	if a.AfterFunc != nil {
+		a.AfterFunc(d, fn)
+		return
+	}
+	time.AfterFunc(d, fn)
+}
+
+// expire drops approvals that have run out and announces it. A timer from before Clear finds
+// nothing to drop; announcing the unchanged state again is harmless.
+func (a *Approver) expire() {
+	a.mu.Lock()
+	now := a.now()
+	for k, until := range a.cache {
+		if !now.Before(until) {
+			delete(a.cache, k)
+		}
+	}
+	a.mu.Unlock()
+	if a.OnExpire != nil {
+		a.OnExpire()
+	}
 }
 
 func (a *Approver) now() time.Time {
