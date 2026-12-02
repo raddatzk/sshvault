@@ -198,23 +198,13 @@ Run this on an already paired Mac and compare the code:
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	deadline := time.Now().Add(15 * time.Minute)
-	for {
-		ok, err := v.HasDevice()
-		if err != nil {
-			return err
-		}
-		if ok {
-			break
-		}
-		if time.Now().After(deadline) {
-			return errors.New("sshvault: no approval within 15 minutes")
-		}
-		select {
-		case <-ctx.Done():
-			return errors.New("sshvault: cancelled")
-		case <-time.After(2 * time.Second):
-		}
+	switch err := v.WaitForDevice(ctx, 15*time.Minute, 2*time.Second, 10*time.Second); {
+	case errors.Is(err, vault.ErrNoApproval):
+		return errors.New("sshvault: no approval within 15 minutes")
+	case ctx.Err() != nil:
+		return errors.New("sshvault: cancelled")
+	case err != nil:
+		return err
 	}
 	approved = true
 

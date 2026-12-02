@@ -156,7 +156,17 @@ func (e *env) vault(dev vault.Device) *vault.Vault {
 		State:   vault.OpenState(filepath.Join(e.home, "state.json")),
 		Enclave: e.helper,
 		Device:  dev,
+		Fetch:   e.fetch,
 	}
+}
+
+// fetch asks iCloud Drive for the current version of a vault file. Best effort: a vault outside
+// iCloud Drive, a helper that does not know the command or no network only mean reading the
+// local copy, as before.
+func (e *env) fetch(path string) {
+	h := *e.helper
+	h.Timeout = 10 * time.Second // a download must not hold up the waiting loop for long
+	h.Download(path)
 }
 
 func (e *env) existingVault() (*vault.Vault, error) {

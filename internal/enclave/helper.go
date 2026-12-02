@@ -327,5 +327,13 @@ func (h *Helper) VerifyToken(token []byte) (bool, error) {
 	return r.Trusted, nil
 }
 
+// Download asks iCloud Drive for the current version of path (sshvault-se download), so that
+// a change written on another Mac arrives without the file being opened by hand. Outside
+// iCloud Drive it does nothing.
+func (h *Helper) Download(path string) error {
+	_, err := h.run(nil, "download", "--path", path)
+	return err
+}
+
 // KeychainStore is the --store value for an account.
 func KeychainStore(account string) string { return "keychain:" + account }
