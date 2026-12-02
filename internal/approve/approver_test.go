@@ -352,3 +352,35 @@ func TestRecordExport(t *testing.T) {
 		t.Fatalf("log: %v", lines)
 	}
 }
+
+// The app only learns the number of approvals from state events, so the agent must announce
+// when one expires; otherwise the app shows it as active forever.
+func TestExpiryIsAnnounced(t *testing.T) {
+	f := newFixture(t, "approve-for 2m")
+	var timers []time.Duration
+	var fire []func()
+	f.a.AfterFunc = func(d time.Duration, fn func()) { timers = append(timers, d); fire = append(fire, fn) }
+	expired := 0
+	f.a.OnExpire = func() { expired++ }
+
+	f.a.Approve(f.req("github"))
+	f.a.Approve(f.req("github")) // cached: no second timer
+	if len(timers) != 1 || timers[0] != 2*time.Minute {
+		t.Fatalf("timers %v, want one of 2m", timers)
+	}
+	if f.a.Approvals() != 1 {
+		t.Fatalf("approvals %d", f.a.Approvals())
+	}
+	f.clock.advance(2 * time.Minute)
+	fire[0]()
+	if expired != 1 || f.a.Approvals() != 0 {
+		t.Fatalf("expired %d, approvals %d", expired, f.a.Approvals())
+	}
+	if len(f.a.cache) != 0 {
+		t.Errorf("expired approvals stay in the cache: %v", f.a.cache)
+	}
+
+	f2 := newFixture(t, "approve-for 0")
+	f2.a.AfterFunc = func(d time.Duration, fn func()) { t.Error("approve-for 0 needs no timer") }
+	f2.a.Approve(f2.req("github"))
+}
