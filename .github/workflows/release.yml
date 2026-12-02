@@ -1,0 +1,117 @@
+# Release sshvault for a pushed tag v*: tests, Developer ID build of sshvault.app, notarization,
+# GitHub release with build/sshvault-VERSION.zip, then the cask and the formula in
+# github.com/raddatzk/homebrew-tap. Secrets and the one-time setup: README "Publishing a release".
+#
+# Started by hand (Actions → Release → Run workflow) it is a dry run: tests, build, signing and
+# notarization with the real secrets, the zip as a workflow artifact, no release and no tap commit.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # gh release create/upload in this repository
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-26 # Apple silicon
+    timeout-minutes: 60
+    # Holds the secrets; restrict its deployment refs to tags v* (and main for dry runs).
+    environment: release
+    env:
+      TAG: ${{ github.ref_name }}
+      PUBLISH: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    defaults:
+      run:
+        working-directory: sshvault
+    steps:
+      - name: Check out sshvault
+        uses: actions/checkout@v5
+        with:
+          path: sshvault
+          fetch-depth: 0 # git describe, tag checks in the release scripts
+          persist-credentials: false
+
+      - name: Fetch annotated tags
+        # checkout may replace the pushed tag by a lightweight one; release notes come from the tag.
+        run: git fetch --force --tags origin
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: sshvault/go.mod
+          cache-dependency-path: sshvault/go.sum
+
+      - name: Test
+        run: make test
+
+      - name: Check out the tap
+        if: env.PUBLISH == 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: raddatzk/homebrew-tap
+          token: ${{ secrets.TAP_TOKEN }}
+          path: homebrew-tap
+
+      - name: Git identity for the tap commits
+        if: env.PUBLISH == 'true'
+        run: |
+          git -C ../homebrew-tap config user.name "github-actions[bot]"
+          git -C ../homebrew-tap config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Signing material (temporary keychain, profile, API key)
+        env:
+          DEVELOPER_ID_P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          DEVELOPER_ID_PROFILE_BASE64: ${{ secrets.DEVELOPER_ID_PROFILE_BASE64 }}
+          NOTARY_API_KEY_BASE64: ${{ secrets.NOTARY_API_KEY_BASE64 }}
+          NOTARY_API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
+          NOTARY_API_ISSUER_ID: ${{ secrets.NOTARY_API_ISSUER_ID }}
+        run: scripts/ci-signing.sh setup
+
+      - name: Build, sign, notarize and staple the app; cask
+        run: |
+          if [[ "$PUBLISH" == true ]]; then
+            scripts/release-app.sh "$TAG" ../homebrew-tap
+          else
+            scripts/release-app.sh --dry-run
+          fi
+
+      - name: Keep the dry run's zip
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: sshvault-app
+          path: sshvault/build/sshvault-*.zip
+          retention-days: 7
+
+      # The cask points at the zip in the release: upload it before the tap is pushed.
+      - name: GitHub release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip="build/sshvault-${TAG#v}.zip"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$zip" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "$zip" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "sshvault ${TAG#v}" --notes-from-tag
+          fi
+
+      - name: Formula
+        if: env.PUBLISH == 'true'
+        run: scripts/release.sh "$TAG" ../homebrew-tap
+
+      - name: Push the tap
+        if: env.PUBLISH == 'true'
+        run: git -C ../homebrew-tap push
+
+      - name: Remove signing material
+        if: always()
+        run: scripts/ci-signing.sh cleanup

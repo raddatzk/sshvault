@@ -8,9 +8,12 @@
 #   TAP_DIR  checkout of the tap (homebrew-tap): the cask goes to TAP_DIR/Casks/sshvault.rb and
 #            is committed there, not pushed. Without it the cask is printed to stdout.
 #
-# Needs (DESIGN.md, M6): the "Developer ID Application" identity in the keychain, the profile
-# app/profiles/developer-id.provisionprofile and the notarytool keychain profile
-# "sshvault-notary" (xcrun notarytool store-credentials). This script never handles passwords.
+# Needs (DESIGN.md, M6): the "Developer ID Application" identity in the keychain search list,
+# the profile app/profiles/developer-id.provisionprofile (or PROFILE=path) and notarytool
+# credentials: the keychain profile "sshvault-notary" (xcrun notarytool store-credentials,
+# NOTARY_PROFILE=name for another), or an App Store Connect API key through NOTARY_KEY (path to
+# the AuthKey_….p8), NOTARY_KEY_ID and NOTARY_ISSUER (empty for an individual key). CI uses the
+# API key and scripts/ci-signing.sh. This script never handles passwords.
 #
 # Result: build/sshvault-VERSION.zip (signed, notarized, stapled). Nothing is uploaded, pushed or
 # published; the commands for that are printed at the end.
@@ -18,6 +21,15 @@ set -euo pipefail
 
 REPO_DIR="${0:A:h:h}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-sshvault-notary}"
+PROFILE="${PROFILE:-$REPO_DIR/app/profiles/developer-id.provisionprofile}"
+if [[ -n "${NOTARY_KEY:-}" ]]; then
+  NOTARY_AUTH=(--key "$NOTARY_KEY" --key-id "${NOTARY_KEY_ID:?NOTARY_KEY_ID must be set with NOTARY_KEY}")
+  if [[ -n "${NOTARY_ISSUER:-}" ]]; then NOTARY_AUTH+=(--issuer "$NOTARY_ISSUER"); fi
+  NOTARY_DESC="API key ${NOTARY_KEY_ID}"
+else
+  NOTARY_AUTH=(--keychain-profile "$NOTARY_PROFILE")
+  NOTARY_DESC="keychain profile '$NOTARY_PROFILE'"
+fi
 DRY=0
 if [[ "${1:-}" == "--dry-run" ]]; then
   DRY=1
@@ -25,7 +37,7 @@ if [[ "${1:-}" == "--dry-run" ]]; then
   TAG="$(git -C "$REPO_DIR" describe --tags --always --dirty)"
 else
   TAG="${1:-}"
-  [[ -n "$TAG" ]] || { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+  [[ -n "$TAG" ]] || { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
   shift
 fi
 TAP_DIR="${1:-}"
@@ -46,24 +58,30 @@ if (( ! DRY )); then
 fi
 security find-identity -v -p codesigning | grep -q "Developer ID Application" ||
   die "no 'Developer ID Application' identity in the keychain"
-[[ -f "$REPO_DIR/app/profiles/developer-id.provisionprofile" ]] ||
-  die "missing app/profiles/developer-id.provisionprofile (Developer ID profile for me.raddatz.sshvault)"
-xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1 ||
-  die "notarytool profile '$NOTARY_PROFILE' not found (xcrun notarytool store-credentials $NOTARY_PROFILE …)"
+[[ -f "$PROFILE" ]] ||
+  die "missing $PROFILE (Developer ID profile for me.raddatz.sshvault)"
+if [[ -n "${NOTARY_KEY:-}" ]]; then
+  [[ -f "$NOTARY_KEY" ]] || die "NOTARY_KEY: no such file: $NOTARY_KEY"
+  xcrun notarytool history "${NOTARY_AUTH[@]}" >/dev/null ||
+    die "notarytool does not accept the $NOTARY_DESC (key, key ID, issuer)"
+else
+  xcrun notarytool history "${NOTARY_AUTH[@]}" >/dev/null 2>&1 ||
+    die "notarytool profile '$NOTARY_PROFILE' not found (xcrun notarytool store-credentials $NOTARY_PROFILE …)"
+fi
 
 say "build $TAG"
-IDENTITY="Developer ID Application" VERSION="$TAG" "$REPO_DIR/app/build.sh" >&2
+IDENTITY="Developer ID Application" PROFILE="$PROFILE" VERSION="$TAG" "$REPO_DIR/app/build.sh" >&2
 APP="$REPO_DIR/build/sshvault.app"
 ZIP="$REPO_DIR/build/sshvault-$VERSION.zip"
 
-say "notarize (this takes a minute or two)"
+say "notarize with the $NOTARY_DESC (this takes a minute or two)"
 /bin/rm -f "${ZIP:?}"
 ditto -c -k --keepParent "$APP" "$ZIP"
-result=$(xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json)
+result=$(xcrun notarytool submit "$ZIP" "${NOTARY_AUTH[@]}" --wait --output-format json)
 nstatus=$(print -r -- "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')
 id=$(print -r -- "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))')
 if [[ "$nstatus" != "Accepted" ]]; then
-  xcrun notarytool log "$id" --keychain-profile "$NOTARY_PROFILE" >&2 || true
+  xcrun notarytool log "$id" "${NOTARY_AUTH[@]}" >&2 || true
   die "notarization $nstatus (id $id)"
 fi
 
@@ -95,7 +113,7 @@ else
   fi
 fi
 
-if (( ! DRY )); then
+if (( ! DRY )) && [[ -z "${CI:-}" ]]; then
   cat >&2 <<EOF
 release-app: publish (in this order, the cask points at the uploaded zip):
   gh release create $TAG "$ZIP" --repo $slug --title "sshvault $VERSION" --notes-from-tag   # or: gh release upload $TAG "$ZIP"

@@ -298,7 +298,7 @@ make test-hw    # helper against the real Secure Enclave (no dialog)
 | `internal/control/` | control socket between agent and app |
 | `se/` | Swift helper `sshvault-se` |
 | `app/` | macOS app `sshvault.app` (in development, M6): keys, hosts, activity, settings |
-| `scripts/` | `install.sh`, `release.sh` |
+| `scripts/` | `install.sh`, `release.sh`, `release-app.sh`, `ci-signing.sh` |
 | `packaging/homebrew/` | Homebrew formula template |
 
 ### The app (in development)
@@ -312,30 +312,110 @@ The app bundles the CLI and the helper and does everything through them: it read
 
 ## Publishing a release
 
-1. Tag and push a release of `github.com/raddatzk/sshvault`:
-   ```bash
-   git tag -s v0.1.0 -m "sshvault 0.1.0" && git push origin main v0.1.0
-   ```
-2. Clone the tap repository `github.com/raddatzk/homebrew-tap` next to sshvault.
-3. Render the formula from `packaging/homebrew/sshvault.rb.tmpl` with the checksum of GitHub's tag archive; the script commits it in the tap ("sshvault 0.1.0") but does not push:
-   ```bash
-   scripts/release.sh v0.1.0 ../homebrew-tap
-   ```
-4. Push the tap: `git -C ../homebrew-tap push`. Users then install or upgrade with `brew install raddatzk/tap/sshvault` / `brew upgrade sshvault`.
+Pushing a tag `v*` runs [.github/workflows/release.yml](.github/workflows/release.yml) on an Apple silicon runner (`macos-26`):
 
-The tap's git history is the version history of the formula. If a release adds new fields to the vault format, tell users to update all their Macs before using the new feature.
+1. `make test`.
+2. `scripts/ci-signing.sh setup`: a temporary keychain with the Developer ID identity, the provisioning profile and the App Store Connect API key from the secrets below.
+3. `scripts/release-app.sh TAG ../homebrew-tap`: builds `sshvault.app` with Developer ID, notarizes and staples it, writes `build/sshvault-VERSION.zip` and commits `Casks/sshvault.rb` in the tap.
+4. Creates the GitHub release for the tag (notes from the tag message) with the zip, or replaces the zip if the release exists.
+5. `scripts/release.sh TAG ../homebrew-tap` commits `Formula/sshvault.rb`, then the tap is pushed. The tap is pushed only after the zip is uploaded, since the cask points at it.
+6. `scripts/ci-signing.sh cleanup`, also when a step failed.
 
-The formula builds both programs, signs them ad hoc with hardened runtime, installs them side by side in `libexec`, and defines `brew services` for the agent. It does not touch `$HOME`; its caveats list the setup steps.
+To release:
 
-### The app (cask)
+```bash
+git tag -s v0.2.0 -m "sshvault 0.2.0"
+```
 
-Needs the "Developer ID Application" identity, `app/profiles/developer-id.provisionprofile` and the notarytool profile `sshvault-notary` (`xcrun notarytool store-credentials sshvault-notary`). With the tag checked out and a clean tree:
+```bash
+git push origin main v0.2.0
+```
+
+```bash
+gh run watch --repo raddatzk/sshvault
+```
+
+Users then install or upgrade with `brew install --cask raddatzk/tap/sshvault` (app) or `brew install raddatzk/tap/sshvault` (CLI only) and `brew upgrade`. The tap's git history is the version history of cask and formula. If a release adds new fields to the vault format, tell users to update all their Macs before using the new feature.
+
+**Dry run:** Actions → Release → Run workflow (on `main`) runs tests, build, signing and notarization with the real secrets and keeps the zip as a workflow artifact for seven days. It creates no release and commits nothing in the tap. Do this once after the setup below, before the first tag.
+
+### One-time setup in GitHub
+
+The secrets live in a GitHub environment `release`, so only the release workflow on the refs you allow can read them. Create it under Settings → Environments → New environment → `release`, and under "Deployment branches and tags" choose "Selected branches and tags" with the tag rule `v*` and the branch `main` (for dry runs). A required reviewer there makes every release wait for your approval. Never commit any of the files below; delete the exported `.p12` and the `.p8` once they are stored (keep the `.p8` in your password manager if you want a copy, Apple offers the download only once).
+
+| Secret | Content |
+| --- | --- |
+| `DEVELOPER_ID_P12_BASE64` | the "Developer ID Application" identity (certificate and private key) as `.p12`, base64 |
+| `DEVELOPER_ID_P12_PASSWORD` | the password you chose when exporting the `.p12` |
+| `DEVELOPER_ID_PROFILE_BASE64` | `app/profiles/developer-id.provisionprofile`, base64 |
+| `NOTARY_API_KEY_BASE64` | App Store Connect API key `AuthKey_KEYID.p8`, base64 |
+| `NOTARY_API_KEY_ID` | its key ID |
+| `NOTARY_API_ISSUER_ID` | the issuer ID of your team's keys (leave unset for an individual key) |
+| `TAP_TOKEN` | token with write access to `raddatzk/homebrew-tap` |
+
+`gh secret set NAME --env release --repo raddatzk/sshvault` reads the value from stdin or asks for it, so it ends up neither in the shell history nor in a file.
+
+**Developer ID identity (.p12).** In Keychain Access, open "My Certificates" in the login keychain, right-click "Developer ID Application: … (MDQY93XVHF)" (it must show the private key underneath) → Export → format "Personal Information Exchange (.p12)", and choose a strong password. Then:
+
+```bash
+base64 -i DeveloperID.p12 | gh secret set DEVELOPER_ID_P12_BASE64 --env release --repo raddatzk/sshvault
+```
+
+```bash
+gh secret set DEVELOPER_ID_P12_PASSWORD --env release --repo raddatzk/sshvault
+```
+
+**Provisioning profile.** The same Developer ID profile for `me.raddatz.sshvault` the local build uses (renew it together with the certificate):
+
+```bash
+base64 -i app/profiles/developer-id.provisionprofile | gh secret set DEVELOPER_ID_PROFILE_BASE64 --env release --repo raddatzk/sshvault
+```
+
+**App Store Connect API key (notarization).** On appstoreconnect.apple.com → Users and Access → Integrations → App Store Connect API → Team Keys, generate a key with the role "Developer", download `AuthKey_KEYID.p8` and note the key ID and the issuer ID shown above the list. Check it locally, then store it:
+
+```bash
+xcrun notarytool history --key AuthKey_KEYID.p8 --key-id KEYID --issuer ISSUER-ID
+```
+
+```bash
+base64 -i AuthKey_KEYID.p8 | gh secret set NOTARY_API_KEY_BASE64 --env release --repo raddatzk/sshvault
+```
+
+```bash
+gh secret set NOTARY_API_KEY_ID --env release --repo raddatzk/sshvault
+```
+
+```bash
+gh secret set NOTARY_API_ISSUER_ID --env release --repo raddatzk/sshvault
+```
+
+**Tap token.** On github.com → Settings → Developer settings → Fine-grained personal access tokens, generate a token with resource owner `raddatzk`, repository access "Only select repositories" → `raddatzk/homebrew-tap`, permission "Contents: Read and write", and an expiry date (renew it before it expires; a release then fails at the tap checkout). Store it with `gh secret set TAP_TOKEN --env release --repo raddatzk/sshvault`.
+
+The release itself uses the workflow's own `GITHUB_TOKEN` (`contents: write`); no secret is needed for it.
+
+### By hand
+
+The same steps work on your Mac, with the "Developer ID Application" identity in the login keychain, `app/profiles/developer-id.provisionprofile` and the notarytool profile `sshvault-notary` (`xcrun notarytool store-credentials sshvault-notary`), or an API key through `NOTARY_KEY=path/AuthKey_KEYID.p8 NOTARY_KEY_ID=… NOTARY_ISSUER=…`. With the tag pushed and checked out, a clean tree and the tap cloned next to sshvault:
 
 ```bash
 scripts/release-app.sh v0.2.0 ../homebrew-tap
 ```
 
-It builds `sshvault.app` with Developer ID, notarizes and staples it, writes `build/sshvault-0.2.0.zip` and commits `Casks/sshvault.rb` in the tap. Nothing is uploaded or pushed; it prints the commands: upload the zip to the GitHub release (`gh release create v0.2.0 build/sshvault-0.2.0.zip …`) **before** pushing the tap, since the cask points at that zip. `scripts/release-app.sh --dry-run` runs everything without a tag and prints the cask.
+```bash
+gh release create v0.2.0 build/sshvault-0.2.0.zip --title "sshvault 0.2.0" --notes-from-tag
+```
+
+```bash
+scripts/release.sh v0.2.0 ../homebrew-tap
+```
+
+```bash
+git -C ../homebrew-tap push
+```
+
+`release-app.sh` and `release.sh` commit in the tap but never push or upload. `scripts/release-app.sh --dry-run` runs build, signing and notarization without a tag and prints the cask.
+
+The formula builds both programs, signs them ad hoc with hardened runtime, installs them side by side in `libexec`, and defines `brew services` for the agent. It does not touch `$HOME`; its caveats list the setup steps.
 
 ## Security notes
 
