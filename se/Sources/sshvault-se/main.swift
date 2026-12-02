@@ -69,6 +69,8 @@ func usage(_ message: String? = nil) -> Never {
       migrate --key PATH --store S           move the device key file into the keychain
       delete-key --key PATH [--store S]      remove the device key (sshvault reset)
       verify-token --token B64               is the process with this audit token the sshvault app or CLI?
+      download --path PATH                   ask iCloud Drive for the current version of a file
+                                             (nothing outside iCloud Drive)
       notify --text T [--title T] [--remove-after SECONDS]
                                              show a notification as sshvault (helper inside the app
                                              bundle only); asks macOS for permission the first time
@@ -455,6 +457,29 @@ case "notify":
             try await Task.sleep(nanoseconds: 300_000_000)
         }
         exit(0)
+    } catch { fail(error) }
+
+case "download":
+    // For pair (waiting for an approval written on another Mac): a Mac that only read its
+    // local copy of manifest.json did not see the approval until the file was opened by hand.
+    // A coordinated read is what opening does; it lets iCloud Drive bring the file up to date.
+    requireTrustedCaller()
+    let file = url(required("--path"))
+    do {
+        let values = try file.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
+        guard values.isUbiquitousItem == true else {
+            emit(["ok": true, "ubiquitous": false])
+            exit(0)
+        }
+        if values.ubiquitousItemDownloadingStatus != .current {
+            try FileManager.default.startDownloadingUbiquitousItem(at: file)
+        }
+        var coordinationError: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: file, options: [], error: &coordinationError) { _ in }
+        if let coordinationError { throw coordinationError }
+        let after = try? file.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+        emit(["ok": true, "ubiquitous": true,
+              "status": after?.ubiquitousItemDownloadingStatus?.rawValue ?? ""])
     } catch { fail(error) }
 
 case "watch":

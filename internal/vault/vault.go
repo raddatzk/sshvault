@@ -135,6 +135,10 @@ type Vault struct {
 	State   *State
 	Enclave Enclave
 	Device  Device
+	// Fetch asks iCloud Drive for the current version of a vault file (sshvault-se download).
+	// Reading the local copy alone does not always bring in a change from another Mac. Best
+	// effort; nil does nothing (tests, a vault outside iCloud Drive).
+	Fetch func(path string)
 }
 
 func (v *Vault) manifestPath() string       { return filepath.Join(v.Dir, manifestName) }

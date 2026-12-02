@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -121,6 +122,49 @@ func TestPairSecondDevice(t *testing.T) {
 	devs, _ := u.Devices()
 	if len(devs) != 2 || devs[1].Name != "Second Mac" {
 		t.Fatalf("devices: %+v", devs)
+	}
+}
+
+// A new Mac waiting for its approval asks iCloud for the current manifest (Fetch) before it
+// looks: a Mac that only read its local copy did not see the approval until the file was opened
+// by hand (2 Dec 2026, macOS VM).
+func TestWaitForDeviceFetchesManifest(t *testing.T) {
+	f := newFixture(t)
+	b := f.newDevice(idB, "VM")
+	enclaveOf(b)
+	req, err := b.WritePairingRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fetched []string
+	b.Fetch = func(path string) {
+		fetched = append(fetched, path)
+		if len(fetched) == 2 { // the approval "arrives" with the second fetch
+			u := f.unlock()
+			defer u.Close()
+			if err := u.ApprovePairing(req); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if err := b.WaitForDevice(context.Background(), time.Second, time.Millisecond, 3*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if len(fetched) != 2 || fetched[0] != filepath.Join(f.dir, "manifest.json") {
+		t.Fatalf("fetched %v, want the manifest twice", fetched)
+	}
+}
+
+func TestWaitForDeviceGivesUp(t *testing.T) {
+	f := newFixture(t)
+	b := f.newDevice(idB, "VM")
+	if err := b.WaitForDevice(context.Background(), 20*time.Millisecond, time.Millisecond, time.Millisecond); !errors.Is(err, ErrNoApproval) {
+		t.Fatalf("err = %v, want ErrNoApproval", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := b.WaitForDevice(ctx, time.Second, time.Millisecond, time.Millisecond); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }
 

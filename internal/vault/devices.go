@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"context"
 	"crypto/ecdh"
 	"crypto/sha256"
 	"encoding/hex"
@@ -247,6 +248,39 @@ func (u *Unlocked) ApprovePairing(r PairingRequest) error {
 	}
 	os.Remove(u.v.pairingPath(r.ID))
 	return nil
+}
+
+// ErrNoApproval: WaitForDevice gave up.
+var ErrNoApproval = errors.New("sshvault: no approval within the waiting time")
+
+// WaitForDevice waits until this device is in the manifest (its pairing request was approved on
+// another Mac), for at most timeout. It looks every poll and asks iCloud for the current
+// manifest first and then every fetchEvery: a Mac that only read its local copy did not see an
+// approval until the file was opened by hand (DESIGN.md, "Pairing in variant B").
+func (v *Vault) WaitForDevice(ctx context.Context, timeout, poll, fetchEvery time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	var fetched time.Time
+	for {
+		if v.Fetch != nil && time.Since(fetched) >= fetchEvery {
+			v.Fetch(v.manifestPath())
+			fetched = time.Now()
+		}
+		ok, err := v.HasDevice()
+		if err != nil {
+			return err
+		}
+		if ok {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return ErrNoApproval
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(poll):
+		}
+	}
 }
 
 // HasDevice checks (without unlocking) whether this device is listed in the manifest: for
