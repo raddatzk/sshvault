@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -122,14 +123,7 @@ func RecordExport(file, keyName, keyFP string, encrypted bool) error {
 // RecordAction logs a sensitive CLI action (export, pairing approval, recovery, rotation,
 // device removal, reset) to sign.log with the program that asked for it (review after M6).
 func RecordAction(file, result, subject, fingerprint string, caller Description) error {
-	program := printable(caller.Program)
-	if caller.App != "" && caller.App != caller.Program {
-		program += ", " + printable(caller.App)
-	}
-	raw, err := json.Marshal(LogLine{
-		Time: time.Now().Format(time.RFC3339), Result: result, Key: printable(subject), KeyFP: fingerprint,
-		Program: program, App: printable(caller.App), Chain: printable(caller.String()),
-	})
+	raw, err := json.Marshal(actionLine(result, subject, fingerprint, caller))
 	if err != nil {
 		return err
 	}
@@ -140,6 +134,41 @@ func RecordAction(file, result, subject, fingerprint string, caller Description)
 	defer f.Close()
 	_, err = f.Write(append(raw, '\n'))
 	return err
+}
+
+func actionLine(result, subject, fingerprint string, caller Description) LogLine {
+	program := printable(caller.Program)
+	if caller.App != "" && caller.App != caller.Program {
+		program += ", " + printable(caller.App)
+	}
+	return LogLine{
+		Time: time.Now().Format(time.RFC3339), Result: result, Key: printable(subject), KeyFP: fingerprint,
+		Program: program, App: printable(caller.App), Chain: printable(caller.String()),
+	}
+}
+
+// ClearLog empties sign.log down to one line "log-cleared" with the program that asked for
+// it: a cleared log you did not expect stands out like an unexpected signature. The new file
+// replaces the old one in one rename, so the agent (which opens the file for every line)
+// appends to the new one and the log is never empty without the marker.
+func ClearLog(file string, caller Description) error {
+	raw, err := json.Marshal(actionLine("log-cleared", "", "", caller))
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(file), ".sign.log-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(append(raw, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), file)
 }
 
 // ReadLog returns the last n entries of sign.log (all for n <= 0), oldest first. A missing

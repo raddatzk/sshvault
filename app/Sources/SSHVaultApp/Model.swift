@@ -250,6 +250,11 @@ final class AppModel {
         copy(String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    /// Empties sign.log down to the line that records the clearing (no Touch ID).
+    func clearLog() async {
+        await change(String(localized: "Clearing the activity log…"), ["log", "--clear"])
+    }
+
     func remove(name: String) async {
         await change(String(localized: "Removing \(name)…"), ["rm", "--", name])
     }
