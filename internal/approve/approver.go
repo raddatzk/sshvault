@@ -4,8 +4,8 @@
 package approve
 
 import (
-	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +14,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"sshvault/internal/agent"
+	"sshvault/internal/i18n"
 )
 
 // Prompter shows the Touch ID dialog (Swift helper: sshvault-se prompt).
@@ -31,15 +32,50 @@ type Vault interface {
 type Approver struct {
 	Prompter   Prompter
 	Vault      Vault
-	Config     *Config
+	Config     *Config // initial configuration; SetConfig replaces it at runtime
 	KnownHosts []string
 	Chain      func(pid int) []Proc // default: ProcessChain
 	Now        func() time.Time
 	Log        *slog.Logger
+	Lang       string // language of the dialog texts (i18n); "" = English
 
-	mu       sync.Mutex // one dialog at a time; concurrent requests wait and use the cache
+	// dialog serializes approvals: one dialog at a time, concurrent requests wait and then use
+	// the cache. mu only guards the state below and is never held during a dialog, so status
+	// queries (control socket) and Clear never wait for Touch ID.
+	dialog   sync.Mutex
+	mu       sync.Mutex
 	cache    map[string]time.Time
 	degraded bool
+	epoch    uint64 // incremented by Clear and safe mode; an approval from an older epoch is not stored
+}
+
+// CurrentConfig returns the configuration in effect.
+func (a *Approver) CurrentConfig() *Config {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.Config
+}
+
+// SetConfig replaces the configuration (reload-config); it applies to the next request.
+// Remembered approvals keep their expiry.
+func (a *Approver) SetConfig(c *Config) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.Config = c
+}
+
+// Approvals counts the remembered approvals that have not expired.
+func (a *Approver) Approvals() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := a.now()
+	n := 0
+	for _, until := range a.cache {
+		if now.Before(until) {
+			n++
+		}
+	}
+	return n
 }
 
 // Details describes a request for dialog, cache and log.
@@ -47,7 +83,8 @@ type Details struct {
 	Process   Description
 	HostNames []string
 	HostFP    string
-	Text      string // rest of the sentence after: “sshvault-se” wants to … (M0)
+	Text      string // English, for logs: rest of the sentence after “sshvault” wants to …
+	Prompt    string // the same in the dialog language (Approver.Lang)
 }
 
 func (a *Approver) Describe(req agent.Request) Details {
@@ -64,29 +101,37 @@ func (a *Approver) Describe(req agent.Request) Details {
 	if d.Process.App != "" && d.Process.App != program {
 		program += " (" + d.Process.App + ")"
 	}
-	target := "an unknown host"
-	switch {
-	case len(d.HostNames) > 0:
-		target = d.HostNames[0]
-	case d.HostFP != "":
-		target = "host " + shortFP(d.HostFP)
+	text := func(lang string) string {
+		target := i18n.T(lang, i18n.UnknownHost)
+		switch {
+		case len(d.HostNames) > 0:
+			target = d.HostNames[0]
+		case d.HostFP != "":
+			target = i18n.T(lang, i18n.HostFP, shortFP(d.HostFP))
+		}
+		if req.User != "" && req.HostKey != nil {
+			target = req.User + "@" + target
+		}
+		return printable(i18n.T(lang, i18n.UseKey, req.Comment, target, program))
 	}
-	if req.User != "" && req.HostKey != nil {
-		target = req.User + "@" + target
-	}
-	d.Text = printable(fmt.Sprintf("use the key “%s” for %s from %s", req.Comment, target, program))
+	d.Text = text("en")
+	d.Prompt = text(a.Lang)
 	return d
 }
 
 func (a *Approver) Approve(req agent.Request) error {
 	d := a.Describe(req)
-	ttl := a.Config.ApproveForRequest(d.HostNames, d.HostFP, req.Comment)
 	key := strings.Join([]string{req.Fingerprint, d.HostFP, req.User, d.Process.ProgramPath, d.Process.AppPath}, "\x00")
 
+	a.dialog.Lock()
+	defer a.dialog.Unlock()
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	now := a.now()
-	if until, ok := a.cache[key]; ok && now.Before(until) && !a.degraded {
+	ttl := a.Config.ApproveForRequest(d.HostNames, d.HostFP, req.Comment)
+	until, cached := a.cache[key]
+	cached = cached && a.now().Before(until) && !a.degraded
+	epoch := a.epoch
+	a.mu.Unlock()
+	if cached {
 		a.Log.Info("approved (cached)", "text", d.Text, "until", until.Format(time.TimeOnly))
 		return nil
 	}
@@ -96,20 +141,23 @@ func (a *Approver) Approve(req agent.Request) error {
 		// Distinct, recognisable text for unlocking (option 1 from the review after M4): it only
 		// appears once after each screen lock. No protection against an attacker who shows a
 		// harmless approval text himself, but a hint for anyone paying attention.
-		err = a.Vault.Unlock("unlock the SSH vault and " + d.Text)
+		err = a.Vault.Unlock(i18n.T(a.Lang, i18n.UnlockAnd, d.Prompt))
 	} else {
-		err = a.Prompter.Prompt(d.Text)
+		err = a.Prompter.Prompt(d.Prompt)
 	}
 	if err != nil {
 		a.Log.Info("not approved", "text", d.Text, "err", err)
 		return err
 	}
-	if ttl > 0 && !a.degraded {
+	a.mu.Lock()
+	// Not remembered if the screen was locked (or safe mode began) while the dialog was open.
+	if ttl > 0 && !a.degraded && a.epoch == epoch {
 		if a.cache == nil {
 			a.cache = map[string]time.Time{}
 		}
 		a.cache[key] = a.now().Add(ttl)
 	}
+	a.mu.Unlock()
 	a.Log.Info("approved", "text", d.Text, "chain", d.Process.String(), "valid_for", ttl)
 	return nil
 }
@@ -119,6 +167,7 @@ func (a *Approver) Clear() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.cache = nil
+	a.epoch++
 }
 
 // SetDegraded turns off the cache while screen lock and sleep are not being watched.
@@ -128,6 +177,7 @@ func (a *Approver) SetDegraded(on bool) {
 	a.degraded = on
 	if on {
 		a.cache = nil
+		a.epoch++
 	}
 }
 
@@ -153,6 +203,12 @@ func shortFP(fp string) string {
 }
 
 // printable replaces control and bidi characters: names come from iCloud and process paths.
+// Printable replaces control and bidi characters (for names in dialogs and logs).
+func Printable(s string) string { return printable(s) }
+
+// Caller describes the process chain that started this process (the CLI's requester).
+func Caller() Description { return Describe(ProcessChain(os.Getppid(), 12)) }
+
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {

@@ -75,3 +75,6 @@ func decodeStrict(raw []byte, v any) error {
 type unknownFieldError struct{ field string }
 
 func (e unknownFieldError) Error() string { return "unknown field " + e.field }
+
+// WriteFileAtomic is writeFileAtomic for local files outside the vault (config).
+func WriteFileAtomic(path string, data []byte) error { return writeFileAtomic(path, data) }

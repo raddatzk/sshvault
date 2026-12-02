@@ -5,11 +5,15 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rsa"
+	"crypto/x509"
 	"errors"
 	"fmt"
 
 	"golang.org/x/crypto/ssh"
 )
+
+// ErrWrongKeyPassphrase: the passphrase of an encrypted key file is wrong.
+var ErrWrongKeyPassphrase = errors.New("sshvault: wrong passphrase for the key file")
 
 // ParseOpenSSH reads an OpenSSH private key (ed25519, ECDSA, RSA). passphrase is called
 // only if the key is encrypted; the passphrase is overwritten afterwards.
@@ -23,6 +27,9 @@ func ParseOpenSSH(pemBytes []byte, passphrase func() ([]byte, error)) (crypto.Pr
 		}
 		key, err = ssh.ParseRawPrivateKeyWithPassphrase(pemBytes, pass)
 		clear(pass)
+		if errors.Is(err, x509.IncorrectPasswordError) {
+			err = ErrWrongKeyPassphrase
+		}
 	}
 	if err != nil {
 		return nil, err

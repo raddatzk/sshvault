@@ -135,6 +135,18 @@ func TestDescribe(t *testing.T) {
 	if d.Program != "ssh" || d.ProgramPath != "/usr/bin/ssh" || d.App != "iTerm" {
 		t.Errorf("direct ssh: %+v", d)
 	}
+	// iTerm as it really is: login runs as root (no path readable, only its kernel name) and
+	// iTerm's server sits between login and the app, outside the app bundle.
+	rootLogin := Proc{Name: commName([]byte("login\x00erver-3.7.")), Path: ""}
+	server := Proc{Name: "iTermServer-3.7.9", Path: "/Users/x/Library/Application Support/iTerm2/iTermServer-3.7.9"}
+	d = Describe([]Proc{ssh, zsh, rootLogin, server, iterm})
+	if d.Program != "ssh" || d.App != "iTerm" {
+		t.Errorf("direct ssh in iTerm: %+v", d)
+	}
+	d = Describe([]Proc{ssh, git, zsh, rootLogin, server, iterm})
+	if d.Program != "git" {
+		t.Errorf("git in iTerm: %+v", d)
+	}
 	d = Describe([]Proc{ssh, Proc{Name: "launchd-helper", Path: "/usr/local/bin/tool"}})
 	if d.Program != "launchd-helper" || d.App != "" {
 		t.Errorf("without app: %+v", d)

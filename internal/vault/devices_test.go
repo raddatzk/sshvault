@@ -150,8 +150,6 @@ func TestPairingRequestValidation(t *testing.T) {
 	f := newFixture(t)
 	b := f.newDevice(idB, "Second Mac")
 	enclaveOf(b)
-	req, _ := b.WritePairingRequest()
-	path := filepath.Join(f.dir, "pairing", req.ID+".json")
 	cases := map[string]func(map[string]any){
 		"invalid key":        func(m map[string]any) { m["public_key"] = "BAAA" },
 		"expired":            func(m map[string]any) { m["created"] = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339) },
@@ -160,8 +158,12 @@ func TestPairingRequestValidation(t *testing.T) {
 	}
 	for name, edit := range cases {
 		t.Run(name, func(t *testing.T) {
-			b.WritePairingRequest()
-			f.editJSON(path, edit)
+			// A fresh request per case: "expired" deletes its file.
+			req, err := b.WritePairingRequest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.editJSON(filepath.Join(f.dir, "pairing", req.ID+".json"), edit)
 			reqs, problems := f.vault.PairingRequests()
 			for _, r := range reqs {
 				if r.ID == req.ID {

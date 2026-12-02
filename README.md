@@ -4,14 +4,22 @@ An SSH agent for macOS that keeps your SSH keys encrypted in iCloud Drive and as
 
 - **Keys in a vault, not in `~/.ssh`.** Private keys are encrypted in iCloud Drive and synced to every Mac you pair. New keys are generated directly in the vault and never exist as a file.
 - **Touch ID per use.** The dialog names the program, key and target host, e.g. *“sshvault-se” wants to use the key “github” for git@github.com from git (iTerm)*. An approval can be reused for a short, configurable time.
-- **Keys bound to hosts.** A key can be restricted to hosts (`github.com`) and is then neither offered nor usable anywhere else. Aliases handle a second account on the same service.
+- **Keys bound to hosts.** A key can be restricted to hosts (`github.com`) and is then neither offered nor usable anywhere else. Each host can get aliases: short names of its own, or a second account on the same service.
 - **Several Macs, no lock-in.** Pair further Macs with a pairing code, recover with a recovery passphrase, export keys again whenever you want.
 
 ## Install and uninstall
 
-Use **one** of the two ways; both start the agent at login, and running both would start two agents on the same socket.
+Use **one** of the ways; each starts the agent at login, and two of them would start two agents on the same socket.
 
-### With Homebrew
+### The app (Homebrew cask, recommended)
+
+```bash
+brew install --cask raddatzk/tap/sshvault
+```
+
+Installs `sshvault.app` (signed with Developer ID and notarized) and the `sshvault` command from inside it. After the setup in [Getting started](#getting-started), open sshvault and turn on **Settings → Agent → Run the agent at login**; the app also creates `~/.ssh/sshvault.sock`. The app sets up this Mac (new vault, join from another Mac, or recovery passphrase), manages keys, hosts, devices, recovery and settings, and shows the activity; everything runs through the bundled CLI.
+
+### With Homebrew, CLI only (formula)
 
 ```bash
 brew install raddatzk/tap/sshvault
@@ -36,7 +44,8 @@ This builds sshvault (see [Building](#building)), installs both programs to `~/L
 ### Update
 
 ```bash
-brew upgrade sshvault && brew services restart sshvault    # Homebrew
+brew upgrade --cask sshvault                               # app; restarts the agent
+brew upgrade sshvault && brew services restart sshvault    # formula
 git pull && scripts/install.sh                             # from source
 ```
 
@@ -45,11 +54,14 @@ Keep **all Macs on the same version**. A newer sshvault may store data an older 
 ### Uninstall
 
 ```bash
-brew services stop sshvault && brew uninstall sshvault    # Homebrew
+brew uninstall --cask sshvault                            # app, stops the agent (--zap also removes logs and the generated ssh config)
+brew services stop sshvault && brew uninstall sshvault    # formula
 scripts/install.sh uninstall                               # from source
 ```
 
-This removes the programs, the agent and the symlinks. The vault, the device key and the local state stay, so a reinstall picks up where you left off. Remove the `Include` and `IdentityAgent` lines from `~/.ssh/config` yourself.
+This removes the programs, the agent and the symlinks. The vault, the device key and the local state stay, so a reinstall picks up where you left off. If this Mac should leave the vault for good, run `sshvault reset` first (removes the device key, also from the keychain) and remove the Mac on another one. Remove the `Include` and `IdentityAgent` lines from `~/.ssh/config` yourself.
+
+Switching from the formula to the app moves the device key into the keychain on the first run; the formula's `sshvault` cannot read it there afterwards.
 
 ## Requirements
 
@@ -135,8 +147,8 @@ You get one dialog, *“sshvault-se” wants to unlock the SSH vault and use the
 
 | Task | Command |
 |---|---|
-| Generate a key in the vault | `sshvault keygen NAME [--type ed25519\|ecdsa] [--hosts H,H] [--alias A] [--pub FILE]` |
-| Import an existing key | `sshvault import PATH [--name NAME] [--hosts H,H] [--alias A]` (asks for its passphrase if encrypted) |
+| Generate a key in the vault | `sshvault keygen NAME [--type ed25519\|ecdsa] [--hosts H,H] [--alias H=A,H=A] [--pub FILE]` |
+| Import an existing key | `sshvault import PATH [--name NAME] [--hosts H,H] [--alias H=A,H=A]` (asks for its passphrase if encrypted) |
 | List keys | `sshvault list` (no Touch ID; shows type, fingerprint, hosts) |
 | Public key for `authorized_keys` | `sshvault pubkey NAME` (unlocks: prints only the verified key) |
 | Remove a key | `sshvault rm NAME` |
@@ -145,11 +157,13 @@ You get one dialog, *“sshvault-se” wants to unlock the SSH vault and use the
 
 **Export** writes the key in OpenSSH format to a new file (mode 0600, never stdout). A passphrase is optional and your choice; leave it empty or use `--no-passphrase` for an unencrypted file. The Touch ID dialog says when the export is unencrypted, and every export is logged and notified. Once exported, the key exists outside the vault, and SSDs, snapshots and backups may keep copies even after deleting the file. For backups, use the recovery passphrase. `sshvault import` reads an exported file back in.
 
-### Hosts and second accounts
+### Hosts and aliases
 
 ```bash
 sshvault keygen github      --hosts github.com
-sshvault keygen github-work --hosts github.com --alias github-work
+sshvault keygen github-work --hosts github.com --alias github.com=github-work
+sshvault hosts personal --hosts cloud.example.com,github.com --alias cloud.example.com=cloud,cloud.example.com=ce
+sshvault hosts personal --alias cloud.example.com=                # remove its aliases
 sshvault hosts prod --add '*.prod.example.com,db.example.com'
 sshvault hosts prod --remove db.example.com
 sshvault hosts prod --hosts 'a.example.com, b.example.com'   # replace the list
@@ -160,7 +174,7 @@ sshvault hosts prod                                           # show
 - Host lists use the same syntax everywhere: comma-separated, patterns like `*.example.com` in quotes. A host can also be given as a host key fingerprint (`SHA256:…`).
 - **Offering:** when you connect, the agent offers only the keys for that host (or the unrestricted ones if none match). No more "Too many authentication failures".
 - **Enforcement:** a key with hosts signs only for those hosts, checked against the server's host key. Anything else is refused without a dialog.
-- **Second account:** with the alias, `git clone git@github-work:company/repo.git` uses `github-work` and `git@github.com:…` uses `github`. sshvault writes the matching `Host github-work` block (with `HostName github.com`) into `~/.ssh/sshvault/config`.
+- **Aliases:** each concrete host of a key can get one or more aliases (`HOST=ALIAS`, repeated for more; in the app a column next to the host, separated by commas). sshvault writes a `Host ALIAS …` block with `HostName HOST` into `~/.ssh/sshvault/config`, and the key is then selected only through the aliases. Short names: `ssh cloud` or `ssh ce` for `cloud.example.com`. A second account: `git clone git@github-work:company/repo.git` uses `github-work`, `git@github.com:…` uses `github`. Only the key is set: user, port forwards and the like stay in your own `~/.ssh/config` (e.g. a `Host cloud` block with `User`).
 - The generated `~/.ssh/sshvault/config` and its `.pub` files are updated automatically after `keygen`, `import`, `rm`, `hosts`, and whenever the agent unlocks, so hosts set on another Mac arrive too. `sshvault ssh-config` regenerates it by hand.
 - Host names are recognised from `~/.ssh/known_hosts` via the server's host key. Hashed `known_hosts` entries cannot be read back; use the `SHA256:` fingerprint for such hosts.
 
@@ -168,8 +182,10 @@ sshvault hosts prod                                           # show
 
 | What | Where |
 |---|---|
-| Vault, binding, devices, recovery | `sshvault status` |
-| Every signature, export and refusal | `~/Library/Application Support/sshvault/sign.log` (JSON lines) |
+| Vault, binding, devices, recovery, agent state | `sshvault status` |
+| Every signature, export and refusal | `sshvault log` (from `~/Library/Application Support/sshvault/sign.log`, JSON lines) |
+| Lock now (drop approvals and vault key) | `sshvault lock` |
+| Test a notification (the first one asks macOS for permission; in the app they vanish from Notification Center after a few seconds) | `sshvault test-notification` |
 | Agent output | `$(brew --prefix)/var/log/sshvault.log` (Homebrew) or `~/Library/Logs/sshvault/agent.log` (from source) |
 
 ### What sshvault refuses
@@ -224,22 +240,26 @@ The paired Mac then shows a vault fingerprint; confirm on the new Mac that it is
 | `sshvault recovery setup [--replace]` | create the recovery passphrase |
 | `sshvault recover` | join with the recovery passphrase |
 | `sshvault keygen`, `import`, `pubkey`, `export`, `rm`, `list`, `verify` | manage keys (see [Managing keys](#managing-keys)) |
-| `sshvault hosts NAME …` | hosts and alias of a key |
+| `sshvault hosts NAME …` | hosts and aliases of a key |
 | `sshvault ssh-config` | regenerate `~/.ssh/sshvault/config` |
-| `sshvault status` | vault, binding, devices, recovery |
+| `sshvault status [--json]` | vault, binding, devices, recovery, agent state |
+| `sshvault log [-n N] [--json]` | signature log |
+| `sshvault lock` | drop approvals and the vault key in the running agent |
+| `sshvault config [--json] [--set-json]` | approval settings: show, or replace with JSON from stdin |
 | `sshvault device rm NAME\|ID` | remove another Mac |
 | `sshvault rotate` / `sshvault rebind` | new vault key / confirm it on other Macs |
-| `sshvault agent [--socket PATH] [-v]` | run the agent (normally via LaunchAgent or `brew services`) |
+| `sshvault reset` | remove this Mac's local data (device key, binding, settings) |
+| `sshvault agent [--socket PATH] [--control PATH] [-v]` | run the agent (normally via LaunchAgent or `brew services`) |
 | `sshvault version` | version |
 
-`sshvault help` lists all commands; `sshvault help COMMAND` (or `sshvault COMMAND --help`) shows a command's options and examples, and `sshvault help environment` the paths and environment variables. `--policy none` creates a device key without Touch ID and is meant for tests only.
+`sshvault help` lists all commands; `sshvault help COMMAND` (or `sshvault COMMAND --help`) shows a command's options and examples, and `sshvault help environment` the paths and environment variables. `list`, `status` and `log` take `--json` for scripts and the app. `--policy none` creates a device key without Touch ID and is meant for tests only.
 
 ## Files and locations
 
 | Path | Contents |
 |---|---|
 | `~/Library/Mobile Documents/com~apple~CloudDocs/sshvault/` | the vault (iCloud Drive): `manifest.json`, `keys/`, `pairing/` |
-| `~/Library/Application Support/sshvault/` | local: `device.key` (Secure Enclave blob), `device.json`, `state.json`, `config`, `sign.log`, `agent.sock`, `backups/`, `bin/` (from source) |
+| `~/Library/Application Support/sshvault/` | local: `device.key` (Secure Enclave blob; with the app it is in the keychain instead), `device.key.pub`, `device.json`, `state.json`, `config`, `sign.log`, `agent.sock`, `control.sock` (for the app and `sshvault lock`), `backups/`, `bin/` (from source) |
 | `~/.ssh/sshvault/config`, `~/.ssh/sshvault/*.pub` | generated ssh config and public keys |
 | `~/.ssh/sshvault.sock` | symlink to the agent socket |
 | `~/Library/LaunchAgents/sshvault.agent.plist` | LaunchAgent (from source) |
@@ -275,9 +295,20 @@ make test-hw    # helper against the real Secure Enclave (no dialog)
 | `internal/approve/` | Touch ID approval, cache, config, process chain, signing log |
 | `internal/sshconfig/` | generated `~/.ssh/sshvault/config` |
 | `internal/enclave/` | talks to the Swift helper |
+| `internal/control/` | control socket between agent and app |
 | `se/` | Swift helper `sshvault-se` |
+| `app/` | macOS app `sshvault.app` (in development, M6): keys, hosts, activity, settings |
 | `scripts/` | `install.sh`, `release.sh` |
 | `packaging/homebrew/` | Homebrew formula template |
+
+### The app (in development)
+
+```bash
+app/build.sh                                       # build/sshvault.app, signed with "Apple Development"
+IDENTITY="Developer ID Application" app/build.sh   # for distribution
+```
+
+The app bundles the CLI and the helper and does everything through them: it reads `sshvault list/status/log/config --json`, follows the agent's control socket for the live state, and runs the CLI for every change (passphrases go over a pipe with `--passphrase-stdin`). It needs an Apple Developer team; provisioning profiles go to `app/profiles/` (see the comment in `app/build.sh`). The icon is drawn by `swift app/icon/make-icon.swift`.
 
 ## Publishing a release
 
@@ -296,9 +327,19 @@ The tap's git history is the version history of the formula. If a release adds n
 
 The formula builds both programs, signs them ad hoc with hardened runtime, installs them side by side in `libexec`, and defines `brew services` for the agent. It does not touch `$HOME`; its caveats list the setup steps.
 
+### The app (cask)
+
+Needs the "Developer ID Application" identity, `app/profiles/developer-id.provisionprofile` and the notarytool profile `sshvault-notary` (`xcrun notarytool store-credentials sshvault-notary`). With the tag checked out and a clean tree:
+
+```bash
+scripts/release-app.sh v0.2.0 ../homebrew-tap
+```
+
+It builds `sshvault.app` with Developer ID, notarizes and staples it, writes `build/sshvault-0.2.0.zip` and commits `Casks/sshvault.rb` in the tap. Nothing is uploaded or pushed; it prints the commands: upload the zip to the GitHub release (`gh release create v0.2.0 build/sshvault-0.2.0.zip …`) **before** pushing the tap, since the cask points at that zip. `scripts/release-app.sh --dry-run` runs everything without a tag and prints the cask.
+
 ## Security notes
 
-- **Malicious code running as your user** can show a Touch ID dialog with believable text. If you confirm such a dialog while the vault is being unlocked, it gets the vault key and thus all keys. This cannot be prevented without a hardware key or an Apple Developer account (see the threat model in DESIGN.md). Be suspicious of dialogs you did not trigger; "unlock the SSH vault" appears only once after each lock.
+- **Malicious code running as your user**, with the formula or a build from source, can show a Touch ID dialog with believable text. If you confirm such a dialog while the vault is being unlocked, it gets the vault key and thus all keys. **The app closes this**: its device key is in the keychain, readable only by sshvault's own signed binaries, and its helper serves only the app and its CLI, so every dialog comes from sshvault and names the real action (see the threat model in DESIGN.md). Either way, be suspicious of dialogs you did not trigger; "unlock the SSH vault" appears only once after each lock.
 - **Without a paired Mac and without the recovery passphrase**, the vault is lost. Nobody, including Apple, can open it.
 - **Two Macs changing the vault at the same time** (keys, devices, rotation) can overwrite each other through iCloud.
 - The list shown by `sshvault list` and `ssh-add -L` is read without unlocking and not authenticated; everything that leads to a signature or a public key you hand out (`pubkey`, generated ssh config) is verified.

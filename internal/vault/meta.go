@@ -2,9 +2,12 @@ package vault
 
 import (
 	"crypto"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -13,11 +16,13 @@ import (
 //   - Hosts: host name patterns as in ssh_config (github.com, *.prod.example.com) or a host key
 //     fingerprint (SHA256:…). The agent offers the key only for matching hosts and refuses to
 //     sign for any other host (checked against the host key from session-bind).
-//   - Alias: an ssh_config Host alias (e.g. github-work) for a second account on the same
-//     service. Only used to generate ~/.ssh/sshvault/config; it selects, it does not enforce.
+//   - Aliases: per concrete host optional ssh_config Host aliases (github.com → github-work for
+//     a second account, cloud.example.com → cloud, ce as short names). Only used to generate
+//     ~/.ssh/sshvault/config; they select, they do not enforce. A host with aliases is selected
+//     only through them.
 type Meta struct {
-	Hosts []string
-	Alias string
+	Hosts   []string
+	Aliases map[string][]string // host → aliases
 }
 
 var (
@@ -29,9 +34,8 @@ var (
 // normalize validates m and lower-cases host names. Everything ends up in a generated
 // ssh_config, so only a conservative character set is allowed.
 func (m Meta) normalize() (Meta, error) {
-	out := Meta{Alias: m.Alias}
+	out := Meta{}
 	seen := map[string]bool{}
-	concrete := false
 	for _, h := range m.Hosts {
 		if !strings.HasPrefix(h, "SHA256:") {
 			h = strings.ToLower(h)
@@ -39,9 +43,6 @@ func (m Meta) normalize() (Meta, error) {
 		switch {
 		case fpPattern.MatchString(h):
 		case hostPattern.MatchString(h):
-			if !strings.ContainsAny(h, "*?") {
-				concrete = true
-			}
 		default:
 			return Meta{}, fmt.Errorf("sshvault: invalid host %q (host name pattern or SHA256: fingerprint)", h)
 		}
@@ -51,25 +52,69 @@ func (m Meta) normalize() (Meta, error) {
 		seen[h] = true
 		out.Hosts = append(out.Hosts, h)
 	}
-	if m.Alias != "" {
-		if !aliasPattern.MatchString(m.Alias) {
-			return Meta{}, fmt.Errorf("sshvault: invalid alias %q (letters, digits, . _ -)", m.Alias)
-		}
-		if !concrete {
-			return Meta{}, fmt.Errorf("sshvault: alias %q needs at least one concrete host (no wildcard) to connect to", m.Alias)
+	used := map[string]bool{}
+	for host, aliases := range m.Aliases {
+		h := strings.ToLower(host)
+		for _, alias := range aliases {
+			if alias == "" {
+				continue
+			}
+			if !seen[h] {
+				return Meta{}, fmt.Errorf("sshvault: alias %q is for host %q, which is not assigned", alias, host)
+			}
+			if !concreteHost(h) {
+				return Meta{}, fmt.Errorf("sshvault: alias %q needs a concrete host to connect to, not %q", alias, host)
+			}
+			if !aliasPattern.MatchString(alias) {
+				return Meta{}, fmt.Errorf("sshvault: invalid alias %q (letters, digits, . _ -)", alias)
+			}
+			if used[alias] || seen[strings.ToLower(alias)] {
+				return Meta{}, fmt.Errorf("sshvault: alias %q is used twice or is also a host", alias)
+			}
+			used[alias] = true
+			if out.Aliases == nil {
+				out.Aliases = map[string][]string{}
+			}
+			out.Aliases[h] = append(out.Aliases[h], alias)
 		}
 	}
 	return out, nil
 }
 
-// HostName is the host an alias connects to: the first concrete host name.
-func (i Info) HostName() string {
-	for _, h := range i.Hosts {
-		if !strings.HasPrefix(h, "SHA256:") && !strings.ContainsAny(h, "*?") {
-			return h
-		}
+// aliasMap is how an entry stores its aliases: host → list. It also reads a single string per
+// host, as v0.1.0-40 wrote it for a short while (one alias per host).
+type aliasMap map[string][]string
+
+func (a *aliasMap) UnmarshalJSON(b []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
 	}
-	return ""
+	out := aliasMap{}
+	for host, v := range raw {
+		var one string
+		if err := json.Unmarshal(v, &one); err == nil {
+			out[host] = []string{one}
+			continue
+		}
+		var list []string
+		if err := json.Unmarshal(v, &list); err != nil {
+			return fmt.Errorf("aliases of %q: %w", host, err)
+		}
+		out[host] = list
+	}
+	*a = out
+	return nil
+}
+
+// sameAliases compares two alias maps (order of a host's aliases counts).
+func sameAliases(a, b map[string][]string) bool {
+	return maps.EqualFunc(a, b, slices.Equal[[]string])
+}
+
+// concreteHost: a host name without wildcards (an alias can connect to it).
+func concreteHost(h string) bool {
+	return !strings.HasPrefix(h, "SHA256:") && !strings.ContainsAny(h, "*?")
 }
 
 // ImportWithMeta is Import plus host assignment.
@@ -103,7 +148,7 @@ func (u *Unlocked) SetMeta(nameOrID string, meta Meta) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	if err := u.checkAliasFree(m, meta.Alias, old.ID); err != nil {
+	if err := u.checkAliasFree(m, meta.Aliases, old.ID); err != nil {
 		return Info{}, err
 	}
 	plaintext, _, err := u.decryptPlain(old)
@@ -113,7 +158,7 @@ func (u *Unlocked) SetMeta(nameOrID string, meta Meta) (Info, error) {
 	defer clear(plaintext)
 	e := old
 	e.ID = newID()
-	e.Hosts, e.Alias = meta.Hosts, meta.Alias
+	e.Hosts, e.Aliases = meta.Hosts, meta.Aliases
 	e.Nonce, e.Ciphertext, err = seal(u.keys.entry, entryAAD(u.vaultID, e.ID, e.Format, info.PublicKey), plaintext)
 	if err != nil {
 		return Info{}, err
@@ -135,9 +180,9 @@ func (u *Unlocked) SetMeta(nameOrID string, meta Meta) (Info, error) {
 	return e.info()
 }
 
-// checkAliasFree makes sure no other entry (except skipID) uses alias.
-func (u *Unlocked) checkAliasFree(m Manifest, alias, skipID string) error {
-	if alias == "" {
+// checkAliasFree makes sure no other entry (except skipID) uses one of the aliases.
+func (u *Unlocked) checkAliasFree(m Manifest, aliases map[string][]string, skipID string) error {
+	if len(aliases) == 0 {
 		return nil
 	}
 	for id, hash := range m.Entries {
@@ -145,8 +190,17 @@ func (u *Unlocked) checkAliasFree(m Manifest, alias, skipID string) error {
 			continue
 		}
 		e, err := u.v.readEntry(id, hash)
-		if err == nil && e.Alias == alias {
-			return fmt.Errorf("%w: alias %q is used by %s", ErrDuplicate, alias, e.Name)
+		if err != nil {
+			continue
+		}
+		for _, others := range e.Aliases {
+			for _, list := range aliases {
+				for _, alias := range list {
+					if slices.Contains(others, alias) {
+						return fmt.Errorf("%w: alias %q is used by %s", ErrDuplicate, alias, e.Name)
+					}
+				}
+			}
 		}
 	}
 	return nil

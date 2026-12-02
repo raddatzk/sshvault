@@ -6,3 +6,6 @@
 /spike-out/
 /bin/
 /.idea/
+/app/.build/
+/build/
+/app/profiles/

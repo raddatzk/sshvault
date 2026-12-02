@@ -22,8 +22,9 @@ var ErrRefused = errors.New("sshvault: not allowed over the agent protocol; mana
 
 // Peer is the process at the other end of the socket.
 type Peer struct {
-	UID int
-	PID int
+	UID   int
+	PID   int
+	Token []byte // audit token (LOCAL_PEERTOKEN) for a code signing check of the peer; may be nil
 }
 
 // Request describes a signature request for approval.

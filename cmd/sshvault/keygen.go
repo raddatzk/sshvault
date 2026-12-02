@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"sshvault/internal/vault"
+	"sshvault/internal/i18n"
 )
 
 // sshvault keygen NAME: create a new key in the vault. Only the public key goes to stdout
@@ -39,12 +39,16 @@ func cmdKeygen(args []string) error {
 	if err != nil {
 		return err
 	}
-	u, err := v.Unlock(fmt.Sprintf("create a new key “%s” in the vault", name))
+	u, err := v.Unlock(dialog(i18n.CreateKey, name))
 	if err != nil {
 		return err
 	}
 	defer u.Close()
-	info, err := u.GenerateWithMeta(*typ, name, *comment, vault.Meta{Hosts: parseHosts(*hosts), Alias: *alias})
+	m, err := meta(*hosts, *alias)
+	if err != nil {
+		return err
+	}
+	info, err := u.GenerateWithMeta(*typ, name, *comment, m)
 	if err != nil {
 		return err
 	}

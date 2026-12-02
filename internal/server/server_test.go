@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/binary"
 	"errors"
 	"io"
 	"log/slog"
@@ -221,6 +222,11 @@ func TestServeReportsRealPeer(t *testing.T) {
 	}
 	if seen.UID != os.Getuid() || seen.PID != os.Getpid() {
 		t.Errorf("peer %+v, want UID %d PID %d", seen, os.Getuid(), os.Getpid())
+	}
+	// The audit token (for the code signing check of control socket peers) holds the PID too:
+	// audit_token_t.val[5].
+	if len(seen.Token) != 32 || int(binary.LittleEndian.Uint32(seen.Token[20:24])) != os.Getpid() {
+		t.Errorf("audit token %x does not carry this process's PID %d", seen.Token, os.Getpid())
 	}
 }
 

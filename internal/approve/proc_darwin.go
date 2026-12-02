@@ -29,12 +29,21 @@ func ProcessChain(pid, max int) []Proc {
 		if p.Path != "" {
 			p.Name = filepath.Base(p.Path)
 		} else {
-			p.Name = string(bytes.TrimRight(kp.Proc.P_comm[:], "\x00"))
+			p.Name = commName(kp.Proc.P_comm[:])
 		}
 		chain = append(chain, p)
 		pid = int(kp.Eproc.Ppid)
 	}
 	return chain
+}
+
+// commName is the kernel's short process name, up to its first NUL (the rest of the field can
+// hold leftovers, e.g. "login\x00erver-3.7." under iTerm).
+func commName(b []byte) string {
+	if i := bytes.IndexByte(b, 0); i >= 0 {
+		b = b[:i]
+	}
+	return string(b)
 }
 
 // execPath reads the program path from KERN_PROCARGS2: int32 argc, then the NUL-terminated path.
@@ -89,6 +98,9 @@ func Describe(chain []Proc) Description {
 		for _, p := range chain[1:] {
 			if strings.HasPrefix(p.Path, d.AppPath) && d.AppPath != "" {
 				break // only shells up to the app: the program is ssh itself
+			}
+			if p.Name == "login" {
+				break // a terminal session starts here (root, path not readable): ssh was typed in it
 			}
 			if !passThrough[p.Name] {
 				prog = p

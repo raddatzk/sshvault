@@ -111,11 +111,12 @@ type entryFile struct {
 	Comment   string `json:"comment"`
 	PublicKey string `json:"public_key"` // authorized_keys line without comment
 	Created   string `json:"created"`
-	// Hosts and Alias are optional (omitempty): entries without them keep their bytes and hash.
-	Hosts      []string `json:"hosts,omitempty"`
-	Alias      string   `json:"alias,omitempty"`
-	Nonce      []byte   `json:"nonce"`
-	Ciphertext []byte   `json:"ciphertext"`
+	// Hosts and Aliases are optional (omitempty): entries without them keep their bytes and hash.
+	Hosts   []string `json:"hosts,omitempty"`
+	Aliases aliasMap `json:"aliases,omitempty"` // host → ssh_config aliases
+
+	Nonce      []byte `json:"nonce"`
+	Ciphertext []byte `json:"ciphertext"`
 }
 
 // Info describes an entry without secrets.
@@ -125,8 +126,8 @@ type Info struct {
 	Comment   string
 	PublicKey ssh.PublicKey
 	Created   string
-	Hosts     []string // see Meta
-	Alias     string
+	Hosts     []string            // see Meta
+	Aliases   map[string][]string // host → aliases, see Meta
 }
 
 type Vault struct {
@@ -303,12 +304,12 @@ func (e entryFile) info() (Info, error) {
 	}
 	// Hosts and alias come from iCloud and end up in the generated ssh config: validate them
 	// like user input. Normalisation must not change them (they were stored normalised).
-	meta, err := Meta{Hosts: e.Hosts, Alias: e.Alias}.normalize()
-	if err != nil || strings.Join(meta.Hosts, "\x00") != strings.Join(e.Hosts, "\x00") {
+	meta, err := Meta{Hosts: e.Hosts, Aliases: e.Aliases}.normalize()
+	if err != nil || strings.Join(meta.Hosts, "\x00") != strings.Join(e.Hosts, "\x00") || !sameAliases(meta.Aliases, e.Aliases) {
 		return Info{}, tampered("entry %s: invalid hosts or alias", e.ID)
 	}
 	return Info{ID: e.ID, Name: printable(e.Name), Comment: printable(e.Comment), PublicKey: pub, Created: e.Created,
-		Hosts: meta.Hosts, Alias: meta.Alias}, nil
+		Hosts: meta.Hosts, Aliases: meta.Aliases}, nil
 }
 
 // printable replaces control characters: names and comments come from iCloud and end up in
@@ -498,7 +499,7 @@ func (u *Unlocked) importEntry(key crypto.PrivateKey, name, comment string, meta
 			return Info{}, fmt.Errorf("%w: %s", ErrDuplicate, other.Name)
 		}
 	}
-	if err := u.checkAliasFree(m, meta.Alias, ""); err != nil {
+	if err := u.checkAliasFree(m, meta.Aliases, ""); err != nil {
 		return Info{}, err
 	}
 
@@ -518,7 +519,7 @@ func (u *Unlocked) importEntry(key crypto.PrivateKey, name, comment string, meta
 		PublicKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))),
 		Created:   now(),
 		Hosts:     meta.Hosts,
-		Alias:     meta.Alias,
+		Aliases:   meta.Aliases,
 	}
 	e.Nonce, e.Ciphertext, err = seal(u.keys.entry, entryAAD(u.vaultID, e.ID, e.Format, pub), plaintext)
 	if err != nil {

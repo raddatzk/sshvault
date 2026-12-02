@@ -21,6 +21,8 @@ import (
 
 	"sshvault/internal/agent"
 	"sshvault/internal/approve"
+	"sshvault/internal/control"
+	"sshvault/internal/i18n"
 	"sshvault/internal/server"
 	"sshvault/internal/vault"
 )
@@ -34,26 +36,31 @@ func main() {
 
 func commandFuncs() map[string]func([]string) error {
 	return map[string]func([]string) error{
-		"init":       cmdInit,
-		"import":     cmdImport,
-		"keygen":     cmdKeygen,
-		"hosts":      cmdHosts,
-		"ssh-config": cmdSSHConfig,
-		"export":     cmdExport,
-		"pubkey":     cmdPubkey,
-		"list":       cmdList,
-		"rm":         cmdRemove,
-		"verify":     cmdVerify,
-		"agent":      cmdAgent,
-		"version":    cmdVersion,
-		"status":     cmdStatus,
-		"pair":       cmdPair,
-		"rebind":     cmdRebind,
-		"recovery":   cmdRecovery,
-		"recover":    cmdRecover,
-		"device":     cmdDevice,
-		"rotate":     cmdRotate,
-		"help":       cmdHelp,
+		"init":              cmdInit,
+		"import":            cmdImport,
+		"keygen":            cmdKeygen,
+		"hosts":             cmdHosts,
+		"ssh-config":        cmdSSHConfig,
+		"export":            cmdExport,
+		"pubkey":            cmdPubkey,
+		"list":              cmdList,
+		"rm":                cmdRemove,
+		"verify":            cmdVerify,
+		"agent":             cmdAgent,
+		"version":           cmdVersion,
+		"log":               cmdLog,
+		"lock":              cmdLock,
+		"test-notification": cmdTestNotification,
+		"config":            cmdConfig,
+		"reset":             cmdReset,
+		"status":            cmdStatus,
+		"pair":              cmdPair,
+		"rebind":            cmdRebind,
+		"recovery":          cmdRecovery,
+		"recover":           cmdRecover,
+		"device":            cmdDevice,
+		"rotate":            cmdRotate,
+		"help":              cmdHelp,
 	}
 }
 
@@ -122,13 +129,14 @@ func cmdInit(args []string) error {
 		return err
 	}
 	fmt.Printf("Vault created: %s\n", v.Dir)
-	fmt.Println("Note: until a recovery passphrase is set up (M4), the vault depends on this Mac alone.")
+	fmt.Println("Note: until a recovery passphrase is set up (sshvault recovery setup), the vault depends on this Mac alone.")
 	return nil
 }
 
 func cmdImport(args []string) error {
 	fs := newFlags("import")
 	name := fs.String("name", "", "name in the vault (default: the key's comment)")
+	passStdin := fs.Bool("passphrase-stdin", false, "read the key's passphrase as one line from stdin (for the app)")
 	hosts, alias := metaFlags(fs)
 	pos, perr := parse(fs, args)
 	if perr != nil {
@@ -143,7 +151,12 @@ func cmdImport(args []string) error {
 		return err
 	}
 	defer clear(pemBytes)
-	key, err := vault.ParseOpenSSH(pemBytes, func() ([]byte, error) { return readPassphrase(path) })
+	key, err := vault.ParseOpenSSH(pemBytes, func() ([]byte, error) {
+		if *passStdin {
+			return passphraseFrom(os.Stdin)
+		}
+		return readPassphrase(path)
+	})
 	if err != nil {
 		return fmt.Errorf("sshvault: %s: %w", path, err)
 	}
@@ -163,12 +176,16 @@ func cmdImport(args []string) error {
 	if err != nil {
 		return err
 	}
-	u, err := v.Unlock(fmt.Sprintf("import the key “%s” into the vault", *name))
+	u, err := v.Unlock(dialog(i18n.ImportKey, *name))
 	if err != nil {
 		return err
 	}
 	defer u.Close()
-	info, err := u.ImportWithMeta(key, *name, comment, vault.Meta{Hosts: parseHosts(*hosts), Alias: *alias})
+	m, err := meta(*hosts, *alias)
+	if err != nil {
+		return err
+	}
+	info, err := u.ImportWithMeta(key, *name, comment, m)
 	if err != nil {
 		return err
 	}
@@ -180,6 +197,7 @@ func cmdImport(args []string) error {
 
 func cmdList(args []string) error {
 	fs := newFlags("list")
+	asJSON := fs.Bool("json", false, "machine-readable output")
 	if err := noArgs(fs, args); err != nil {
 		return err
 	}
@@ -192,6 +210,16 @@ func cmdList(args []string) error {
 		return err
 	}
 	infos, err := v.List()
+	if *asJSON {
+		if err != nil {
+			return err
+		}
+		out := make([]keyJSON, 0, len(infos))
+		for _, i := range infos {
+			out = append(out, toKeyJSON(i))
+		}
+		return printJSON(out)
+	}
 	printInfos(infos)
 	return err
 }
@@ -213,7 +241,7 @@ func cmdRemove(args []string) error {
 	if err != nil {
 		return err
 	}
-	u, err := v.Unlock(fmt.Sprintf("remove the key “%s” from the vault", pos[0]))
+	u, err := v.Unlock(dialog(i18n.RemoveKey, pos[0]))
 	if err != nil {
 		return err
 	}
@@ -245,7 +273,7 @@ func cmdVerify(args []string) error {
 	if err != nil {
 		return err
 	}
-	u, err := v.Unlock("verify the vault")
+	u, err := v.Unlock(dialog(i18n.VerifyVault))
 	if err != nil {
 		return err
 	}
@@ -262,6 +290,8 @@ func cmdVerify(args []string) error {
 func cmdAgent(args []string) error {
 	fs := newFlags("agent")
 	socket := fs.String("socket", "", "path of the agent socket (default: $SSHVAULT_HOME/agent.sock)")
+	controlPath := fs.String("control", "", "path of the control socket for the app (default: $SSHVAULT_HOME/control.sock)")
+	logPath := fs.String("log", "", "append the log to this file instead of stderr (~/ allowed; rotated at 10 MB)")
 	verbose := fs.Bool("v", false, "also log List and extensions")
 	if err := noArgs(fs, args); err != nil {
 		return err
@@ -270,7 +300,16 @@ func cmdAgent(args []string) error {
 	if *verbose {
 		level = slog.LevelDebug
 	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	var logOut io.Writer = os.Stderr
+	if *logPath != "" {
+		f, err := openLog(expandHome(*logPath), 10<<20)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		logOut = f
+	}
+	log := slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: level}))
 	// x/crypto/ssh/agent also writes rejected requests to the standard log;
 	// the session already logs them itself.
 	stdlog.SetOutput(io.Discard)
@@ -286,7 +325,11 @@ func cmdAgent(args []string) error {
 	if *socket == "" {
 		*socket = filepath.Join(env.home, "agent.sock")
 	}
-	cfg, err := approve.LoadConfig(filepath.Join(env.home, "config"))
+	if *controlPath == "" {
+		*controlPath = env.controlSocket()
+	}
+	configFile := filepath.Join(env.home, "config")
+	cfg, err := approve.LoadConfig(configFile)
 	if err != nil {
 		return err
 	}
@@ -295,7 +338,8 @@ func cmdAgent(args []string) error {
 	env.helper.Preauth = true
 	env.helper.Timeout = 60 * time.Second
 
-	keys := vault.NewKeys(v, "unlock the vault for SSH")
+	lang := i18n.Detect()
+	keys := vault.NewKeys(v, i18n.T(lang, i18n.UnlockForSSH))
 	keys.Warn = func(err error) { log.Warn("vault", "err", err) }
 	keys.OnUnlock = func(u *vault.Unlocked) {
 		if _, err := writeSSHConfig(env, u); err != nil {
@@ -311,8 +355,19 @@ func cmdAgent(args []string) error {
 		Config:     cfg,
 		KnownHosts: []string{filepath.Join(userHome, ".ssh", "known_hosts"), "/etc/ssh/ssh_known_hosts"},
 		Log:        log,
+		Lang:       lang,
 	}
-	audit := &approve.Audit{Approver: approver, File: filepath.Join(env.home, "sign.log"), Notify: approve.NotifyMacOS, Log: log}
+	hub := &control.Hub{}
+	backend := &agentBackend{
+		state: control.State{Version: version, PID: os.Getpid(), Since: time.Now().Format(time.RFC3339), Socket: *socket, Vault: v.Dir},
+		keys:  keys, approver: approver, configFile: configFile,
+	}
+	publishState := func() {
+		st := backend.State()
+		hub.Publish(control.Event{Type: "state", State: &st})
+	}
+	audit := &approve.Audit{Approver: approver, File: filepath.Join(env.home, "sign.log"), Notify: func(title, text string) { go env.notify(title, text, true) }, Log: log,
+		Publish: func(l approve.LogLine) { hub.Publish(control.Event{Type: "signature", Signature: &l}) }}
 	ag := agent.New(keys, approver, log)
 	ag.HostNames = func(k ssh.PublicKey) []string { return approve.HostNames(k, approver.KnownHosts...) }
 	ag.Audit = func(ev agent.Event) {
@@ -320,50 +375,86 @@ func cmdAgent(args []string) error {
 		if approver.Degraded() {
 			keys.Lock() // without lock monitoring, do not keep the vault key in memory
 		}
+		publishState()
 	}
 
 	l, err := server.Listen(*socket)
 	if err != nil {
 		return err
 	}
+	cl, err := control.Listen(*controlPath)
+	if err != nil {
+		l.Close()
+		return fmt.Errorf("control socket: %w", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {
 		<-ctx.Done()
 		l.Close()
+		cl.Close()
 	}()
 
 	entries, err := keys.List()
 	if err != nil {
 		l.Close()
+		cl.Close()
 		return err
 	}
 	// Short notices when the agent unlocks the vault and when a lock closes it (notify-unlock).
 	// Not in safe mode: there the vault is locked after every signature, so every login would
 	// produce an "unlocked" notice.
-	notices := &approve.VaultNotices{Enabled: cfg.NotifyUnlock, Notify: approve.NotifyMacOS}
+	// notify-unlock is read at the time of the notice, so reload-config applies to it.
+	notices := &approve.VaultNotices{Enabled: true, Lang: lang, Notify: func(title, text string) {
+		if approver.CurrentConfig().NotifyUnlock {
+			go env.notify(title, text, true)
+		}
+	}}
 	writeConfig := keys.OnUnlock
 	keys.OnUnlock = func(u *vault.Unlocked) {
 		writeConfig(u)
 		if !approver.Degraded() {
 			notices.Unlocked()
 		}
+		publishState()
 	}
+	lockAll := func() {
+		wasUnlocked := keys.Unlocked()
+		keys.Lock()
+		approver.Clear()
+		notices.Locked(wasUnlocked)
+	}
+	backend.lock = lockAll
 	watcher := &approve.LockWatcher{
 		Start: env.helper.Watch,
 		OnLock: func() {
-			wasUnlocked := keys.Unlocked()
-			keys.Lock()
-			approver.Clear()
-			notices.Locked(wasUnlocked)
+			lockAll()
+			publishState()
 		},
-		SetDegraded: approver.SetDegraded,
-		Log:         log,
-		Backoff:     5 * time.Second,
+		SetDegraded: func(on bool) {
+			if approver.Degraded() != on {
+				approver.SetDegraded(on)
+				publishState()
+			}
+		},
+		Log:     log,
+		Backoff: 5 * time.Second,
 	}
 	go watcher.Run(ctx)
 
-	log.Info("ready", "socket", *socket, "vault", v.Dir, "keys", len(entries), "approve-for", cfg.ApproveFor, "notify", cfg.Notify, "notify-unlock", cfg.NotifyUnlock)
+	ctl := &control.Server{Backend: backend, Hub: hub, Log: log, Verify: func(p agent.Peer) error {
+		ok, err := env.helper.VerifyToken(p.Token)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("not the sshvault app or CLI")
+		}
+		return nil
+	}}
+	go ctl.Serve(cl)
+
+	log.Info("ready", "socket", *socket, "control", *controlPath, "vault", v.Dir, "keys", len(entries), "approve-for", cfg.ApproveFor, "notify", cfg.Notify, "notify-unlock", cfg.NotifyUnlock)
 	srv := &server.Server{Agent: ag, Log: log}
 	err = srv.Serve(l)
 	log.Info("stopped")

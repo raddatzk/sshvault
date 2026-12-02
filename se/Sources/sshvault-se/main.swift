@@ -1,8 +1,8 @@
-// sshvault-se – Swift helper, started as the M0 spike (DESIGN.md, milestone M0).
+// sshvault-se – Swift helper for the Secure Enclave and Touch ID (DESIGN.md).
 //
-// Answers: do Secure Enclave keys and Touch ID work from a locally signed LaunchAgent without
-// a keychain entitlement? For this, the device key does NOT live in the keychain but as a
-// CryptoKit `dataRepresentation` in a file (usable only on this Mac).
+// The device key is a CryptoKit `dataRepresentation` (usable only with this Mac's Secure
+// Enclave). Ad-hoc builds keep it in a file (M0); the team-signed helper in the app bundle keeps
+// it in the data protection keychain and serves only sshvault itself (M6.4, Hardening.swift).
 //
 // Every output is one JSON line on stdout; exit code 0 = ok, 1 = error, 2 = usage error.
 
@@ -11,13 +11,26 @@ import CryptoKit
 import Foundation
 import LocalAuthentication
 import SECore
+import UserNotifications
 
 // MARK: - Output
 
+/// Answers go back over the request channel (fd 3) when there is one, else to stdout.
 func emit(_ object: [String: Any]) {
-    let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
-    FileHandle.standardOutput.write(data)
-    FileHandle.standardOutput.write(Data("\n".utf8))
+    var data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
+    data.append(Data("\n".utf8))
+    if let fd = request.channel {
+        data.withUnsafeBytes { buf in
+            var off = 0
+            while off < buf.count {
+                let n = write(fd, buf.baseAddress! + off, buf.count - off)
+                if n <= 0 { break }
+                off += n
+            }
+        }
+    } else {
+        FileHandle.standardOutput.write(data)
+    }
 }
 
 func errorInfo(_ error: Error) -> [String: Any] {
@@ -40,16 +53,29 @@ func usage(_ message: String? = nil) -> Never {
     sshvault-se – Secure Enclave helper (M0 spike)
 
       info                                   Secure Enclave / Touch ID available?
-      keygen  --key PATH [--policy P] [--force]
-                                             create the device key; writes PATH and PATH.pub
-      pubkey  --key PATH                     print the public key (without Touch ID)
+      keygen  --key PATH [--store S] [--policy P] [--force]
+                                             create the device key; writes it (PATH or the keychain)
+                                             and PATH.pub
+      pubkey  --key PATH [--store S]         print the public key (without Touch ID)
       wrap    (--pub PATH | --pub-b64 B64) [--in FILE] [--out FILE]
                                              wrap for the public key (ECIES)
-      unwrap  --key PATH [--in FILE] [--reason TEXT] [--preauth]
+      unwrap  --key PATH [--store S] [--in FILE] [--reason TEXT] [--preauth]
                                              unwrap; triggers Touch ID depending on the policy
       Without --in: input as Base64 on stdin. Without --out: result as Base64 in the JSON
       ("blob" or "plaintext"). This is how the Go part talks to the helper.
       prompt  --reason TEXT                  only show the Touch ID dialog
+      caller [--team ID]                     show (and check) the code signature of the calling process
+      keychain                               is the keychain usable (signed app with the entitlement)?
+      migrate --key PATH --store S           move the device key file into the keychain
+      delete-key --key PATH [--store S]      remove the device key (sshvault reset)
+      verify-token --token B64               is the process with this audit token the sshvault app or CLI?
+      notify --text T [--title T] [--remove-after SECONDS]
+                                             show a notification as sshvault (helper inside the app
+                                             bundle only); asks macOS for permission the first time
+
+      --store keychain:ACCOUNT keeps the key blob in the keychain instead of the file PATH.
+      A team-signed helper takes requests only over fd 3, a socket whose peer is the sshvault app
+      or CLI of the same team (checked by audit token): {"args":[…],"stdin":"…"}, answer on fd 3.
       watch                                  report lock/sleep as JSON lines until stdin closes
       selftest --dir DIR [--policy P] [--reason TEXT] [--preauth]
                                              on the first run, wrap key + 32 bytes,
@@ -65,7 +91,12 @@ func usage(_ message: String? = nil) -> Never {
 
 // MARK: - Arguments
 
-var args = Array(CommandLine.arguments.dropFirst())
+// M6.4 (review after M6): sshvault starts the helper with one end of a socketpair as fd 3 and
+// sends the request over it: {"args":[…],"stdin":"…"}; the answer goes back the same way. The
+// helper checks the audit token of that socket's peer (Hardening.swift). Without fd 3 the request
+// comes from argv/stdin (ad-hoc builds, `watch`, `info`).
+let request = Request.read()
+var args = request.args
 guard let command = args.first else { usage() }
 args.removeFirst()
 
@@ -98,8 +129,8 @@ func read(_ path: String) -> Data {
 }
 
 func readStdinBase64() -> Data {
-    let text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
+    let raw = request.stdin ?? FileHandle.standardInput.readDataToEndOfFile()
+    let text = String(decoding: raw, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     guard let data = Data(base64Encoded: text) else { usage("stdin does not contain Base64") }
     return data
 }
@@ -133,8 +164,8 @@ func generateKey(policy: Policy) throws -> SecureEnclave.P256.KeyAgreement.Priva
     return try SecureEnclave.P256.KeyAgreement.PrivateKey(compactRepresentable: false, accessControl: access)
 }
 
-func writeKey(_ key: SecureEnclave.P256.KeyAgreement.PrivateKey, to path: String) throws -> String {
-    try Files.writePrivate(key.dataRepresentation, to: url(path))
+func writeKey(_ key: SecureEnclave.P256.KeyAgreement.PrivateKey, to path: String, store: KeyStore? = nil) throws -> String {
+    try (store ?? .file(path)).write(key.dataRepresentation)
     let pub = key.publicKey.x963Representation.base64EncodedString()
     try Files.writePrivate(Data((pub + "\n").utf8), to: url(path + ".pub"))
     return pub
@@ -159,7 +190,11 @@ func evaluate(_ context: LAContext, reason: String) async throws {
 
 struct UnwrapResult { let plaintext: Data; let millis: Int; let preauthMillis: Int? }
 
-func unwrap(keyPath: String, blob: Data, reason: String, preauth: Bool) async throws -> UnwrapResult {
+func keyStore() -> KeyStore {
+    do { return try KeyStore(store: options["--store"], keyPath: required("--key")) } catch { usage("\(error)") }
+}
+
+func unwrap(keyPath: String, blob: Data, reason: String, preauth: Bool, store: KeyStore? = nil) async throws -> UnwrapResult {
     let context = makeContext(reason: reason)
     var preauthMillis: Int?
     if preauth {
@@ -169,7 +204,7 @@ func unwrap(keyPath: String, blob: Data, reason: String, preauth: Bool) async th
     }
     let start = Date()
     let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(
-        dataRepresentation: read(keyPath), authenticationContext: context)
+        dataRepresentation: try (store ?? .file(keyPath)).read(), authenticationContext: context)
     let plaintext = try ECIES.unwrap(blob) { try key.sharedSecretFromKeyAgreement(with: $0) }
     return UnwrapResult(
         plaintext: plaintext, millis: Int(Date().timeIntervalSince(start) * 1000), preauthMillis: preauthMillis)
@@ -208,23 +243,59 @@ case "info":
     emit(out.merging(processInfo()) { a, _ in a })
 
 case "keygen":
+    requireTrustedCaller()
     let path = required("--key")
-    if FileManager.default.fileExists(atPath: url(path).path), !flags.contains("--force") {
-        usage("\(path) already exists (--force to overwrite)")
+    let store = keyStore()
+    if store.exists() {
+        guard flags.contains("--force") else { usage("the device key already exists (--force to overwrite)") }
+        try? store.delete()
     }
     do {
         let policy = policyOption()
-        let pub = try writeKey(try generateKey(policy: policy), to: path)
-        emit(["ok": true, "key": url(path).path, "publicKey": pub, "policy": policy.rawValue])
+        let pub = try writeKey(try generateKey(policy: policy), to: path, store: store)
+        emit(["ok": true, "key": url(path).path, "publicKey": pub, "policy": policy.rawValue,
+              "store": store == .file(path) ? "file" : "keychain"])
     } catch { fail(error) }
 
 case "pubkey":
+    requireTrustedCaller()
     do {
-        let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: read(required("--key")))
+        let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: try keyStore().read())
         emit(["ok": true, "publicKey": key.publicKey.x963Representation.base64EncodedString()])
     } catch { fail(error) }
 
+case "keychain":
+    emit(["ok": true, "available": keychainAvailable(), "team": ownTeam ?? ""])
+
+case "migrate":
+    requireTrustedCaller()
+    do {
+        guard case .keychain(let account) = keyStore() else { usage("migrate needs --store keychain:ACCOUNT") }
+        try migrateToKeychain(file: required("--key"), account: account)
+        emit(["ok": true])
+    } catch { fail(error) }
+
+case "delete-key":
+    requireTrustedCaller()
+    do {
+        let store = keyStore()
+        if store.exists() { try store.delete() }
+        emit(["ok": true])
+    } catch { fail(error) }
+
+case "verify-token":
+    // The control socket's peer (agent): its audit token, taken by the agent with LOCAL_PEERTOKEN.
+    requireTrustedCaller()
+    guard let raw = options["--token"], let token = Data(base64Encoded: raw), token.count == MemoryLayout<audit_token_t>.size
+    else { usage("--token BASE64 (audit token)") }
+    if let team = ownTeam {
+        emit(["ok": true, "trusted": isTrusted(auditToken: token, team: team)])
+    } else {
+        emit(["ok": true, "trusted": true, "unchecked": true]) // ad-hoc build: no team to check against
+    }
+
 case "wrap":
+    requireTrustedCaller()
     do {
         let pub: Data
         if let b64 = options["--pub-b64"] {
@@ -243,10 +314,11 @@ case "wrap":
     } catch { fail(error) }
 
 case "unwrap":
+    requireTrustedCaller()
     do {
         let result = try await unwrap(
             keyPath: required("--key"), blob: options["--in"].map(read) ?? readStdinBase64(),
-            reason: options["--reason"] ?? defaultReason, preauth: flags.contains("--preauth"))
+            reason: options["--reason"] ?? defaultReason, preauth: flags.contains("--preauth"), store: keyStore())
         // Plaintext only goes through the pipe to the calling process (sshvault agent / CLI), never
         // into a file (M5: --out from the M0 spike removed).
         var out: [String: Any] = [
@@ -257,6 +329,7 @@ case "unwrap":
     } catch { fail(error) }
 
 case "prompt":
+    requireTrustedCaller()
     do {
         let reason = required("--reason")
         try await evaluate(LAContext(), reason: reason)
@@ -264,6 +337,7 @@ case "prompt":
     } catch { fail(error) }
 
 case "selftest":
+    requireTrustedCaller()
     // State in the folder: device.key, device.key.pub, vault.wrapped, state.json.
     // The plaintext is never stored, only its SHA-256.
     let dir = url(required("--dir"))
@@ -310,6 +384,78 @@ case "selftest":
         emit(out)
         exit(matches ? 0 : 1)
     } catch { fail(error, out) }
+
+case "caller":
+    // M6.0 spike: who called the helper? Reads the code signature of the parent process and,
+    // with --team, checks it against that Team ID. Basis for "the helper serves only our
+    // own signed binaries" (DESIGN.md, M6).
+    let ppid = getppid()
+    var guest: SecCode?
+    let attrs = [kSecGuestAttributePid: NSNumber(value: ppid)] as CFDictionary
+    let st = SecCodeCopyGuestWithAttributes(nil, attrs, [], &guest)
+    guard st == errSecSuccess, let guest else {
+        fail(SEError.io("SecCodeCopyGuestWithAttributes: \(st)"))
+    }
+    var staticCode: SecStaticCode?
+    SecCodeCopyStaticCode(guest, [], &staticCode)
+    var info: CFDictionary?
+    if let staticCode {
+        SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info)
+    }
+    let d = (info as? [String: Any]) ?? [:]
+    var out: [String: Any] = [
+        "ok": true,
+        "pid": Int(ppid),
+        "identifier": d[kSecCodeInfoIdentifier as String] as? String ?? "",
+        "team": d[kSecCodeInfoTeamIdentifier as String] as? String ?? "",
+    ]
+    if let team = options["--team"] {
+        var req: SecRequirement?
+        let text = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+        if SecRequirementCreateWithString(text as CFString, [], &req) == errSecSuccess, let req {
+            out["matches"] = SecCodeCheckValidity(guest, [], req) == errSecSuccess
+        }
+    }
+    emit(out)
+
+case "notify":
+    // Notifications as sshvault itself (instead of osascript, where they appeared as Script
+    // Editor and stayed in Notification Center). --remove-after takes it away again: signatures
+    // and unlock notices only need to show up briefly; sign.log keeps the record.
+    requireTrustedCaller()
+    guard Bundle.main.bundleURL.pathExtension == "app", Bundle.main.bundleIdentifier != nil else {
+        fail(SEError.invalidInput("notifications need the helper inside the app bundle"), ["unsupported": true])
+    }
+    // macOS only lets a bundle post that LaunchServices knows; a helper nested in
+    // Contents/Helpers is not registered when the app is installed (tried: "Notifications are
+    // not allowed for this application" until it was).
+    LSRegisterURL(Bundle.main.bundleURL as CFURL, false)
+    let center = UNUserNotificationCenter.current()
+    do {
+        guard try await center.requestAuthorization(options: [.alert, .sound]) else {
+            fail(SEError.invalidInput("notifications are turned off for sshvault"), ["denied": true])
+        }
+        let content = UNMutableNotificationContent()
+        content.title = options["--title"] ?? "" // macOS shows "sshvault" above it anyway
+        content.body = required("--text")
+        let id = UUID().uuidString
+        let req = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            center.add(req) { error in
+                if let error { done.resume(throwing: error) } else { done.resume() }
+            }
+        }
+        emit(["ok": true])
+        // The caller has its answer; it does not wait for the removal.
+        if let fd = request.channel { close(fd) }
+        if let s = options["--remove-after"], let seconds = Double(s), seconds > 0 {
+            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            center.removeDeliveredNotifications(withIdentifiers: [id])
+            // Removal is asynchronous; give it a moment before the process ends.
+            try await Task.sleep(nanoseconds: 300_000_000)
+        }
+        exit(0)
+    } catch { fail(error) }
 
 case "watch":
     // For the agent: on screen lock, screen saver, sleep and user switch it discards

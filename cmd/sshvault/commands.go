@@ -53,25 +53,28 @@ var commands = []command{
 		Examples: []string{"sshvault recover"}},
 	{Name: "status", Group: groupStart,
 		Summary:  "show vault, binding, devices and recovery",
-		Details:  "Reads the vault without unlocking (no Touch ID), so the shown data is not verified. Also available as 'sshvault device list'.",
-		Examples: []string{"sshvault status"}},
+		Details:  "Reads the vault without unlocking (no Touch ID), so the shown data is not verified. Also shows whether the agent is running, locked or unlocked. Also available as 'sshvault device list'.",
+		Examples: []string{"sshvault status", "sshvault status --json"}},
 
 	{Name: "keygen", Args: "NAME", Group: groupKeys,
 		Summary: "generate a new key directly in the vault",
 		Details: "Creates an ed25519 (default) or ECDSA P-256 key in memory and stores it encrypted in the vault; the private key never exists as a file. Prints the public key on stdout.",
 		Examples: []string{
 			"sshvault keygen github --hosts github.com | pbcopy",
-			"sshvault keygen github-work --hosts github.com --alias github-work",
+			"sshvault keygen github-work --hosts github.com --alias github.com=github-work",
 			"sshvault keygen legacy --type ecdsa --pub ~/legacy.pub",
 		}},
 	{Name: "import", Args: "PATH", Group: groupKeys,
-		Summary:  "move an existing OpenSSH private key into the vault",
-		Details:  "Reads an OpenSSH private key (ed25519, ECDSA, RSA) and stores it encrypted in the vault. Asks for the key's passphrase if it is encrypted. The original file is left untouched; delete it once everything runs through sshvault.",
-		Examples: []string{"sshvault import ~/.ssh/id_ed25519 --name server --hosts server.example.com"}},
+		Summary: "move an existing OpenSSH private key into the vault",
+		Details: "Reads an OpenSSH private key (ed25519, ECDSA, RSA) and stores it encrypted in the vault. Asks for the key's passphrase if it is encrypted. The original file is left untouched; delete it once everything runs through sshvault.",
+		Examples: []string{
+			"sshvault import ~/.ssh/id_ed25519 --name server --hosts server.example.com",
+			"sshvault import ~/.ssh/id_ed25519 --name personal --hosts cloud.example.com,github.com --alias cloud.example.com=cloud",
+		}},
 	{Name: "list", Group: groupKeys,
 		Summary:  "list the keys in the vault",
 		Details:  "Shows name, type, fingerprint, hosts and comment without unlocking (no Touch ID, not verified).",
-		Examples: []string{"sshvault list"}},
+		Examples: []string{"sshvault list", "sshvault list --json"}},
 	{Name: "pubkey", Args: "NAME", Group: groupKeys,
 		Summary:  "print a key's verified public key",
 		Details:  "Prints the public key as an authorized_keys line. Unlocks the vault on purpose: only a verified key should end up in authorized_keys on a server.",
@@ -90,11 +93,13 @@ var commands = []command{
 
 	{Name: "hosts", Args: "NAME", Group: groupHosts,
 		Summary: "show or change the hosts a key is restricted to",
-		Details: "A key with hosts is only offered to and only signs for those hosts (host name patterns or SHA256: host key fingerprints). --alias names an ssh_config alias for a second account on the same service. Without options, shows the current assignment. Host lists are comma-separated; quote patterns with *.",
+		Details: "A key with hosts is only offered to and only signs for those hosts (host name patterns or SHA256: host key fingerprints). --alias gives a host ssh_config aliases (HOST=ALIAS, repeat the host for more): short names, or a second account on the same service; a host with aliases is selected only through them. Without options, shows the current assignment. Host lists are comma-separated; quote patterns with *.",
 		Examples: []string{
 			"sshvault hosts prod --add '*.prod.example.com,db.example.com'",
 			"sshvault hosts prod --remove db.example.com",
-			"sshvault hosts github-work --alias github-work",
+			"sshvault hosts github-work --alias github.com=github-work",
+			"sshvault hosts personal --alias cloud.example.com=cloud,cloud.example.com=ce",
+			"sshvault hosts personal --alias cloud.example.com=",
 			"sshvault hosts prod --clear",
 		}},
 	{Name: "ssh-config", Group: groupHosts,
@@ -110,6 +115,10 @@ var commands = []command{
 		Summary:  "create a new vault key (after losing a Mac)",
 		Details:  "Re-encrypts all keys under a new vault key, wraps it for all remaining Macs and creates a new recovery passphrase. A local backup of the old state is kept. Other Macs then run 'sshvault rebind'.",
 		Examples: []string{"sshvault rotate"}},
+	{Name: "reset", Group: groupDevices,
+		Summary:  "remove sshvault's local data from this Mac",
+		Details:  "Deletes this Mac's device key (also from the keychain), its binding to the vault and the local settings, after a confirmation. The vault in iCloud Drive is not touched. Use it before uninstalling if this Mac should leave the vault, and remove the Mac on another one with 'sshvault device rm'.",
+		Examples: []string{"sshvault reset"}},
 	{Name: "rebind", Group: groupDevices,
 		Summary:  "accept a rotated vault key on this Mac",
 		Details:  "After a rotation on another Mac: shows the new vault fingerprint; confirm only if the rotating Mac shows the same one.",
@@ -117,8 +126,24 @@ var commands = []command{
 
 	{Name: "agent", Group: groupAgent,
 		Summary:  "run the SSH agent",
-		Details:  "Normally started by the LaunchAgent (scripts/install.sh) or 'brew services start sshvault'. Settings in ~/Library/Application Support/sshvault/config: approve-for, notify (after every signature), notify-unlock (when the vault is unlocked and locked again), host and key rules.",
+		Details:  "Normally started at login: by the app (Settings → Run the agent at login), the LaunchAgent of scripts/install.sh, or 'brew services start sshvault'. Settings in ~/Library/Application Support/sshvault/config: approve-for, notify (after every signature), notify-unlock (when the vault is unlocked and locked again), host and key rules.",
 		Examples: []string{"sshvault agent -v"}},
+	{Name: "config", Group: groupAgent,
+		Summary:  "show or replace the approval settings",
+		Details:  "Shows approve-for, notify, notify-unlock and the host and key rules from ~/Library/Application Support/sshvault/config. --set-json replaces them with JSON from stdin (the fields of --json, durations in seconds, at most 15 minutes), writes the file without comments and makes the running agent reload it.",
+		Examples: []string{"sshvault config", "sshvault config --json", "sshvault config --json | sshvault config --set-json"}},
+	{Name: "lock", Group: groupAgent,
+		Summary:  "lock the running agent now",
+		Details:  "Drops all remembered approvals and the vault key in the running agent, as a screen lock does. The next signature asks for Touch ID again.",
+		Examples: []string{"sshvault lock"}},
+	{Name: "test-notification", Group: groupAgent,
+		Summary:  "show a test notification",
+		Details:  "Shows a notice the way signatures are shown: as sshvault, removed from Notification Center after a few seconds. The first notification asks macOS for permission. Without the app (formula, make build) notifications go through osascript and appear as Script Editor.",
+		Examples: []string{"sshvault test-notification"}},
+	{Name: "log", Group: groupAgent,
+		Summary:  "show the signature log",
+		Details:  "Shows the last entries of sign.log: signatures, refusals and exports with key, host and program. Read locally, no Touch ID.",
+		Examples: []string{"sshvault log", "sshvault log -n 0 --json"}},
 	{Name: "version", Group: groupAgent,
 		Summary:  "print the version",
 		Examples: []string{"sshvault version"}},
@@ -157,6 +182,19 @@ func newFlags(name string) *flag.FlagSet {
 
 // parse allows options before and after positional arguments (sshvault rm NAME -v).
 func parse(fs *flag.FlagSet, args []string) ([]string, error) {
+	// Everything after "--" is positional, even if it starts with "-" (key names from the app).
+	var rest []string
+	for i, a := range args {
+		if a == "--" {
+			args, rest = args[:i], args[i+1:]
+			break
+		}
+	}
+	positional, err := parseFlags(fs, args)
+	return append(positional, rest...), err
+}
+
+func parseFlags(fs *flag.FlagSet, args []string) ([]string, error) {
 	var positional []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -265,7 +303,8 @@ const environmentHelp = `Paths:
 
 Environment variables (for tests and special setups):
   SSHVAULT_VAULT        vault folder
-  SSHVAULT_HOME         local folder for device key, state and socket
+  SSHVAULT_HOME         local folder for device key, state and socket (also the generated
+                        ssh config, then in $SSHVAULT_HOME/ssh instead of ~/.ssh/sshvault)
   SSHVAULT_DEVICE_NAME  name of this Mac when creating the device key (default: computer name)
   SSHVAULT_SE           path to the helper sshvault-se (tests only; default: next to sshvault)
 `
@@ -329,7 +368,7 @@ func placeholder(flagName string) string {
 		return "H,H"
 	case "pub", "out":
 		return "FILE"
-	case "socket":
+	case "socket", "control", "log":
 		return "PATH"
 	case "comment":
 		return "TEXT"

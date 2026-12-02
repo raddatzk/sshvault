@@ -119,7 +119,7 @@ Via `golang.org/x/crypto/ssh/agent`, with a custom implementation of the `Extend
 4. If a valid approval is in the cache, continue directly. The cache key is SSH key + host key + program path + app path; any difference asks again.
 5. Otherwise Touch ID with the text `use the key “github” for git@github.com from git (iTerm)`. macOS puts `“sshvault-se” wants to` in front of it (M0). If the vault key is not in memory, the unlock takes care of the approval: the helper evaluates `LAContext` with this text and passes the same context to the Secure Enclave (`unwrap --preauth`). That results in one dialog instead of two. Dialogs abort after 60 s. Concurrent requests wait for each other and then use the cache.
 6. Decrypt, sign, overwrite the plaintext (as far as Go allows).
-7. Every request, including a denied one, ends up in the log `sign.log` (JSON lines: time, result, key, host, user, program, chain). After every successful signature a notification is shown via `osascript`; title and text are passed as arguments, not into the script.
+7. Every request, including a denied one, ends up in the log `sign.log` (JSON lines: time, result, key, host, user, program, chain). After every successful signature a notification is shown. In the app (since 2 Dec 2026) the helper posts it as sshvault with `UNUserNotificationCenter` (`sshvault-se notify`, the first one asks for permission) and removes it from Notification Center after 8 seconds: it only needs to show up, `sign.log` and the app's activity keep the record. Unlock and lock notices behave the same; exports, pairings, recovery, rotation, device removal and resets stay in Notification Center. The helper answers as soon as the notification is shown and keeps running for the removal, so the agent never waits. Ad-hoc builds (formula, `make build`) have no app bundle for the helper and fall back to `osascript` (shown as Script Editor; title and text are passed as arguments, not into the script). If the user turned sshvault's notifications off, nothing is shown. `sshvault test-notification` and a button in Settings show one on demand.
 
 ### Socket & configuration
 
@@ -139,8 +139,8 @@ With an Apple Developer account, sshvault can become a signed and notarized app.
 
   | Area | Contents |
   |---|---|
-  | Keys | list with type, fingerprint, hosts, alias; detail view; generate, import (file picker, passphrase prompt), export (with optional passphrase), copy public key, remove |
-  | Hosts | which host uses which key (from the keys' host lists), add and remove hosts per key, aliases for second accounts, state of `~/.ssh/sshvault/config` and whether it is included in `~/.ssh/config` |
+  | Keys | list with type, fingerprint, hosts, aliases; detail view; generate, import (file picker, passphrase prompt), export (with optional passphrase), copy public key, remove |
+  | Hosts | which host uses which key (from the keys' host lists), add and remove hosts per key with an alias per host, state of `~/.ssh/sshvault/config` and whether it is included in `~/.ssh/config` |
   | Devices | paired Macs, approve a pairing request (code comparison side by side), pair this Mac, remove a device |
   | Recovery | recovery set up or not, set up and replace (passphrase shown once, typed back), rotation with the rebind instructions for other Macs |
   | Activity | `sign.log` as a table: time, result, key, host, user, program; filter by key, host, result |
@@ -162,7 +162,28 @@ Today the device key is a file (`device.key`); any process of the user can use i
 2. **The helper serves only our binaries.** It checks the code signature of its caller (parent process or XPC peer: designated requirement with our Team ID and identifiers) and refuses everyone else. A foreign process can still start our signed CLI, but then the dialog text is decided by our code and describes the real action ("export the private key … unencrypted", "use the key … from <real program>"), not by the attacker.
 3. **Hardened runtime without `get-task-allow`** stays, so no injection into our processes; a modified binary loses the Team ID signature and the keychain access.
 
-Residual risk afterwards: the user approves a dialog that honestly describes the action; root can still do anything. This must be verified in the spike before the threat model is updated.
+Residual risk afterwards: the user approves a dialog that honestly describes the action; root can still do anything.
+
+**Implemented in M6.4** (only in the team-signed app bundle; the formula and `make build` are ad hoc and keep the M0 behaviour):
+
+- The helper `sshvault-se.app` keeps the device key blob in the data protection keychain: service `me.raddatz.sshvault.device-key`, account = the local folder's path, access group `TEAM.me.raddatz.sshvault`, `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, not synchronizable (never in iCloud Keychain or a backup). On the first run the CLI moves an existing `device.key` there (store, read back, compare, overwrite and delete the file). `device.key.pub` stays a file.
+- A team-signed helper takes requests only over fd 3: a socketpair the CLI creates after it started. The command, its input and the answer travel over that socket (`{"args":[…],"stdin":"…"}`). The helper checks the peer's audit token (`LOCAL_PEERTOKEN`) against `anchor apple generic and certificate leaf[subject.OU] = TEAM and (identifier "me.raddatz.sshvault" or identifier "me.raddatz.sshvault.sshvault")`, plus the Developer ID marker when the helper itself is a Developer ID release. The audit token carries the PID version, which changes on exec. A first version checked the parent PID instead; the review after M6 showed that a process could start the helper and then exec our CLI. The socket-based check refuses that (tried), and since the request comes from the checked socket, nobody can choose the command, the dialog text or read the answer.
+- The app's CLI is built with `enclave.AllowHelperOverride=no`: it ignores `$SSHVAULT_SE` and only runs the helper inside its bundle. Otherwise a process could hand the signed CLI a helper of its own and receive the vault key when the CLI wraps it for a new Mac.
+- The control socket also checks the peer's audit token (helper `verify-token`): only the app and the CLI get an answer. Each connection costs one helper start; the socket offers nothing but state, lock, reload and events.
+- CLI dialogs name the program that asked for them ("… (requested by zsh, iTerm)"), names from argv are cleaned of control and bidi characters, and `--replace` has its own text. Pairing approvals, recovery setup or replacement, rotation, device removal, exports and resets are written to `sign.log` with the requesting program and always shown as a notification, also with `notify no`.
+- Only the helper app carries the keychain entitlement and the profile; the main app needs neither.
+- `sshvault reset` removes the local data including the keychain item, after Touch ID; it refuses while the agent runs or does not answer.
+
+**Review after M6** (independent agent, threat model as checklist). Fixed:
+
+1. Helper caller check bypassable by exec (high): requests over a socketpair, audit token (see above).
+2. The agent hung after its first unlock (high): `Keys` called `OnUnlock` while holding its lock, and `OnUnlock` asked for the state. Unlocks now have their own lock, the state lock is held briefly, `OnUnlock` runs without locks, a lock during the dialog discards the result. Status no longer waits for an open dialog.
+3. The app's pairing approval showed the code from an earlier list (high): it now shows the code the CLI computed from the request it is about to approve, and warns if it differs.
+4. "Copy Public Key" copied the unverified key (medium): the app now copies `sshvault pubkey` (unlocks).
+5. CLI flows (pair approve, recovery, rotate, export) left no trace and did not name the requester (medium): see above.
+6. Smaller: names sanitized; `reset` fails closed and needs Touch ID; the caller requirement pins Developer ID in releases; `--` ends options (key names starting with "-").
+
+Accepted and documented (residual risks below): the migration moves the existing device key blob instead of creating a new one (finding 5), and a process that controls `SSHVAULT_VAULT` for a CLI it starts can point it at another vault (suspicion).
 
 ### Architecture
 
@@ -170,19 +191,28 @@ Residual risk afterwards: the user approves a dialog that honestly describes the
 sshvault.app/Contents/
   MacOS/sshvault                 SwiftUI app: main window and menu bar extra (main executable)
   Helpers/sshvault               Go CLI and agent (also linked as the `sshvault` command)
-  Helpers/sshvault-se(.app)      Swift helper: Secure Enclave, Touch ID, keychain item
+  Helpers/sshvault-se.app        Swift helper as nested app (embedded profile): Secure Enclave, Touch ID, keychain item
   Library/LaunchAgents/…plist    agent, registered via SMAppService
   embedded.provisionprofile      Developer ID profile with keychain-access-groups
 ```
 
 - **Agent stays in Go** (protocol, vault, approval); the app is UI only.
-- **Control socket** `control.sock` (0600) between app and agent, JSON lines: `status`, `events` (subscribe), `lock`, `reload-config`. Peer check: same UID plus code signing requirement of the app. It can never unlock, sign or export; "lock" only ever makes things safer.
-- **Data for the window** comes from the bundled CLI with machine-readable output (`--json` for `list`, `status`, `hosts`, `pubkey`, and the signing log), live agent state from the control socket.
+- **Control socket** `control.sock` (0600) between app and agent, JSON lines: `status`, `events` (subscribe; first the current state, then state changes and every `sign.log` line), `lock`, `reload-config`. Peer check: same UID (M6.1). It can never unlock, sign or export; "lock" only ever makes things safer, and everything it shows is readable by the user anyway (`sign.log`). **Deviation:** the code signing check of the peer moves to M6.4 together with the helper's caller check; for these commands the UID check is sufficient. `sshvault lock` uses the same socket, so the app offers nothing the CLI cannot do.
+- **Approvals during a dialog (M6.1):** the approver serializes dialogs with its own lock and holds its state lock only briefly, so status queries never wait for Touch ID. A screen lock (or safe mode) during an open dialog advances an epoch; the approval from that dialog is then not remembered.
+- **Data for the window** comes from the bundled CLI with machine-readable output (`list --json`, `status --json` including the agent state, `log --json` for the signing log; `hosts` and `pubkey` are covered by `list`), live agent state from the control socket. The JSON field names are pinned by tests.
 - **Changes in the UI** run the bundled CLI (same code paths, same Touch ID dialogs, same logs, same checks); interactive steps (passphrases, confirmations, pairing codes) get a non-interactive mode the app drives, without passing secrets through arguments or the environment.
+
+### Languages
+
+macOS frames the Touch ID reason in the system language ("„sshvault“ möchte …"), so an English reason in a German frame reads badly. What macOS shows on sshvault's behalf therefore follows the user's first preferred language (`AppleLanguages`), English if it is not supported; so far English and German.
+
+- **Touch ID reasons and notifications:** `internal/i18n` (Go), message IDs with placeholders; the CLI and the agent pick the language once per process, `SSHVAULT_LANG` overrides it. The approver keeps an English text for the logs next to the translated dialog text.
+- **App:** `Localizable.strings` per language in the bundle; the keys are the English texts, extracted by the compiler (`app/l10n/check.sh`, part of `make test`).
+- **Stays English:** CLI output, `sign.log`, the agent log, docs, code. They are for scripts, search and bug reports.
 
 ### Build, signing, release
 
-- Built with the Command Line Tools: SwiftPM executable targets, a script assembles the bundle (Info.plist, icon via `iconutil`, entitlements, embedded profile) and signs inside-out with `codesign --options runtime --sign "Developer ID Application: …"`.
+- Built with the Command Line Tools: SwiftPM executable targets (SwiftPM records the deployment target as SDK version; the script sets the real one with `vtool -set-build-version`, otherwise AppKit draws the old window style), a script assembles the bundle (Info.plist, icon via `iconutil`, entitlements, embedded profile) and signs inside-out with `codesign --options runtime --sign "Developer ID Application: …"`.
 - Notarization with `xcrun notarytool submit --keychain-profile sshvault-notary --wait`, then `xcrun stapler staple`. The user creates the keychain profile once (`xcrun notarytool store-credentials`); scripts never handle passwords.
 - `scripts/release.sh` grows a cask path: build, sign, notarize, staple, zip, upload the zip as a GitHub release asset, render `Casks/sshvault.rb` (url, sha256, `app`, `binary` for the CLI, `zap` for local files) and commit it in the tap.
 
@@ -190,19 +220,19 @@ sshvault.app/Contents/
 
 | Step | Content | Done when |
 |---|---|---|
-| M6.0 Spike | Developer ID signing without Xcode; keychain item with access group for app and helper; helper checks its caller; Touch ID dialog shows the app name; `UNUserNotificationCenter`; `SMAppService`; notarization with CLT only | All questions below answered, or a decision on what changes |
-| M6.1 Interfaces | control socket (`status`, `events`, `lock`, `reload-config`, peer checks); CLI `--json` output; non-interactive mode for prompts | App prototype reads all data and live state |
-| M6.2 App shell | main window with Keys, Hosts, Activity, Settings (read and edit); menu bar extra with state and "Lock now" | Keys and hosts managed without terminal |
-| M6.3 Devices and recovery | pairing (both sides), device removal, recovery setup, rotation, rebind | All CLI flows also in the UI |
-| M6.4 Hardening | device key into the keychain (with migration), helper caller check, threat model update, review by a separate agent | Review findings fixed |
-| M6.5 Cask | release script, notarization, cask in the tap, migration from the formula | `brew install --cask raddatzk/tap/sshvault` on a fresh Mac |
+| M6.0 Spike | Developer ID signing without Xcode; keychain item with access group for app and helper; helper checks its caller; Touch ID dialog shows the app name; `UNUserNotificationCenter`; `SMAppService`; notarization with CLT only | All questions below answered, or a decision on what changes. **Done** (1 Dec 2026): everything works with the Command Line Tools; `sshvault-se` becomes a nested helper app. Results: [app/M6-SPIKE.md](app/M6-SPIKE.md). |
+| M6.1 Interfaces | control socket (`status`, `events`, `lock`, `reload-config`, UID check); CLI `--json` output, `sshvault log` and `sshvault lock`; `sshvault-se` as nested helper app | App prototype reads all data and live state. **Done** (1 Dec 2026): Keys and Activity from the CLI, live state and new log lines from the events stream, "Lock now" in window and menu bar. The non-interactive mode for prompts moves to M6.2, where the first UI flow needs it (import with passphrase). |
+| M6.2 App shell | main window with Keys, Hosts, Activity, Settings (read and edit); non-interactive mode for prompts (passphrases over a pipe, never argv or environment); app icon | Keys and hosts managed without terminal. **Done** (1 Dec 2026): generate, import (file picker, passphrase over the pipe), export, remove, hosts and alias per key; Hosts area with the include check of `~/.ssh/config`; Activity with search and filter; Settings through `sshvault config --json/--set-json` (canonical file, agent reloads). Icon drawn by `app/icon/make-icon.swift`, also on the helper app for its Touch ID dialog. "Start at login" and the agent log in Settings move to M6.5, together with the LaunchAgent inside the bundle. |
+| M6.3 Devices and recovery | pairing (both sides), device removal, recovery setup, rotation, rebind | All CLI flows also in the UI. **Done** (1 Dec 2026): `--steps` on pair, pair approve, rebind, recovery setup, recover and rotate (JSON steps on stdout, answers on stdin; the terminal flow is unchanged); `status --json` also for a Mac that is not set up (`bound`, `vault_exists`, open pairing requests with codes). The app has a setup assistant (new vault, join, recovery passphrase), Devices (approve with the code side by side, remove, check after a rotation) and Recovery (set up or replace the passphrase with type-back, rotate). Played through with three test Macs on one vault. |
+| M6.4 Hardening | device key into the keychain (with migration), helper caller check, threat model update, review by a separate agent | Review findings fixed. **Implemented** (1 Dec 2026), see "Closing the main risk"; also the control socket's code signing check and `sshvault reset`. Tried with the signed app: migration, direct helper calls refused, `$SSHVAULT_SE` ignored, untrusted control socket peer dropped, app and CLI accepted, reset. |
+| M6.5 Cask | release script, notarization, cask in the tap, migration from the formula | `brew install --cask raddatzk/tap/sshvault` on a fresh Mac. **Built** (1 Dec 2026, done before M6.3/M6.4): the agent's LaunchAgent in the bundle, registered from Settings via SMAppService (with restart after an update, log, warning about a second agent from the formula or install.sh); `scripts/release-app.sh` (Developer ID, notarization, staple, zip, cask; tried with `--dry-run`, notarization accepted); `packaging/homebrew/sshvault-cask.rb.tmpl` (`binary` for the CLI, zap keeps the device key). The agent's job is booted out only by `zap`: brew runs `uninstall` on every upgrade, and an upgrade test (2 Dec 2026) showed that this left the agent stopped until the next login while its login item stayed enabled. `uninstall` stops the agent with `signal` TERM instead, which brew skips on upgrade and reinstall (the agent exits 0, so KeepAlive does not restart it). A `postflight_steps` block restarts the agent (`launchctl kickstart -k`): keeping the old process was tried and does not work, since the new helper refuses a process whose binary was replaced (its signature no longer validates), so the old agent could neither answer the control socket nor sign. The app also registers the login item again when launchd has no job for it. Open: the first real release and the test on a fresh Mac. |
 
 ### Open questions for M6
 
-- [ ] Can a command line helper inside the bundle use a restricted entitlement (keychain-access-groups), or must it be a nested helper app with its own profile?
-- [ ] Does the Touch ID dialog show the app's name and icon when the helper runs inside the bundle?
-- [ ] Do `notarytool` and `stapler` work with the Command Line Tools alone (no accepted Xcode licence)?
-- [ ] Team ID, bundle identifier (e.g. `<reverse-domain>.sshvault`) and app icon.
+- [x] Can a command line helper inside the bundle use a restricted entitlement (keychain-access-groups), or must it be a nested helper app with its own profile? – **Nested helper app** (M6.0): a bare executable with the entitlement is killed at launch; `Contents/Helpers/sshvault-se.app` with an embedded profile can use the keychain group.
+- [x] Does the Touch ID dialog show the app's name and icon when the helper runs inside the bundle? – **No** (M6.0): a command line tool in `Contents/Helpers` shows its own name ("„sshvault-se“ möchte …") and the exec icon; only the app process shows "sshvault" with the app icon. Touch ID for the app identity must therefore run in a process with the app's bundle identity: the app itself, or `sshvault-se` as a nested helper `.app` / XPC service. **Decided in M6.1:** nested helper app `sshvault-se.app`; its dialog shows "sshvault" (confirmed at the sensor). Details in [app/M6-SPIKE.md](app/M6-SPIKE.md).
+- [x] Do `notarytool` and `stapler` work with the Command Line Tools alone (no accepted Xcode licence)? – **Yes** (M6.0): submitted, accepted, stapled; Gatekeeper accepts a quarantined copy.
+- [ ] Team ID, bundle identifier and app icon. – Team ID `MDQY93XVHF`, bundle ID `me.raddatz.sshvault`; icon open.
 - [ ] Window layout: sidebar with the areas above (like System Settings) or tabs? Light and dark mode, keyboard shortcuts.
 - [ ] How does the app pass passphrases (import, export, recovery) to the CLI safely: a pipe with a defined protocol, never argv or environment?
 
@@ -212,11 +242,11 @@ Manifest and entries carry `format: 1`. New optional fields keep the format (old
 
 ## Hosts and aliases
 
-A key can be restricted to hosts and, for a second account on the same service, given an ssh_config alias. Both are stored in the vault entry (`hosts`, `alias`; optional fields, older entries keep their bytes), so they sync to every Mac and are covered by the manifest hash. Values from iCloud are validated on read with the same conservative character set as user input, because they end up in a generated ssh_config.
+A key can be restricted to hosts, and each concrete host can get ssh_config aliases: short names (`cloud`, `ce` for `cloud.example.com`) or a second account on the same service (`github-work` for `github.com`). Both are stored in the vault entry (`hosts`, `aliases` as host → list of aliases; optional fields, entries without them keep their bytes), so they sync to every Mac and are covered by the manifest hash. Values from iCloud are validated on read with the same conservative character set as user input, because they end up in a generated ssh_config.
 
 ```bash
 sshvault keygen github      --hosts github.com
-sshvault keygen github-work --hosts github.com --alias github-work
+sshvault keygen github-work --hosts github.com --alias github.com=github-work
 sshvault hosts prod --hosts '*.prod.example.com,db.example.com'   # also --add, --remove, --clear
 ```
 
@@ -224,13 +254,17 @@ Three mechanisms use them:
 
 1. **Offering (agent).** OpenSSH sends `session-bind` before it asks for the key list (verified with a real OpenSSH client in `internal/server`). On a bound connection the agent offers only the keys whose hosts match the target, or the unrestricted keys if none match. Without session-bind (`ssh-add -L`, old clients) it lists all keys. This avoids "Too many authentication failures" without any `IdentityFile` lines.
 2. **Enforcement (agent).** A key with hosts signs only for a host that matches, checked against the host key from session-bind (names from known_hosts, or a `SHA256:` fingerprint pattern). Otherwise it is refused before any dialog, and without session-bind it is refused as well. Even an approved dialog cannot use the GitHub key on your server.
-3. **Selection (generated ssh config).** Like 1Password's SSH bookmarks, sshvault writes `~/.ssh/sshvault/config` plus one `.pub` file per key: an alias block (`Host github-work`, `HostName github.com`) for alias keys, and host blocks for the rest. Each block has `IdentityFile` (the `.pub`), `IdentitiesOnly yes` and `IdentityAgent`. Included at the top of `~/.ssh/config`, OpenSSH picks the right key, including the second account (`git@github-work:org/repo.git`). Hosts in the file use sshvault even if `Host *` still points to another agent, so you can switch over host by host. The file is regenerated after `keygen`, `import`, `rm`, `hosts` and whenever the agent unlocks (changes from other Macs). It is written only from the verified, unlocked vault, so a public key swapped in iCloud never becomes an `IdentityFile`. Fingerprint patterns cannot be expressed in ssh_config and stay agent-only.
+3. **Selection (generated ssh config).** Like 1Password's SSH bookmarks, sshvault writes `~/.ssh/sshvault/config` plus one `.pub` file per key: an alias block (`Host github-work`, `HostName github.com`; several aliases of a host share one `Host a b` line) for each host with aliases, and host blocks for the hosts without. A host with aliases gets no host block of its own, so the second account never competes with the first one for `github.com`. The alias sets only the key and `HostName` (plus `Port` for `[host]:port`); users and everything else stay in the user's own ssh config, since sshvault only handles keys. Each block has `IdentityFile` (the `.pub`), `IdentitiesOnly yes` and `IdentityAgent`. Included at the top of `~/.ssh/config`, OpenSSH picks the right key, including the second account (`git@github-work:org/repo.git`). Hosts in the file use sshvault even if `Host *` still points to another agent, so you can switch over host by host. The file is regenerated after `keygen`, `import`, `rm`, `hosts` and whenever the agent unlocks (changes from other Macs). It is written only from the verified, unlocked vault, so a public key swapped in iCloud never becomes an `IdentityFile`. Fingerprint patterns cannot be expressed in ssh_config and stay agent-only.
+
+Until 2 Dec 2026 a key had one alias, which silently applied to its first concrete host; a key used for several servers could not have a short name for one of them, and its other hosts were left out of the config. Aliases per host (several per host) replaced it without compatibility (one vault, one Mac at the time): an entry with the old `alias` field is refused as written by a newer version. v0.1.0-40 stored one alias per host as a plain string; such values are still read as a list of one.
 
 Limits: the alias only selects; enforcement comes from `hosts` and the dialog. Clients that do not read `~/.ssh/config` (some IDE-internal SSH clients) only get the agent's offering by host. Considered and dropped: reading the alias from the ssh process's command line (works, but heuristic; the generated config does the same with OpenSSH's own means).
 
 ## Threat Model
 
-The largest residual risk is a malicious process running as your own user. It can intercept an approval that you are expecting anyway, and show a dialog with text of its own choosing. This works through our helper or through its own CryptoKit code with `device.key`; the Secure Enclave does not check which process is asking. If you confirm such a dialog while unlocking, it has the **vault key and thus all keys**, permanently and offline (review M4). A single signature, by contrast, is harmless. Mitigation without an Apple Developer account is only partially possible (see "Review after M4"). Everything else can be contained well.
+The largest residual risk is a malicious process running as your own user. With the ad-hoc builds (formula, `make build`) it can intercept an approval that you are expecting anyway, and show a dialog with text of its own choosing. This works through our helper or through its own CryptoKit code with `device.key`; the Secure Enclave does not check which process is asking. If you confirm such a dialog while unlocking, it has the **vault key and thus all keys**, permanently and offline (review M4). A single signature, by contrast, is harmless.
+
+**With the app (M6.4)** this path is closed: the device key blob is in the keychain, readable only by binaries signed by our team with the entitlement, and the helper serves only the app and its CLI. A process of the user can still start our signed CLI, but then our code writes the dialog and it names the real action (`export the private key … unencrypted`, `use the key … from <real program>`). What remains is a user who approves an honest dialog they did not expect, and root. Everything else can be contained well.
 
 **What is protected:** private SSH keys, the vault key, the recovery key, and the decision who may sign when.
 
@@ -246,7 +280,10 @@ The largest residual risk is a malicious process running as your own user. It ca
 
 | | Scenario | Countermeasure | Residual risk |
 |---|---|---|---|
-| Spoofing | A foreign process talks to the socket and gets a signature | UID check, Touch ID per use, program and target host in the dialog, programs outside system and Homebrew folders shown with path | A process running as your user intercepts an expected dialog; the cache extends this window. If it intercepts the unlock this way, it gets the vault key. |
+| Spoofing | A foreign process talks to the socket and gets a signature | UID check, Touch ID per use, program and target host in the dialog, programs outside system and Homebrew folders shown with path | A process running as your user intercepts an expected dialog; the cache extends this window. Ad-hoc builds: if it intercepts the unlock this way, it gets the vault key. App (M6.4): the unlock dialog only comes from our code with the real action. |
+| Spoofing | A foreign process uses the helper directly (dialog with its own text, device key) or the control socket | App (M6.4): requests only over a socketpair created by our CLI, checked by the peer's audit token (team, identifier, Developer ID in releases; exec changes the token); the control socket checks its peers' audit tokens; the device key blob is only in the team's keychain group | Ad-hoc builds: helper and control socket trust every process of the user (UID). Any binary signed by the team with the keychain entitlement (also development builds on the developer's Mac) can read the item. |
+| Spoofing | A process runs our signed CLI to export a key, approve a pairing, replace the recovery passphrase or rotate | The dialog is written by our code, names the real action and the requesting program; the action goes to `sign.log` and always to a notification | The user approves a dialog they did not expect. A process that starts the CLI can also set `SSHVAULT_VAULT` to another vault (rebind would then bind this Mac to it after Touch ID and a fingerprint confirmation it answers itself); the agent then refuses the real vault, which stands out. |
+| Information Disclosure | Copies of `device.key` from before the app (formula, Time Machine, APFS snapshots) | The app moves the blob into the keychain and overwrites the file | The blob is the same key: a copy made before keeps working on this Mac for any process. If malware may have had it, rotate the vault key and replace the SSH keys after switching to the app. |
 | Tampering | Vault files in iCloud are modified, swapped, deleted, replaced by older versions or by a vault of the attacker's own | AEAD (AAD with ID, vault, public key), file hashes, HMAC and counter in the manifest, local binding to vault ID and key ID, no trust on first use | Deletion is noticed but cannot be prevented. A device that never saw the newer version does not detect a rollback. |
 | Repudiation | Unclear when which key signed for whom | Notification per signature, local log with time, program, target host | Whoever is root can modify the log |
 | Information Disclosure | iCloud data or a backup falls into the wrong hands | Only ciphertext in iCloud; vault key only via Secure Enclave or recovery key | A weak recovery passphrase would be attackable, hence Argon2id and a long passphrase |
@@ -254,7 +291,7 @@ The largest residual risk is a malicious process running as your own user. It ca
 | Denial of Service | iCloud does not sync, Mac gone, Secure Enclave replaced | Local copy of the vault files, pairing, recovery key, a separate emergency access for critical servers | Without a device and without the recovery passphrase the vault is lost |
 | Elevation of Privilege | A server abuses a forwarded agent connection | No forwarding in version 1, reject forwarded requests via session-bind | Clients that do not send session-bind cannot be detected this way |
 | Elevation of Privilege | Manipulated update or dependency | Few dependencies, `go.sum` pinned, build from tag, signature and notarization | Compromised Go toolchain or x/crypto |
-| Elevation of Privilege | A process running as your user replaces the helper or `device.key.pub` | Every command compares the public device key with the Secure Enclave. The helper is only looked up next to `sshvault` (or via `$SSHVAULT_SE` for tests), not in `PATH`. `unwrap` never writes the vault key to a file. `sshvault` and `sshvault-se` run with Hardened Runtime without `get-task-allow`. | Checking the helper's code signature achieves little: malicious code running as your user can use `device.key` with its own CryptoKit code (see main risk). `selftest` and `prompt` remain (the agent needs prompt). |
+| Elevation of Privilege | A process running as your user replaces the helper or `device.key.pub` | Every command compares the public device key with the Secure Enclave. The helper is only looked up next to `sshvault` (or via `$SSHVAULT_SE` for tests, ignored by the app's CLI), not in `PATH`. `unwrap` never writes the vault key to a file. `sshvault` and `sshvault-se` run with Hardened Runtime without `get-task-allow`. App: a modified helper loses the team signature and with it the keychain item; macOS App Management protects signed apps in /Applications from modification by other apps. | Ad-hoc builds: malicious code running as your user can use `device.key` with its own CryptoKit code (see main risk). |
 
 **Biggest lever against the main risk:** dialog with program and target host, short or disableable cache, notification after every use. A request you did not trigger then stands out immediately.
 
@@ -278,7 +315,7 @@ Go for agent, protocol, vault and CLI; a small Swift helper for everything that 
 ### Signing & entitlements
 
 - Enable Hardened Runtime, no `get-task-allow` in the release build.
-- Secure Enclave keys work without a keychain entitlement (confirmed by M0): the CryptoKit key is stored as `dataRepresentation` in a file under `~/Library/Application Support/sshvault/` (not in iCloud, only usable on this Mac).
+- Secure Enclave keys work without a keychain entitlement (confirmed by M0): the CryptoKit key is stored as `dataRepresentation` in a file under `~/Library/Application Support/sshvault/` (not in iCloud, only usable on this Mac). The app keeps it in the keychain instead (M6.4, "Closing the main risk").
 - For personal use a local signature may be enough. Distribution to others requires a Developer ID and notarization.
 
 ## Implementation Plan for Claude Code

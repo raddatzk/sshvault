@@ -4,19 +4,22 @@ Custom SSH agent for macOS (Apple Silicon): keys encrypted in iCloud Drive, appr
 
 **Architecture, cryptography, threat model and milestones are in [DESIGN.md](DESIGN.md). Read it before every change; record deviations from the design there.** Usage, installation and migration: [README.md](README.md).
 
-**Project language is English: code, comments, CLI output, Touch ID dialog texts, docs and commit messages.**
+**Project language is English: code, comments, CLI output, logs, docs and commit messages.** What macOS shows on sshvault's behalf follows the system language (English and German so far): Touch ID reasons and notifications from `internal/i18n` (a test checks that every translation keeps its placeholders), the app's texts from `app/l10n/<lang>.lproj/Localizable.strings` (keys are the English texts, `app/l10n/check.sh` in `make test` finds missing and stale ones). A new user-visible text needs its translation.
 
 ## Layout
 
 - `se/` – Swift helper `sshvault-se` (Secure Enclave, Touch ID). Swift package, macOS only.
 - `cmd/sshvault/commands.go` – help texts of all commands (summary, details, examples); options come from each command's FlagSet (`newFlags(name)`, `parse`, `noArgs`). A new command needs an entry there, `help_test.go` enforces it and checks that `--help` never touches the vault.
-- `cmd/sshvault/` – CLI: `init`, `keygen`, `import`, `pubkey`, `export`, `hosts`, `ssh-config`, `list`, `rm`, `verify`, `agent`, `status`, `pair [approve]`, `rebind`, `recovery setup`, `recover`, `device rm`, `rotate`. Paths can be redirected via `SSHVAULT_HOME` (local) and `SSHVAULT_VAULT` (vault), the device name via `SSHVAULT_DEVICE_NAME`.
+- `cmd/sshvault/` – CLI: `init`, `keygen`, `import`, `pubkey`, `export`, `hosts`, `ssh-config`, `list`, `rm`, `verify`, `agent`, `status`, `log`, `lock`, `test-notification`, `config`, `reset`, `pair [approve]`, `rebind`, `recovery setup`, `recover`, `device rm`, `rotate`. Paths can be redirected via `SSHVAULT_HOME` (local) and `SSHVAULT_VAULT` (vault), the device name via `SSHVAULT_DEVICE_NAME`.
 - `internal/agent/` – agent protocol (List/Sign only), one session per connection. Interfaces `Keys` (lookup without unlocking, signer only after the approval) and `Approver`.
 - `internal/server/` – Unix socket, permissions, peer UID/PID.
+- `internal/control/` – control socket `control.sock` for the app (JSON lines: status, lock, reload-config, events) and its client. `--json` output of the CLI is pinned in `cmd/sshvault/json_test.go`.
+- `app/` – SwiftUI app `sshvault.app` (M6): `app/build.sh` assembles and signs the bundle (Go CLI in `Contents/Helpers`, `sshvault-se` as nested helper app), profiles from `app/profiles/` (not in git), icon from `app/icon/make-icon.swift`. The app changes nothing itself: every change runs the bundled CLI, passphrases over stdin (`--passphrase-stdin`). Spike results: [app/M6-SPIKE.md](app/M6-SPIKE.md).
 - `internal/vault/` – vault: format, crypto, manifest with HMAC, local state (binding, counter), OpenSSH import, `Keys` for the agent. `devices.go`: pairing (pairing code, fingerprint, Inspect/Bind), removing devices, rotation. `recovery.go`: recovery passphrase with Argon2id.
-- `internal/enclave/` – calls `sshvault-se` over stdin/stdout (the vault's `Enclave` interface).
+- `internal/enclave/` – calls `sshvault-se` over stdin/stdout (the vault's `Enclave` interface). In the app the device key blob is in the keychain (`Helper.Store`, M6.4) and the team-signed helper serves only the app and CLI; ad-hoc builds use `device.key`. The app's CLI ignores `SSHVAULT_SE` (`AllowHelperOverride`).
 - `scripts/install.sh` – installs to `~/Library/Application Support/sshvault/bin`, symlinks `~/.local/bin/sshvault` and `~/.ssh/sshvault.sock`, LaunchAgent `sshvault.agent` (only when bound). Testable with a redirected `HOME` (keep it short, socket limit) and `SSHVAULT_INSTALL_NO_LAUNCHD=1`.
 - `packaging/homebrew/sshvault.rb.tmpl` – Homebrew formula template (build, sign, `service` block, caveats, test); `scripts/release.sh TAG [TAP_DIR]` renders it for a pushed tag. Change install steps in both the formula and `scripts/install.sh`.
+- `packaging/homebrew/sshvault-cask.rb.tmpl` – cask for the app; `scripts/release-app.sh TAG [TAP_DIR]` builds with Developer ID, notarizes, staples, zips and renders it (`--dry-run` without a tag). Never uploads or pushes. The app runs the agent through the LaunchAgent in its bundle (`me.raddatz.sshvault.agent`, SMAppService).
 - `internal/sshconfig/` – generates `~/.ssh/sshvault/config` and `.pub` files from the hosts/aliases of verified entries (DESIGN.md, "Hosts and aliases"). Tests run the real `ssh -G` against it.
 - `internal/approve/` – approval: parent chain, host name from known_hosts, config (`approve-for` per host/key), cache, Touch ID, lock watcher, signature log and notifications.
 
@@ -49,6 +52,9 @@ bin/sshvault init --policy none && bin/sshvault import KEYFILE && bin/sshvault a
 ```
 
 - Builds need only the Command Line Tools; Xcode is not required.
+- The interactive commands (pair, pair approve, rebind, recovery setup, recover, rotate) take `--steps` for the app: JSON steps on stdout, answers on stdin (`cmd/sshvault/steps.go`).
+- Tests with the signed app's CLI (`build/sshvault.app/Contents/Helpers/sshvault`) put the device key of the test home into the real keychain; clean up with `sshvault reset` on that test home. `reset` asks for Touch ID (also with `--policy none`): announce it to the user first.
+- The team-signed helper only takes requests over fd 3 from the app or CLI; calling it directly from a shell is refused (intended).
 - Run tests and scripts that trigger Touch ID (policy `biometry`/`presence`) only on request; without a user at the sensor use only `--policy none`.
 - M0 results (completed): [se/M0.md](se/M0.md).
 - Shell pitfalls: `cp` may be aliased to `cp -i` (in scripts use `/bin/cp -f`); `rm` on variables only with `"${VAR:?}"`. Never restore files with `git checkout` while there are uncommitted changes; use backup copies.

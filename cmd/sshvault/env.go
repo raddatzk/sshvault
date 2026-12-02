@@ -11,8 +11,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"sshvault/internal/approve"
 	"sshvault/internal/enclave"
+	"sshvault/internal/i18n"
 	"sshvault/internal/vault"
 )
 
@@ -46,7 +49,31 @@ func loadEnv() (*env, error) {
 		return nil, err
 	}
 	e.helper = &enclave.Helper{Path: path, KeyPath: filepath.Join(e.home, "device.key")}
+	if err := e.chooseKeyStore(); err != nil {
+		return nil, err
+	}
 	return e, nil
+}
+
+// chooseKeyStore keeps the device key in the keychain when the helper can (team-signed app
+// bundle, M6.4) and moves an existing device.key file there once. Ad-hoc builds keep the file.
+func (e *env) chooseKeyStore() error {
+	ok, err := e.helper.KeychainAvailable()
+	if err != nil || !ok {
+		return nil // older or ad-hoc helper: file
+	}
+	account, err := filepath.Abs(e.home)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(e.helper.KeyPath); err == nil {
+		if err := e.helper.MigrateToKeychain(account); err != nil {
+			return fmt.Errorf("sshvault: moving the device key into the keychain: %w", err)
+		}
+		fmt.Fprintln(os.Stderr, "Moved this Mac's device key into the keychain (only sshvault can read it there).")
+	}
+	e.helper.Store = enclave.KeychainStore(account)
+	return nil
 }
 
 // deviceFile is device.json in the local folder: ID and name of this Mac.
@@ -82,6 +109,12 @@ func (e *env) device() (vault.Device, error) {
 	// otherwise the vault key (init, pair approve on the other Mac, recover) would be wrapped
 	// for a substituted key (review M2/M4). This does not help against malware that also
 	// swaps device.key itself (DESIGN.md, threat model).
+	if e.helper.Store == "" {
+		if _, err := os.Stat(e.helper.KeyPath); errors.Is(err, fs.ErrNotExist) {
+			return vault.Device{}, errors.New("sshvault: this Mac's device key is in the keychain of the sshvault app; " +
+				"only the app's sshvault command can use it (brew install --cask raddatzk/tap/sshvault)")
+		}
+	}
 	sePub, err := e.helper.PublicKey()
 	if err != nil {
 		return vault.Device{}, fmt.Errorf("sshvault: device key: %w", err)
@@ -100,6 +133,7 @@ func (e *env) ensureDevice(policy string) (vault.Device, bool, error) {
 	if _, err := os.Stat(e.helper.KeyPath); err == nil {
 		return vault.Device{}, false, fmt.Errorf("sshvault: %s exists, but device.json is missing; not overwriting", e.helper.KeyPath)
 	}
+	// In the keychain the helper itself refuses to overwrite an existing key.
 	if _, err := e.helper.Generate(policy); err != nil {
 		return vault.Device{}, false, err
 	}
@@ -149,4 +183,66 @@ func uuid() string {
 	b[6] = b[6]&0x0f | 0x40
 	b[8] = b[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+// dialog is the text of a Touch ID dialog in the system language (i18n), with the program that
+// asked for it, so that a dialog started by another process says so (review after M6). Names
+// from argv are cleaned of control and bidi characters. Terminal output stays English.
+func dialog(id string, args ...any) string {
+	lang := i18n.Detect()
+	text := i18n.T(lang, id, cleanArgs(args)...)
+	caller := approve.Caller()
+	program := caller.Program
+	if caller.App != "" && caller.App != program {
+		program += ", " + caller.App
+	}
+	return i18n.T(lang, i18n.RequestedBy, text, approve.Printable(program))
+}
+
+// note is the text of a notification in the system language.
+func note(id string, args ...any) string { return i18n.T(i18n.Detect(), id, cleanArgs(args)...) }
+
+func cleanArgs(args []any) []any {
+	out := make([]any, len(args))
+	for i, a := range args {
+		if s, ok := a.(string); ok {
+			if r := []rune(s); len(r) > 100 {
+				s = string(r[:100]) + "…"
+			}
+			a = approve.Printable(s)
+		}
+		out[i] = a
+	}
+	return out
+}
+
+// recordAction logs a sensitive action to sign.log and always shows a notification (it does not
+// follow "notify no": these are rare and must stand out if you did not trigger them).
+func recordAction(e *env, result, subject, fingerprint, notification string) {
+	if err := approve.RecordAction(filepath.Join(e.home, "sign.log"), result, subject, fingerprint, approve.Caller()); err != nil {
+		fmt.Fprintln(os.Stderr, "warning: could not write sign.log:", err)
+	}
+	e.notify("sshvault", notification, false)
+}
+
+// transientNotice is how long signature and unlock notices stay in Notification Center.
+const transientNotice = 8 * time.Second
+
+// notify shows a notification as sshvault through the helper in the app bundle; transient ones
+// (signatures, unlock notices) are removed again after transientNotice, sensitive actions stay.
+// Where the helper cannot post (ad-hoc builds) it falls back to osascript. If the user turned
+// sshvault's notifications off in System Settings, nothing is shown.
+func (e *env) notify(title, text string, transient bool) {
+	var after time.Duration
+	if transient {
+		after = transientNotice
+	}
+	helperTitle := title
+	if helperTitle == "sshvault" {
+		helperTitle = "" // macOS already shows the app name
+	}
+	err := e.helper.Notify(helperTitle, text, after)
+	if err != nil && !errors.Is(err, enclave.ErrNotificationsOff) {
+		approve.NotifyMacOS(title, text)
+	}
 }
