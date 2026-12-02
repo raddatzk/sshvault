@@ -160,7 +160,7 @@ func cmdPair(args []string) error {
 		return cmdPairApprove(args[1:])
 	}
 	fs := newFlags("pair")
-	policy := fs.String("policy", "biometry", "access policy of the device key: biometry, presence, none")
+	policy := fs.String("policy", "presence", "access policy of the device key: presence (Touch ID or the Mac password), none (tests only)")
 	steps := stepsFlag(fs)
 	if err := noArgs(fs, args); err != nil {
 		return err
@@ -375,7 +375,7 @@ func cmdRecovery(args []string) error {
 
 func cmdRecover(args []string) error {
 	fs := newFlags("recover")
-	policy := fs.String("policy", "biometry", "access policy of the device key: biometry, presence, none")
+	policy := fs.String("policy", "presence", "access policy of the device key: presence (Touch ID or the Mac password), none (tests only)")
 	steps := stepsFlag(fs)
 	if err := noArgs(fs, args); err != nil {
 		return err

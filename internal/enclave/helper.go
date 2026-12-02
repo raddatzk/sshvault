@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-// Prompt shows the Touch ID dialog “"sshvault-se" wants to <reason>”.
+// Prompt shows the dialog “"sshvault-se" wants to <reason>” (Touch ID or the Mac password).
 func (h *Helper) Prompt(reason string) error {
 	_, err := h.run(nil, "prompt", "--reason", reason)
 	return err
@@ -245,8 +245,8 @@ func (h *Helper) exchange(detached bool, stdin []byte, args ...string) (*respons
 	return &r, nil
 }
 
-// Generate creates the device key. policy: biometry (Touch ID), presence (Touch ID
-// or password) or none (tests only).
+// Generate creates the device key. policy: presence (Touch ID or the Mac password) or none
+// (tests only).
 func (h *Helper) keyArgs() []string {
 	args := []string{"--key", h.KeyPath}
 	if h.Store != "" {

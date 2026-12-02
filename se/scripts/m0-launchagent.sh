@@ -22,7 +22,7 @@ PKG="${0:A:h:h}"
 
 case "${1:-}" in
 install)
-  policy="${2:-biometry}"
+  policy="${2:-presence}"
   swift build -c release --package-path "$PKG"
   mkdir -p "$SUPPORT" && chmod 700 "$SUPPORT" "${SUPPORT:h}"
   cp "$PKG/.build/release/sshvault-se" "$BIN"
