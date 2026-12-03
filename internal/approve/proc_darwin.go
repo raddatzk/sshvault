@@ -108,6 +108,19 @@ type Description struct {
 	Chain       []Proc
 }
 
+// Requester names who asked, for dialogs and the log: “git, Claude”, or only “sshvault” when
+// the program is the app's own executable (no path from inside the bundle).
+func (d Description) Requester() string {
+	switch {
+	case d.App == "" || d.App == d.Program:
+		return d.Program
+	case d.AppPath != "" && strings.HasPrefix(d.ProgramPath, d.AppPath+"/"):
+		return d.App
+	default:
+		return d.Program + ", " + d.App
+	}
+}
+
 func Describe(chain []Proc) Description {
 	d := Description{Chain: chain}
 	if len(chain) == 0 {

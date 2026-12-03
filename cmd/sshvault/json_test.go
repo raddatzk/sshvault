@@ -145,3 +145,18 @@ func TestDialogNamesRequesterAndCleansNames(t *testing.T) {
 		t.Fatalf("long names must be cut: %d x", strings.Count(long, "x"))
 	}
 }
+
+func TestUntilLockText(t *testing.T) {
+	t.Setenv("SSHVAULT_LANG", "de")
+	one := []approve.Criteria{{Key: "veyq", Host: "github.com", App: "Claude", Program: "git"}}
+	if got := untilLockText(one, false); !strings.HasPrefix(got,
+		"git (Claude) erlauben, den Schlüssel „veyq“ für github.com bis zur Bildschirmsperre ohne erneute Nachfrage zu nutzen (angefordert von ") {
+		t.Errorf("dialog: %q", got)
+	}
+	if got := untilLockText(one, true); got != "git (Claude) darf den Schlüssel „veyq“ für github.com bis zur Bildschirmsperre ohne erneute Nachfrage nutzen" {
+		t.Errorf("note: %q", got)
+	}
+	if got := untilLockText(append(one, approve.Criteria{Host: "gitlab.com"}), true); got != "2 Werkzeuge dürfen bis zur Bildschirmsperre ohne erneute Nachfrage signieren" {
+		t.Errorf("note for two: %q", got)
+	}
+}

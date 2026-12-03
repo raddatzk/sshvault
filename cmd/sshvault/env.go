@@ -201,12 +201,7 @@ func uuid() string {
 func dialog(id string, args ...any) string {
 	lang := i18n.Detect()
 	text := i18n.T(lang, id, cleanArgs(args)...)
-	caller := approve.Caller()
-	program := caller.Program
-	if caller.App != "" && caller.App != program {
-		program += ", " + caller.App
-	}
-	return i18n.T(lang, i18n.RequestedBy, text, approve.Printable(program))
+	return i18n.T(lang, i18n.RequestedBy, text, approve.Printable(approve.Caller().Requester()))
 }
 
 // note is the text of a notification in the system language.

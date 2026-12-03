@@ -147,10 +147,7 @@ func RecordAction(file, result, subject, fingerprint string, caller Description)
 }
 
 func actionLine(result, subject, fingerprint string, caller Description) LogLine {
-	program := printable(caller.Program)
-	if caller.App != "" && caller.App != caller.Program {
-		program += ", " + printable(caller.App)
-	}
+	program := printable(caller.Requester())
 	return LogLine{
 		Time: time.Now().Format(time.RFC3339), Result: result, Key: printable(subject), KeyFP: fingerprint,
 		Program: program, App: printable(caller.App), Chain: printable(caller.String()),
