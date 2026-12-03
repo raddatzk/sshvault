@@ -529,7 +529,8 @@ struct ApprovalsView: View {
                         Text("Approve a tool from the Activity or from a key's “Used by” list.")
                     }
                 } else {
-                    List {
+                    // A grouped Form like Settings: a List cuts its section footer to one line.
+                    Form {
                         Section {
                             ForEach(s.rules) { rule in
                                 ApprovalRow(rule: rule, standard: s) { editing = rule.criteria }
@@ -543,8 +544,10 @@ struct ApprovalsView: View {
                         } footer: {
                             Text("A rule applies when its key, host, app and program all match; if several match, the shorter duration applies. Until the screen locks is meant for keys that can only read, such as a deploy key for fetching in the background.")
                                 .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
+                    .formStyle(.grouped)
                 }
             } else {
                 ProgressView()
