@@ -356,6 +356,24 @@ func cmdAgent(args []string) error {
 		KnownHosts: []string{filepath.Join(userHome, ".ssh", "known_hosts"), "/etc/ssh/ssh_known_hosts"},
 		Log:        log,
 		Lang:       lang,
+		// until-lock rules count only with a confirmation the unlocked vault accepts, and key
+		// rules only for the name in the verified manifest (DESIGN.md, "Approval rules").
+		ConfigMAC: keys.ConfigMAC,
+		VerifiedName: func(fp string) (string, bool) {
+			if !keys.Unlocked() {
+				return "", false // List would be the unauthenticated one
+			}
+			entries, err := keys.List()
+			if err != nil {
+				return "", false
+			}
+			for _, e := range entries {
+				if ssh.FingerprintSHA256(e.PublicKey) == fp {
+					return e.Comment, true
+				}
+			}
+			return "", false
+		},
 	}
 	hub := &control.Hub{}
 	backend := &agentBackend{

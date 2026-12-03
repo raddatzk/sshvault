@@ -133,7 +133,7 @@ Decided 2 Dec 2026: every approval and unlock accepts **Touch ID or the Mac pass
 - Socket at `~/Library/Application Support/sshvault/agent.sock`, folder `0700`, socket `0600`. Unix socket paths are limited to 103 bytes on macOS; the agent checks this up front. An orphaned socket is replaced, a running agent is not.
 - In `~/.ssh/config`: `Host *` → `IdentityAgent` pointing to this socket (or per host through the generated `~/.ssh/sshvault/config`). `SSH_AUTH_SOCK` is not touched.
 - sshvault never touches `SSH_AUTH_SOCK`, so tools that rely on it (e.g. commit signing through the macOS agent) keep working. Some programs set `SSH_AUTH_SOCK` themselves, so a signing setup should not depend on its value.
-- Approval duration in `~/Library/Application Support/sshvault/config`, deliberately local and not in iCloud. Default is 1 minute, upper limit 15 minutes. Rules per host (name pattern from known_hosts or `SHA256:` fingerprint) and per key; if both match, the shorter value applies. `notify yes|no` toggles the notification after each signature, `notify-unlock yes|no` (default yes) the one when the agent unlocks the vault and when a lock closes it again. The latter only covers the agent's own unlocks; a process unwrapping the vault key on its own is not seen. An error in the file prevents startup.
+- Approval duration in `~/Library/Application Support/sshvault/config`, deliberately local and not in iCloud. Default is 1 minute, upper limit 15 minutes. Rules per host (name pattern from known_hosts or `SHA256:` fingerprint), key, app and program, with `until-lock` for confirmed rules (see "Approval rules for background tools"). `notify yes|no` toggles the notification after each signature, globally or per rule, `notify-unlock yes|no` (default yes) the one when the agent unlocks the vault and when a lock closes it again. The latter only covers the agent's own unlocks; a process unwrapping the vault key on its own is not seen. An error in the file prevents startup.
 - Locking: `sshvault-se watch` reports screen lock, screen saver, sleep, sleeping displays and user switching. The agent then discards all approvals and the vault key. If the watcher is not running, safe mode applies until it is restarted (every 5 s): no approvals in the cache, and the vault key is discarded after every signature. Forged lock notifications from a local process can only cause additional locking.
 
 ## M6: App, Developer ID and cask (planned)
@@ -267,7 +267,7 @@ Until 2 Dec 2026 a key had one alias, which silently applied to its first concre
 
 Limits: the alias only selects; enforcement comes from `hosts` and the dialog. Clients that do not read `~/.ssh/config` (some IDE-internal SSH clients) only get the agent's offering by host. Considered and dropped: reading the alias from the ssh process's command line (works, but heuristic; the generated config does the same with OpenSSH's own means).
 
-## Approval rules for background tools (proposed, 3 Dec 2026)
+## Approval rules for background tools (3 Dec 2026)
 
 **Problem.**
 
@@ -315,21 +315,26 @@ host *.prod.example.com
   - Anything elsewhere matches only by its full path.
   - So a `Claude.app` in `~/Downloads` does not match `app Claude`.
 - **Settings in a rule.** `approve-for` (0 up to 15 minutes, or `until-lock`) and `notify yes|no`. Until now `notify` was global only.
-- **Several matching rules.** Within one kind the first matching rule applies, as before. Across kinds, the stricter value of each setting wins: the shorter `approve-for` (`until-lock` is the longest), and `notify yes` over `no`.
+- **Several matching rules.** Within one kind, the first matching rule that sets a value applies, per setting (a rule with only `notify` does not stop the next rule's `approve-for`). Across kinds, the stricter value of each setting wins: the shorter `approve-for` (`until-lock` is the longest), and `notify yes` over `no`.
   - A long rule therefore only takes effect where no shorter rule matches as well. In the example above, `veyq-ro` fetched by git under Claude gets only 2 minutes, because the `app` and `program` rules match as well. For the recipe, the key rule stands alone.
   - The defaults at the top apply only to settings no matching rule sets.
+  - `until-lock` only in rules, not as the default.
+- **Syntax.** Patterns are globs. App names may contain spaces: `app "IntelliJ IDEA"` in the file, and in JSON, patterns of other kinds may not. A rule needs `approve-for` or `notify`.
 - **What stays unchanged.** The cache key stays SSH key + host key + user + program + app. Screen lock, sleep and user switching drop every approval, `until-lock` included, and safe mode still disables caching.
+- **Key rules use the verified name.** Before the first unlock the key's name comes from the unauthenticated list in iCloud. The approver reads the rules after the dialog and takes the name from the verified manifest (`VerifiedName`). Otherwise a name swapped in iCloud could give the personal key the rule of the deploy key, and the cache would keep that approval under the key's fingerprint.
 - **Result for the recipe.** One dialog per app after each unlock of the Mac: the first background fetch. After that, the fetches run quietly until the screen locks.
 
 **Long rules need Touch ID.**
 
 - **The danger.** The config file is local and writable by every process of the user. If a rule in it could grant `until-lock`, such a process could write `app * approve-for until-lock` and restart the agent.
 - **Confirmation.** So `until-lock` only takes effect once confirmed, and confirming needs the unlocked vault:
-  - `sshvault config` (and Settings in the app) shows a dialog for each new or changed `until-lock` rule: `allow approvals until the screen locks for the key “veyq-ro”`.
-  - It then writes `config.mac`: an HMAC over the confirmed rules, with a key derived from the vault key by HKDF from `golang.org/x/crypto`.
-  - The change goes to `sign.log`, and a notification for it stays.
+  - `sshvault config --set-json` (Settings in the app) unlocks the vault when it saves new `until-lock` rules. One dialog names them all: `allow approvals until the screen locks for key veyq-ro`. If the dialog is cancelled, nothing is written.
+  - `sshvault config --confirm` confirms all `until-lock` rules again, after editing the file by hand or a rotation. It writes only `config.mac` and leaves the file and its comments alone. The app shows "Confirm…" next to a rule without a confirmation.
+  - `config.mac` next to the config holds one HMAC-SHA256 per rule, keyed by its canonical text (`{"until_lock": {"key veyq-ro": "<base64>"}}`). The MAC covers `sshvault/v1/until-lock`, a NUL and the rule text. Its key comes from the vault key by HKDF (`crypto/hkdf`, salt = vault ID, info `sshvault/v1/config-mac`), next to the other derived keys.
+  - Confirmations of rules that are gone are dropped when saving. `--json` reports `confirmed` per `until-lock` rule, which only says that an entry exists: whether it is valid only the vault key can tell.
+  - The change goes to `sign.log` (`until-lock-allowed`, with the rules), and a notification for it stays.
 - **Unconfirmed rules.** A hand-edited `until-lock` rule without a valid MAC counts as 15 minutes, and the agent logs a warning.
-- **When the agent checks the MAC.** The agent checks the MAC after it has unlocked, because it only has the vault key then. Before an unlock there are no cached approvals anyway, since a lock drops both the vault key and the cache.
+- **When the agent checks the MAC.** The agent checks the MAC after the dialog, when the vault is unlocked, because it only has the vault key then (`Keys.ConfigMAC`). Before an unlock there are no cached approvals anyway, since a lock drops both the vault key and the cache.
 - **Why not every rule.** Rules up to 15 minutes need no confirmation: the cap already bounds what a forged rule can do.
 - **Rotation.** After a vault key rotation, the confirmations become invalid and need confirming again.
 
@@ -375,7 +380,7 @@ The largest residual risk is a malicious process running as your own user. With 
 | Repudiation | Unclear when which key signed for whom | Notification per signature, local log with time, program, target host | Whoever is root can modify the log |
 | Information Disclosure | iCloud data or a backup falls into the wrong hands | Only ciphertext in iCloud; vault key only via Secure Enclave or recovery key | A weak recovery passphrase would be attackable, hence Argon2id and a long passphrase |
 | Information Disclosure | The agent's memory is read | Hardened Runtime without `get-task-allow`, plaintext only briefly in memory, discard vault key on lock | Go does not guarantee secure erasure (garbage collector, copies); no protection against root |
-| Information Disclosure | A process of the user reuses an `until-lock` approval, or writes such a rule into the config (proposed) | `until-lock` only after a Touch ID confirmation (HMAC with a key from the vault key), approvals dropped on lock, cache per key, host, program and app | Everything the key of a confirmed rule can do, until the screen locks; small for a read-only deploy key, large for a key that can write |
+| Information Disclosure | A process of the user reuses an `until-lock` approval, or writes such a rule into the config | `until-lock` only after a Touch ID confirmation (HMAC with a key from the vault key), approvals dropped on lock, cache per key, host, program and app | Everything the key of a confirmed rule can do, until the screen locks; small for a read-only deploy key, large for a key that can write |
 | Denial of Service | iCloud does not sync, Mac gone, Secure Enclave replaced | Local copy of the vault files, pairing, recovery key, a separate emergency access for critical servers | Without a device and without the recovery passphrase the vault is lost |
 | Elevation of Privilege | A server abuses a forwarded agent connection | No forwarding in version 1, reject forwarded requests via session-bind | Clients that do not send session-bind cannot be detected this way |
 | Elevation of Privilege | Manipulated update or dependency | Few dependencies, `go.sum` pinned, build from tag, signature and notarization | Compromised Go toolchain or x/crypto |
@@ -470,7 +475,7 @@ Deliberately not adopted: confirmations only on the terminal instead of also via
 - [ ] Is it true that a synced keychain item does not allow an access rule with biometry? Only relevant if variant A becomes interesting after all.
 - [x] Does `x/crypto/ssh/agent` support the extension `session-bind@openssh.com`, or does the agent have to parse it itself? – **Parse it itself** (M1): x/crypto passes extensions raw to `ExtendedAgent.Extension`. OpenSSH 10.5 does send `session-bind@openssh.com` (179 bytes for github.com), per connection before the first signature. The state therefore belongs in the per-connection session.
 - [x] Cache duration: 0, 1 or 5 minutes as default, and configurable per key? – **1 minute**, configurable globally, per host and per key (M3, see "Socket & configuration").
-- [ ] Approval rules (proposed): match apps by path and name only, or also by code signature (team ID, Security.framework)? Should `config.mac` stay local, or should confirmed rules sync with the vault?
+- [ ] Approval rules: match apps by path and name only, or also by code signature (team ID, Security.framework)? Should `config.mac` stay local, or should confirmed rules sync with the vault? (Local for now.)
 - [ ] Is RSA really needed, or are ed25519 and ECDSA enough?
 - [ ] Which hosts from the ssh/config should go through sshvault, and which need their own emergency access?
 - [x] Where is the recovery passphrase kept: paper in a safe, Apple Passwords, both? – sshvault generates it (150 bit) and shows it once; where to store it is your choice, see "Recovery passphrase" for advice (M4).

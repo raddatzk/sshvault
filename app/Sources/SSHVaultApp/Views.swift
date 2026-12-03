@@ -317,10 +317,26 @@ private let durations: [(Int, LocalizedStringKey)] = [(0, "Ask every time"), (30
 private struct DurationPicker: View {
     let title: LocalizedStringKey
     @Binding var seconds: Int
+    /// In a rule: also "Until the screen locks" and "Default duration" (the rule sets none).
+    var inRule = false
     var body: some View {
         Picker(title, selection: $seconds) {
+            if inRule { Text("Default duration").tag(Settings.Rule.unsetTag) }
             ForEach(durations, id: \.0) { Text($0.1).tag($0.0) }
-            if !durations.contains(where: { $0.0 == seconds }) { Text("\(seconds) seconds").tag(seconds) }
+            if inRule { Text("Until the screen locks").tag(Settings.Rule.untilLockTag) }
+            if seconds >= 0 && !durations.contains(where: { $0.0 == seconds }) { Text("\(seconds) seconds").tag(seconds) }
+        }
+    }
+}
+
+/// Whether a rule notifies: nil leaves it to the setting above.
+private struct NotifyPicker: View {
+    @Binding var notify: Bool?
+    var body: some View {
+        Picker("Notification", selection: $notify) {
+            Text("Default notification").tag(Bool?.none)
+            Text("Notify").tag(Bool?.some(true))
+            Text("Don't notify").tag(Bool?.some(false))
         }
     }
 }
@@ -346,12 +362,20 @@ struct SettingsView: View {
         if let s = await model.loadSettings() { saved = s; edited = s }
     }
 
+    /// Names from the activity for the menus: only bare names (apps in Applications, programs in
+    /// system folders); others show as a path and need the full path in a rule.
+    static func names(_ all: [String]) -> [String] {
+        Array(Set(all.filter { !$0.isEmpty && !$0.hasPrefix("/") && !$0.hasPrefix("~") && $0 != "unknown program" })).sorted()
+    }
+
     @ViewBuilder
     private func form(_ s: Binding<Settings>) -> some View {
         Form {
             Section {
                 DurationPicker(title: "Remember an approval for", seconds: s.approveFor)
                 Text("Applies per program, host and key. A screen lock or sleep drops all approvals.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("A rule can remember an approval until the screen locks. Saving such a rule asks for Touch ID. Meant for keys that can only read, such as a deploy key for fetching in the background.")
                     .font(.caption).foregroundStyle(.secondary)
             } header: { Text("Approvals") }
             Section {
@@ -374,7 +398,15 @@ struct SettingsView: View {
                          footer: "For matching hosts, from known_hosts. The first matching rule applies.")
             RulesSection(title: "Key rules", placeholder: "prod staging-*", rules: s.keys,
                          suggestions: model.keys.map(\.name).sorted(), menuHelp: "Add a key",
-                         footer: "For keys by name. If a host and a key rule match, the shorter duration applies. Patterns like staging-* work too.")
+                         footer: "For keys by name. Patterns like staging-* work too. If rules of several kinds match, the shorter duration applies, and notifying wins over not notifying.")
+            RulesSection(title: "App rules", placeholder: "Claude, IntelliJ IDEA", rules: s.apps,
+                         suggestions: Self.names(model.log.compactMap(\.line.app)), menuHelp: "Add an app from the activity",
+                         footer: "For the app a request comes from: by name for apps in Applications, otherwise by full path. Separate several with commas.",
+                         separators: [","])
+            RulesSection(title: "Program rules", placeholder: "git, scp", rules: s.programs,
+                         suggestions: Self.names(model.log.map(\.line.program)), menuHelp: "Add a program from the activity",
+                         footer: "For the program that started ssh, such as git: by name for programs in system and Homebrew folders, otherwise by full path.",
+                         separators: [","])
             AgentSection()
         }
         .formStyle(.grouped)
@@ -386,8 +418,10 @@ struct SettingsView: View {
                 Button("Save") {
                     guard var e = edited else { return }
                     // An empty rule (added but not filled in) is left out instead of failing.
-                    e.hosts.removeAll { $0.patterns.isEmpty }
-                    e.keys.removeAll { $0.patterns.isEmpty }
+                    e.hosts.removeAll(where: \.isEmpty)
+                    e.keys.removeAll(where: \.isEmpty)
+                    e.apps.removeAll(where: \.isEmpty)
+                    e.programs.removeAll(where: \.isEmpty)
                     Task { if await model.saveSettings(e) { await load() } }
                 }
                 .keyboardShortcut("s")
@@ -404,11 +438,13 @@ private struct RulesSection: View {
     let suggestions: [String]
     let menuHelp: LocalizedStringKey
     let footer: LocalizedStringKey
+    /// Between patterns; apps and programs only split at commas (names with spaces).
+    var separators: Set<Character> = [" ", ","]
 
     var body: some View {
         Section {
             ForEach($rules) { $rule in
-                RuleRow(rule: $rule, placeholder: placeholder, suggestions: suggestions, menuHelp: menuHelp) {
+                RuleRow(rule: $rule, placeholder: placeholder, suggestions: suggestions, menuHelp: menuHelp, separators: separators) {
                     rules.removeAll { $0.id == rule.id }
                 }
             }
@@ -428,15 +464,23 @@ private struct RuleRow: View {
     let placeholder: String
     let suggestions: [String]
     let menuHelp: LocalizedStringKey
+    let separators: Set<Character>
     let remove: () -> Void
+    @Environment(AppModel.self) private var model
     @State private var text = ""
+
+    private func split(_ s: String) -> [String] {
+        s.split(whereSeparator: { separators.contains($0) }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    private var joiner: String { separators.contains(" ") ? " " : ", " }
 
     var body: some View {
         HStack {
             TextField("Patterns", text: $text, prompt: Text(placeholder))
                 .labelsHidden()
                 .onChange(of: text) { _, new in
-                    rule.patterns = new.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
+                    rule.patterns = split(new)
                 }
             if !suggestions.isEmpty {
                 Menu {
@@ -457,18 +501,23 @@ private struct RuleRow: View {
                 .fixedSize()
                 .help(menuHelp)
             }
-            DurationPicker(title: "", seconds: $rule.approveFor).labelsHidden().frame(width: 150)
+            if rule.needsConfirmation {
+                Button("Confirm…") { Task { _ = await model.confirmUntilLock() } }
+                    .help("Not confirmed with Touch ID yet: counts as 15 minutes until then.")
+            }
+            DurationPicker(title: "", seconds: $rule.duration, inRule: true).labelsHidden().frame(width: 170)
+            NotifyPicker(notify: $rule.notify).labelsHidden().frame(width: 150)
             Button(role: .destructive, action: remove) {
                 Image(systemName: "minus.circle")
             }
             .buttonStyle(.borderless)
             .help("Remove rule")
         }
-        .onAppear { text = rule.patterns.joined(separator: " ") }
+        .onAppear { text = rule.patterns.joined(separator: joiner) }
         .onChange(of: rule.patterns) { _, new in
             // Revert or the menu changed the patterns: show them, unless the text already says so.
-            if text.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init) != new {
-                text = new.joined(separator: " ")
+            if split(text) != new {
+                text = new.joined(separator: joiner)
             }
         }
     }
@@ -659,6 +708,7 @@ func resultTitle(_ result: String) -> String {
     case "device-removed": return String(localized: "Mac removed")
     case "reset": return String(localized: "reset")
     case "log-cleared": return String(localized: "log cleared")
+    case "until-lock-allowed": return String(localized: "until-lock allowed")
     default: return result
     }
 }
@@ -674,6 +724,7 @@ func resultSymbol(_ result: String) -> String {
     case "signed": return "checkmark.circle"
     case "denied": return "xmark.circle"
     case "log-cleared": return "trash"
+    case "until-lock-allowed": return "lock.open"
     default: return "square.and.arrow.up"
     }
 }

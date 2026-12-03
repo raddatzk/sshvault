@@ -76,14 +76,39 @@ struct Settings: Codable, Equatable {
     struct Rule: Codable, Equatable, Identifiable {
         var id = UUID()
         var patterns: [String]
-        var approveFor: Int
-        enum CodingKeys: String, CodingKey { case patterns, approveFor }
+        /// nil: the rule does not set a duration (only notify).
+        var approveFor: Int?
+        /// Instead of approveFor: until the screen locks, once confirmed with Touch ID.
+        var untilLock: Bool?
+        /// nil: the rule does not change whether a signature notifies.
+        var notify: Bool?
+        /// Output only: config.mac has a confirmation for this until-lock rule.
+        var confirmed: Bool?
+        enum CodingKeys: String, CodingKey { case patterns, approveFor, untilLock, notify, confirmed }
+
+        static let untilLockTag = -1
+        static let unsetTag = -2
+
+        /// For the duration picker: seconds, untilLockTag or unsetTag.
+        var duration: Int {
+            get { untilLock == true ? Self.untilLockTag : approveFor ?? Self.unsetTag }
+            set {
+                untilLock = newValue == Self.untilLockTag ? true : nil
+                approveFor = newValue >= 0 ? newValue : nil
+            }
+        }
+
+        /// Sets nothing, so the CLI would refuse it.
+        var isEmpty: Bool { patterns.isEmpty || (approveFor == nil && untilLock != true && notify == nil) }
+        var needsConfirmation: Bool { untilLock == true && confirmed == false }
     }
     var approveFor: Int
     var notify: Bool
     var notifyUnlock: Bool
     var hosts: [Rule]
     var keys: [Rule]
+    var apps: [Rule]
+    var programs: [Rule]
 }
 
 struct LogLine: Codable, Hashable {
@@ -285,6 +310,11 @@ final class AppModel {
         enc.keyEncodingStrategy = .convertToSnakeCase
         guard let data = try? enc.encode(settings) else { return false }
         return await change(String(localized: "Saving settings…"), ["config", "--set-json"], stdin: data) != nil
+    }
+
+    /// Confirms all until-lock rules with Touch ID (after editing the file by hand or a rotation).
+    func confirmUntilLock() async -> Bool {
+        await change(String(localized: "Confirming rules…"), ["config", "--confirm"]) != nil
     }
 
     // MARK: - Agent and app at login (SMAppService)

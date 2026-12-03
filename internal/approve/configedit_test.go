@@ -27,8 +27,9 @@ func TestConfigJSONRoundTrip(t *testing.T) {
 	j := c.JSON()
 	want := ConfigJSON{
 		ApproveFor: 120, Notify: false, NotifyUnlock: true,
-		Hosts: []RuleJSON{{Patterns: []string{"github.com", "*.github.com"}, ApproveFor: 300}},
-		Keys:  []RuleJSON{{Patterns: []string{"prod", "staging-*"}, ApproveFor: 0}},
+		Hosts: []RuleJSON{{Patterns: []string{"github.com", "*.github.com"}, ApproveFor: ip(300)}},
+		Keys:  []RuleJSON{{Patterns: []string{"prod", "staging-*"}, ApproveFor: ip(0)}},
+		Apps:  []RuleJSON{}, Programs: []RuleJSON{},
 	}
 	if !reflect.DeepEqual(j, want) {
 		t.Fatalf("JSON:\n%+v\nwant\n%+v", j, want)
@@ -73,12 +74,12 @@ func TestConfigFromJSONValidates(t *testing.T) {
 	for name, mod := range map[string]func(*ConfigJSON){
 		"too long":             func(j *ConfigJSON) { j.ApproveFor = 16 * 60 },
 		"negative":             func(j *ConfigJSON) { j.ApproveFor = -1 },
-		"rule too long":        func(j *ConfigJSON) { j.Hosts = []RuleJSON{{Patterns: []string{"a"}, ApproveFor: 3600}} },
-		"rule without pattern": func(j *ConfigJSON) { j.Keys = []RuleJSON{{ApproveFor: 0}} },
-		"pattern with space":   func(j *ConfigJSON) { j.Hosts = []RuleJSON{{Patterns: []string{"a b"}, ApproveFor: 0}} },
-		"pattern with hash":    func(j *ConfigJSON) { j.Keys = []RuleJSON{{Patterns: []string{"a#b"}, ApproveFor: 0}} },
-		"empty pattern":        func(j *ConfigJSON) { j.Keys = []RuleJSON{{Patterns: []string{""}, ApproveFor: 0}} },
-		"bad glob":             func(j *ConfigJSON) { j.Keys = []RuleJSON{{Patterns: []string{"[a"}, ApproveFor: 0}} },
+		"rule too long":        func(j *ConfigJSON) { j.Hosts = []RuleJSON{{Patterns: []string{"a"}, ApproveFor: ip(3600)}} },
+		"rule without pattern": func(j *ConfigJSON) { j.Keys = []RuleJSON{{ApproveFor: ip(0)}} },
+		"pattern with space":   func(j *ConfigJSON) { j.Hosts = []RuleJSON{{Patterns: []string{"a b"}, ApproveFor: ip(0)}} },
+		"pattern with hash":    func(j *ConfigJSON) { j.Keys = []RuleJSON{{Patterns: []string{"a#b"}, ApproveFor: ip(0)}} },
+		"empty pattern":        func(j *ConfigJSON) { j.Keys = []RuleJSON{{Patterns: []string{""}, ApproveFor: ip(0)}} },
+		"bad glob":             func(j *ConfigJSON) { j.Keys = []RuleJSON{{Patterns: []string{"[a"}, ApproveFor: ip(0)}} },
 	} {
 		j := ok
 		mod(&j)
@@ -90,3 +91,5 @@ func TestConfigFromJSONValidates(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func ip(n int) *int { return &n }

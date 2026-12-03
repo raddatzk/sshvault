@@ -21,13 +21,16 @@ import (
 //   mac    – HMAC-SHA256 over the manifest
 //   key-id – public fingerprint of the vault key; the device remembers it locally and
 //            thereby detects a substituted vault
+//   config – HMAC-SHA256 over local settings that need the vault key to change
+//            (confirmed until-lock rules in config.mac)
 
 const vaultKeySize = 32
 
 type derivedKeys struct {
-	entry []byte
-	mac   []byte
-	keyID string
+	entry  []byte
+	mac    []byte
+	config []byte
+	keyID  string
 }
 
 func deriveKeys(vaultKey []byte, vaultID string) (derivedKeys, error) {
@@ -37,6 +40,9 @@ func deriveKeys(vaultKey []byte, vaultID string) (derivedKeys, error) {
 		return d, err
 	}
 	if d.mac, err = hkdf.Key(sha256.New, vaultKey, []byte(vaultID), "sshvault/v1/manifest-mac", 32); err != nil {
+		return d, err
+	}
+	if d.config, err = hkdf.Key(sha256.New, vaultKey, []byte(vaultID), "sshvault/v1/config-mac", 32); err != nil {
 		return d, err
 	}
 	id, err := hkdf.Key(sha256.New, vaultKey, []byte(vaultID), "sshvault/v1/key-id", 16)
@@ -50,6 +56,16 @@ func deriveKeys(vaultKey []byte, vaultID string) (derivedKeys, error) {
 func (d *derivedKeys) clear() {
 	clear(d.entry)
 	clear(d.mac)
+	clear(d.config)
+}
+
+// ConfigMAC authenticates local settings that only someone who can unlock the vault may change
+// (DESIGN.md, "Approval rules": until-lock rules). Local, not synced; a rotated vault key
+// invalidates it.
+func (u *Unlocked) ConfigMAC(data []byte) []byte {
+	h := hmac.New(sha256.New, u.keys.config)
+	h.Write(data)
+	return h.Sum(nil)
 }
 
 func randomBytes(n int) []byte {

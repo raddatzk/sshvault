@@ -55,6 +55,8 @@ const (
 	NoteReset      = "note-reset"
 	NoteLogClear   = "note-log-cleared"
 	NoteTest       = "note-test"
+	AllowUntilLock = "allow-until-lock" // dialog: list of rules
+	NoteUntilLock  = "note-until-lock"  // notification: list of rules
 )
 
 var catalog = map[string]map[string]string{
@@ -96,6 +98,8 @@ var catalog = map[string]map[string]string{
 		NoteDeviceRm:   "Mac %s removed from the vault",
 		NoteReset:      "sshvault was reset on this Mac",
 		NoteLogClear:   "Activity log cleared",
+		AllowUntilLock: "allow approvals until the screen locks for %s",
+		NoteUntilLock:  "Approvals until the screen locks allowed for %s",
 		NoteTest:       "Notifications work. This one disappears again in a few seconds.",
 	},
 	"de": {
@@ -136,6 +140,8 @@ var catalog = map[string]map[string]string{
 		NoteDeviceRm:   "Mac %s aus dem Tresor entfernt",
 		NoteReset:      "sshvault wurde auf diesem Mac zurückgesetzt",
 		NoteLogClear:   "Aktivitätsprotokoll gelöscht",
+		AllowUntilLock: "Freigaben bis zur Bildschirmsperre erlauben für %s",
+		NoteUntilLock:  "Freigaben bis zur Bildschirmsperre erlaubt für %s",
 		NoteTest:       "Mitteilungen funktionieren. Diese verschwindet in ein paar Sekunden wieder.",
 	},
 }

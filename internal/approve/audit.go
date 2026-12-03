@@ -70,7 +70,7 @@ func (au *Audit) Record(ev agent.Event) {
 		au.Publish(line)
 	}
 
-	if ev.Err == nil && au.Notify != nil && au.Approver.CurrentConfig().Notify {
+	if ev.Err == nil && au.Notify != nil && au.Approver.decide(d, ev.Request).Notify {
 		lang := au.Approver.Lang
 		target := line.Host
 		if target == "" {
