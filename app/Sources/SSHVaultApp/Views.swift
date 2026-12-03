@@ -543,6 +543,7 @@ struct ApprovalsView: View {
                         } footer: {
                             Text("A rule applies when its key, host, app and program all match; if several match, the shorter duration applies. Until the screen locks is meant for keys that can only read, such as a deploy key for fetching in the background.")
                                 .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true) // wrap instead of “…”
                         }
                     }
                 }
