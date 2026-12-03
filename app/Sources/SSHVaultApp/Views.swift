@@ -377,17 +377,25 @@ struct ActivityView: View {
 
 // MARK: - Settings
 
-private let durations: [(Int, LocalizedStringKey)] = [(0, "Ask every time"), (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"),
+private let durations: [(Int, LocalizedStringResource)] = [(0, "Ask every time"), (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"),
                                                      (300, "5 minutes"), (600, "10 minutes"), (900, "15 minutes")]
 
 private struct DurationPicker: View {
     let title: LocalizedStringKey
     @Binding var seconds: Int
-    /// In a rule: also "Until the screen locks" and "Default duration" (the rule sets none).
+    /// In a rule: also "Until the screen locks" and "Default" (the rule sets none).
     var inRule = false
+    /// The setting a rule without a duration falls back to, shown with "Default".
+    var standard: Int?
     var body: some View {
         Picker(title, selection: $seconds) {
-            if inRule { Text("Default duration").tag(Settings.Rule.unsetTag) }
+            if inRule {
+                if let standard {
+                    Text("Default (\(durationText(standard)))").tag(Settings.Rule.unsetTag)
+                } else {
+                    Text("Default duration").tag(Settings.Rule.unsetTag)
+                }
+            }
             ForEach(durations, id: \.0) { Text($0.1).tag($0.0) }
             if inRule { Text("Until the screen locks").tag(Settings.Rule.untilLockTag) }
             if seconds >= 0 && !durations.contains(where: { $0.0 == seconds }) { Text("\(seconds) seconds").tag(seconds) }
@@ -395,12 +403,23 @@ private struct DurationPicker: View {
     }
 }
 
-/// Whether a rule notifies: nil leaves it to the setting above.
+private func durationText(_ seconds: Int) -> String {
+    if let d = durations.first(where: { $0.0 == seconds }) { return String(localized: d.1) }
+    return String(localized: "\(seconds) seconds")
+}
+
+/// Whether a rule notifies: nil leaves it to the setting "After every signature".
 private struct NotifyPicker: View {
     @Binding var notify: Bool?
+    /// That setting, shown with "Default".
+    var standard: Bool?
     var body: some View {
         Picker("Notification", selection: $notify) {
-            Text("Default notification").tag(Bool?.none)
+            if let standard {
+                Text("Default (\(standard ? String(localized: "Notify") : String(localized: "Don't notify")))").tag(Bool?.none)
+            } else {
+                Text("Default notification").tag(Bool?.none)
+            }
             Text("Notify").tag(Bool?.some(true))
             Text("Don't notify").tag(Bool?.some(false))
         }
@@ -451,7 +470,7 @@ struct SettingsView: View {
                 Text("These notices disappear from Notification Center after a few seconds; exports, pairings and other changes to the vault stay. The first notification asks macOS for permission.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            ApprovalsSection(rules: s.rules)
+            ApprovalsSection(rules: s.wrappedValue.rules)
             AgentSection()
         }
         .formStyle(.grouped)
@@ -471,49 +490,110 @@ struct SettingsView: View {
     }
 }
 
-/// The approved tools. Rules are made from the activity (Activity or a key's “Used by”), not
-/// typed in: names and paths come from what really asked.
+/// Settings → Approvals: where the approved tools are (they have their own page).
 private struct ApprovalsSection: View {
-    @Binding var rules: [Settings.Rule]
+    let rules: [Settings.Rule]
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         Section {
-            if rules.isEmpty {
-                Text("No approved tools yet.").foregroundStyle(.secondary)
-            }
-            ForEach($rules) { $rule in
-                ApprovalRow(rule: $rule) { rules.removeAll { $0.id == rule.id } }
+            LabeledContent("Approved tools") {
+                HStack {
+                    Text(verbatim: "\(rules.count)")
+                    Button("Show") { model.area = .approvals }
+                }
             }
         } header: {
             Text("Approved tools")
         } footer: {
-            Text("Approve a tool from the Activity or from a key's “Used by” list. A rule applies when its key, host, app and program all match; if several match, the shorter duration applies. Until the screen locks is meant for keys that can only read, such as a deploy key for fetching in the background.")
+            Text("Approve a tool from the Activity or from a key's “Used by” list.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
 }
 
+/// All approved tools (rules from config): what each one allows, changed and removed through
+/// the same sheet that approves a tool from the activity. Changes are saved right away.
+struct ApprovalsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var settings: Settings?
+    @State private var editing: Criteria?
+
+    var body: some View {
+        Group {
+            if let s = settings {
+                if s.rules.isEmpty {
+                    ContentUnavailableView {
+                        Label("No approved tools yet.", systemImage: "checkmark.shield")
+                    } description: {
+                        Text("Approve a tool from the Activity or from a key's “Used by” list.")
+                    }
+                } else {
+                    List {
+                        Section {
+                            ForEach(s.rules) { rule in
+                                ApprovalRow(rule: rule, standard: s) { editing = rule.criteria }
+                                    .contextMenu {
+                                        Button("Edit…") { editing = rule.criteria }
+                                        Button("Remove Approval", role: .destructive) {
+                                            Task { if await model.removeApproval(rule.criteria) { await load() } }
+                                        }
+                                    }
+                            }
+                        } footer: {
+                            Text("A rule applies when its key, host, app and program all match; if several match, the shorter duration applies. Until the screen locks is meant for keys that can only read, such as a deploy key for fetching in the background.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } else {
+                ProgressView()
+            }
+        }
+        .task { await load() }
+        .sheet(item: $editing, onDismiss: { Task { await load() } }) { AllowSheet(criteria: $0) }
+        .navigationTitle("Approvals")
+    }
+
+    private func load() async {
+        settings = await model.loadSettings()
+    }
+}
+
 private struct ApprovalRow: View {
-    @Binding var rule: Settings.Rule
-    let remove: () -> Void
+    let rule: Settings.Rule
+    let standard: Settings
+    let edit: () -> Void
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        HStack {
+        HStack(spacing: 12) {
             CriteriaText(criteria: rule.criteria)
             Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(verbatim: duration)
+                Text(verbatim: notification).font(.caption).foregroundStyle(.secondary)
+            }
             if rule.needsConfirmation {
                 Button("Confirm…") { Task { _ = await model.confirmUntilLock() } }
                     .help("Not confirmed with Touch ID yet: counts as 15 minutes until then.")
             }
-            DurationPicker(title: "", seconds: $rule.duration, inRule: true).labelsHidden().frame(width: 170)
-            NotifyPicker(notify: $rule.notify).labelsHidden().frame(width: 150)
-            Button(role: .destructive, action: remove) {
-                Image(systemName: "minus.circle")
-            }
-            .buttonStyle(.borderless)
-            .help("Remove rule")
+            Button("Edit…", action: edit)
         }
+        .padding(.vertical, 2)
+    }
+
+    private var duration: String {
+        switch rule.duration {
+        case Settings.Rule.untilLockTag: return String(localized: "Until the screen locks")
+        case Settings.Rule.unsetTag: return String(localized: "Default (\(durationText(standard.approveFor)))")
+        case let s: return durationText(s)
+        }
+    }
+
+    private var notification: String {
+        let text = (rule.notify ?? standard.notify) ? String(localized: "Notify") : String(localized: "Don't notify")
+        return rule.notify == nil ? String(localized: "Default (\(text))") : text
     }
 }
 
@@ -552,6 +632,7 @@ struct AllowSheet: View {
     @State private var duration = 300
     @State private var notify: Bool?
     @State private var existing = false
+    @State private var settings: Settings?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -561,8 +642,9 @@ struct AllowSheet: View {
                 LabeledContent("Host", value: criteria.host ?? String(localized: "any host"))
                 LabeledContent("App", value: criteria.app.map(shortHome) ?? String(localized: "any app"))
                 LabeledContent("Program", value: criteria.program.map(shortHome) ?? String(localized: "any program"))
-                DurationPicker(title: "Remember an approval for", seconds: $duration, inRule: true)
-                NotifyPicker(notify: $notify)
+                DurationPicker(title: "Remember an approval for", seconds: $duration, inRule: true,
+                               standard: settings?.approveFor)
+                NotifyPicker(notify: $notify, standard: settings?.notify)
             }
             .formStyle(.grouped)
             Text("Everything this app starts counts as this app, including commands of an AI agent. Until the screen locks is meant for keys that can only read; saving it asks for Touch ID.")
@@ -585,7 +667,8 @@ struct AllowSheet: View {
         .padding(20)
         .frame(width: 480)
         .task {
-            if let rule = await model.loadSettings()?.rules.first(where: { $0.criteria == criteria }) {
+            settings = await model.loadSettings()
+            if let rule = settings?.rules.first(where: { $0.criteria == criteria }) {
                 existing = true
                 duration = rule.duration
                 notify = rule.notify

@@ -141,7 +141,6 @@
 "Reload" = "Neu laden";
 "Remember an approval for" = "Freigabe merken für";
 "Remove from Vault…" = "Aus dem Tresor entfernen …";
-"Remove rule" = "Regel entfernen";
 "Remove “%@” from the vault?" = "„%@“ aus dem Tresor entfernen?";
 "Remove “%@”?" = "„%@“ entfernen?";
 "Remove" = "Entfernen";
@@ -254,7 +253,8 @@
 "Confirming rules…" = "Bestätige die Regeln …";
 "Confirm…" = "Bestätigen …";
 "Default duration" = "Standarddauer";
-"Default notification" = "Mitteilung wie oben";
+"Default notification" = "Standardmitteilung";
+"Default (%@)" = "Standard (%@)";
 "Don't notify" = "Keine Mitteilung";
 "Not confirmed with Touch ID yet: counts as 15 minutes until then." = "Noch nicht mit Touch ID bestätigt: gilt bis dahin als 15 Minuten.";
 "Notification" = "Mitteilung";
@@ -266,7 +266,6 @@
 "Allow This Tool…" = "Dieses Werkzeug freigeben …";
 "Allow…" = "Freigeben …";
 "App" = "App";
-"Approve a tool from the Activity or from a key's “Used by” list. A rule applies when its key, host, app and program all match; if several match, the shorter duration applies. Until the screen locks is meant for keys that can only read, such as a deploy key for fetching in the background." = "Werkzeuge gibst du unter „Aktivität“ oder in der Liste „Benutzt von“ eines Schlüssels frei. Eine Regel gilt, wenn Schlüssel, Host, App und Programm alle passen; passen mehrere, gilt die kürzere Dauer. „Bis zur Bildschirmsperre“ ist für Schlüssel gedacht, die nur lesen dürfen, etwa einen Deploy Key zum Abholen im Hintergrund.";
 "Approved tools" = "Freigegebene Werkzeuge";
 "Approved…" = "Freigegeben …";
 "Everything this app starts counts as this app, including commands of an AI agent. Until the screen locks is meant for keys that can only read; saving it asks for Touch ID." = "Alles, was diese App startet, zählt als diese App, auch Befehle eines KI-Agenten. „Bis zur Bildschirmsperre“ ist für Schlüssel gedacht, die nur lesen dürfen; beim Sichern fragt sshvault nach Touch ID.";
@@ -277,3 +276,7 @@
 "any app" = "jede App";
 "any key" = "jeder Schlüssel";
 "any program" = "jedes Programm";
+"Approve a tool from the Activity or from a key's “Used by” list." = "Werkzeuge gibst du unter „Aktivität“ oder in der Liste „Benutzt von“ eines Schlüssels frei.";
+"A rule applies when its key, host, app and program all match; if several match, the shorter duration applies. Until the screen locks is meant for keys that can only read, such as a deploy key for fetching in the background." = "Eine Regel gilt, wenn Schlüssel, Host, App und Programm alle passen; passen mehrere, gilt die kürzere Dauer. „Bis zur Bildschirmsperre“ ist für Schlüssel gedacht, die nur lesen dürfen, etwa einen Deploy Key zum Abholen im Hintergrund.";
+"Edit…" = "Bearbeiten …";
+"Show" = "Anzeigen";
