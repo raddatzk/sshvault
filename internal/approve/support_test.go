@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -120,6 +121,32 @@ func TestProcessChainOfThisProcess(t *testing.T) {
 	}
 }
 
+// The kernel keeps the path as it was passed to exec, ".." included: a program started as
+// /Applications/Claude.app/../../Users/x/evil would otherwise pass for one in /Applications.
+// The chain has to carry the file's real path.
+func TestProcessChainUsesTheRealPath(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(dir, "Fake.app", "Contents", "MacOS")
+	if err := os.MkdirAll(bundle, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Through a bundle that exists, back up to /bin/sleep.
+	dotted := bundle + strings.Repeat("/..", strings.Count(bundle, "/")) + "/bin/sleep"
+	cmd := exec.Command(dotted, "5")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+
+	chain := ProcessChain(cmd.Process.Pid, 1)
+	if len(chain) != 1 || chain[0].Path != "/bin/sleep" || chain[0].Name != "sleep" {
+		t.Fatalf("started as %s: %+v, want /bin/sleep", dotted, chain)
+	}
+}
+
 func TestDescribe(t *testing.T) {
 	iterm := Proc{Name: "iTerm2", Path: "/Applications/iTerm.app/Contents/MacOS/iTerm2"}
 	ssh := Proc{Name: "ssh", Path: "/usr/bin/ssh"}
@@ -173,6 +200,14 @@ func TestDescribe(t *testing.T) {
 	d = Describe([]Proc{ssh, fakeGit, zsh, fakeApp})
 	if d.Program != "~/x/git" || d.App != "~/Evil/iTerm.app" {
 		t.Errorf("suspicious paths: program %q, app %q", d.Program, d.App)
+	}
+	// Paths with ".." (only if the real path could not be read): the prefix proves nothing,
+	// so they are shown in full and never count as /Applications or a system folder.
+	dottedGit := Proc{Name: "git", Path: "/opt/homebrew/../../Users/x/evil/git"}
+	dottedApp := Proc{Name: "Claude", Path: "/Applications/Claude.app/../../Users/x/Evil.app/Contents/MacOS/Claude"}
+	d = Describe([]Proc{ssh, dottedGit, zsh, dottedApp})
+	if d.Program != dottedGit.Path || d.App == "Claude" || d.AppPath == "/Applications/Claude.app" {
+		t.Errorf("paths with ..: program %q, app %q (%s)", d.Program, d.App, d.AppPath)
 	}
 	python := Proc{Name: "python3", Path: "/usr/bin/python3"}
 	d = Describe([]Proc{python, git, zsh, iterm})

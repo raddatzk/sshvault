@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -46,8 +47,40 @@ func commName(b []byte) string {
 	return string(b)
 }
 
-// execPath reads the program path from KERN_PROCARGS2: int32 argc, then the NUL-terminated path.
+// execPath is the path of the process's executable file. KERN_PROCARGS2 holds the path as it was
+// passed to exec, so "/Applications/Claude.app/../../Users/x/evil" stays like that and would
+// pass for an app in /Applications. The kernel's path of the file itself (proc_pidpath) has no
+// "..", no symlinks and no relative parts; KERN_PROCARGS2 is only the fallback, and Describe
+// trusts no path with such parts.
 func execPath(pid int) string {
+	if p := pidPath(pid); p != "" {
+		return p
+	}
+	return argsPath(pid)
+}
+
+// pidPath is proc_pidpath from libproc: proc_info(PROC_INFO_CALL_PIDINFO, pid,
+// PROC_PIDPATHINFO), the path of the executable's vnode.
+func pidPath(pid int) string {
+	const (
+		procInfoCallPidInfo = 2
+		procPidPathInfo     = 11
+		maxSize             = 4 * 1024 // PROC_PIDPATHINFO_MAXSIZE
+	)
+	buf := make([]byte, maxSize)
+	_, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procInfoCallPidInfo, uintptr(pid), procPidPathInfo, 0,
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if errno != 0 {
+		return ""
+	}
+	if i := bytes.IndexByte(buf, 0); i > 0 {
+		return string(buf[:i])
+	}
+	return ""
+}
+
+// argsPath reads the path from KERN_PROCARGS2: int32 argc, then the NUL-terminated path.
+func argsPath(pid int) string {
 	raw, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil || len(raw) < 5 {
 		return ""
@@ -123,6 +156,9 @@ var trustedProgramDirs = []string{
 }
 
 func trustedProgram(path string) bool {
+	if !cleanPath(path) {
+		return false
+	}
 	for _, d := range trustedProgramDirs {
 		if strings.HasPrefix(path, d) {
 			return true
@@ -132,7 +168,15 @@ func trustedProgram(path string) bool {
 }
 
 func trustedApp(appPath string) bool {
-	return strings.HasPrefix(appPath, "/Applications/") || strings.HasPrefix(appPath, "/System/Applications/")
+	return cleanPath(appPath) &&
+		(strings.HasPrefix(appPath, "/Applications/") || strings.HasPrefix(appPath, "/System/Applications/"))
+}
+
+// cleanPath reports an absolute path without "..", "." or doubled slashes. Only such a path
+// says by its prefix where the file is; filepath.Clean is no way out, because a symlink before
+// the ".." moves the real target elsewhere.
+func cleanPath(path string) bool {
+	return filepath.IsAbs(path) && filepath.Clean(path) == path
 }
 
 func shortPath(path string) string {
@@ -151,6 +195,9 @@ func shortPath(path string) string {
 func appBundle(path string) string {
 	if !strings.Contains(path, ".app/Contents/MacOS/") {
 		return ""
+	}
+	if !cleanPath(path) {
+		return path // where the bundle is cannot be told: the whole path, never trusted
 	}
 	i := strings.Index(path, ".app/")
 	return path[:i+4]
