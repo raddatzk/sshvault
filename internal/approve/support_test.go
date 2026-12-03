@@ -62,13 +62,13 @@ func TestConfigDefaultsAndErrors(t *testing.T) {
 		t.Fatalf("defaults: %+v %v", c, err)
 	}
 	for name, text := range map[string]string{
-		"too long":             "approve-for 1h",
-		"negative":             "approve-for -1m",
-		"unreadable":           "approve-for soon",
-		"unknown":              "approve-forever 1m",
-		"rule without value":   "host a.example\n",
-		"notify in block":      "host a\n approve-for 1m\n notify yes",
-		"host without pattern": "host\n approve-for 1m",
+		"too long":               "approve-for 1h",
+		"negative":               "approve-for -1m",
+		"unreadable":             "approve-for soon",
+		"unknown":                "approve-forever 1m",
+		"rule without value":     "host a.example\n",
+		"notify-unlock in block": "host a\n approve-for 1m\n notify-unlock yes",
+		"host without pattern":   "host\n approve-for 1m",
 	} {
 		if _, err := ParseConfig(strings.NewReader(text)); err == nil {
 			t.Errorf("%s: want an error", name)

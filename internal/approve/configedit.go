@@ -1,8 +1,13 @@
 package approve
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"path"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -10,33 +15,49 @@ import (
 // Editing the configuration from the app (M6.2): JSON in and out, written back in canonical form.
 // Durations are whole seconds.
 
+// RuleJSON is a rule: its criteria and what it sets.
 type RuleJSON struct {
-	Patterns   []string `json:"patterns"`
-	ApproveFor int      `json:"approve_for"`
+	Criteria
+	// ApproveFor in seconds; nil if the rule does not set it (only notify).
+	ApproveFor *int `json:"approve_for,omitempty"`
+	// UntilLock instead of ApproveFor: until the screen locks.
+	UntilLock bool  `json:"until_lock,omitempty"`
+	Notify    *bool `json:"notify,omitempty"`
+	// Confirmed (output only, for until-lock rules): config.mac has a confirmation for the
+	// rule. Not verified: that needs the vault key, which only the agent checks.
+	Confirmed *bool `json:"confirmed,omitempty"`
 }
 
 type ConfigJSON struct {
 	ApproveFor   int        `json:"approve_for"`
 	Notify       bool       `json:"notify"`
 	NotifyUnlock bool       `json:"notify_unlock"`
-	Hosts        []RuleJSON `json:"hosts"`
-	Keys         []RuleJSON `json:"keys"`
+	Rules        []RuleJSON `json:"rules"`
 }
 
 func (c *Config) JSON() ConfigJSON {
 	j := ConfigJSON{
 		ApproveFor: int(c.ApproveFor / time.Second), Notify: c.Notify, NotifyUnlock: c.NotifyUnlock,
-		Hosts: rulesJSON(c.hosts), Keys: rulesJSON(c.keys),
+		Rules: make([]RuleJSON, 0, len(c.rules)),
+	}
+	for _, r := range c.rules {
+		rj := RuleJSON{Criteria: r.Criteria}
+		switch {
+		case r.hasApprove && r.approveFor == UntilLock:
+			rj.UntilLock = true
+			_, ok := c.Confirmations[r.id()]
+			rj.Confirmed = &ok
+		case r.hasApprove:
+			s := int(r.approveFor / time.Second)
+			rj.ApproveFor = &s
+		}
+		if r.hasNotify {
+			n := r.notify
+			rj.Notify = &n
+		}
+		j.Rules = append(j.Rules, rj)
 	}
 	return j
-}
-
-func rulesJSON(rs []rule) []RuleJSON {
-	out := make([]RuleJSON, 0, len(rs))
-	for _, r := range rs {
-		out = append(out, RuleJSON{Patterns: append([]string(nil), r.patterns...), ApproveFor: int(r.approveFor / time.Second)})
-	}
-	return out
 }
 
 // ConfigFromJSON validates like ParseConfig does for the file.
@@ -46,33 +67,30 @@ func ConfigFromJSON(j ConfigJSON) (*Config, error) {
 		return nil, fmt.Errorf("approve-for: %w", err)
 	}
 	c := &Config{ApproveFor: d, Notify: j.Notify, NotifyUnlock: j.NotifyUnlock}
-	for _, kind := range []struct {
-		name  string
-		rules []RuleJSON
-		dst   *[]rule
-	}{{"host", j.Hosts, &c.hosts}, {"key", j.Keys, &c.keys}} {
-		for _, rj := range kind.rules {
-			if len(rj.Patterns) == 0 {
-				return nil, fmt.Errorf("%s rule without pattern", kind.name)
-			}
-			r := rule{set: true}
-			for _, p := range rj.Patterns {
-				if p == "" || strings.ContainsAny(p, " \t\r\n#") {
-					return nil, fmt.Errorf("%s pattern %q: no spaces or #", kind.name, p)
-				}
-				if _, err := path.Match(p, ""); err != nil {
-					return nil, fmt.Errorf("%s pattern %q: %w", kind.name, p, err)
-				}
-				if kind.name == "host" && !strings.HasPrefix(p, "SHA256:") {
-					p = strings.ToLower(p)
-				}
-				r.patterns = append(r.patterns, p)
-			}
-			if r.approveFor, err = seconds(rj.ApproveFor); err != nil {
-				return nil, fmt.Errorf("%s %s: %w", kind.name, strings.Join(rj.Patterns, " "), err)
-			}
-			*kind.dst = append(*kind.dst, r)
+	for _, rj := range j.Rules {
+		cr, err := rj.Criteria.validate()
+		if err != nil {
+			return nil, err
 		}
+		r := rule{Criteria: cr}
+		switch {
+		case rj.UntilLock && rj.ApproveFor != nil:
+			return nil, fmt.Errorf("%s: either approve_for or until_lock", r.id())
+		case rj.UntilLock:
+			r.approveFor, r.hasApprove = UntilLock, true
+		case rj.ApproveFor != nil:
+			if r.approveFor, err = seconds(*rj.ApproveFor); err != nil {
+				return nil, fmt.Errorf("%s: %w", r.id(), err)
+			}
+			r.hasApprove = true
+		}
+		if rj.Notify != nil {
+			r.notify, r.hasNotify = *rj.Notify, true
+		}
+		if !r.hasApprove && !r.hasNotify {
+			return nil, fmt.Errorf("%s: no approve_for, until_lock or notify", r.id())
+		}
+		c.rules = append(c.rules, r)
 	}
 	return c, nil
 }
@@ -92,12 +110,13 @@ func (c *Config) Format() string {
 	fmt.Fprintf(&b, "approve-for %s\n", formatDuration(c.ApproveFor))
 	fmt.Fprintf(&b, "notify %s\n", yesNo(c.Notify))
 	fmt.Fprintf(&b, "notify-unlock %s\n", yesNo(c.NotifyUnlock))
-	for _, kind := range []struct {
-		kw    string
-		rules []rule
-	}{{"host", c.hosts}, {"key", c.keys}} {
-		for _, r := range kind.rules {
-			fmt.Fprintf(&b, "\n%s %s\n  approve-for %s\n", kind.kw, strings.Join(r.patterns, " "), formatDuration(r.approveFor))
+	for _, r := range c.rules {
+		fmt.Fprintf(&b, "\n%s\n", r.id())
+		if r.hasApprove {
+			fmt.Fprintf(&b, "  approve-for %s\n", formatDuration(r.approveFor))
+		}
+		if r.hasNotify {
+			fmt.Fprintf(&b, "  notify %s\n", yesNo(r.notify))
 		}
 	}
 	return b.String()
@@ -105,6 +124,8 @@ func (c *Config) Format() string {
 
 func formatDuration(d time.Duration) string {
 	switch {
+	case d == UntilLock:
+		return "until-lock"
 	case d == 0:
 		return "0"
 	case d%time.Minute == 0:
@@ -119,4 +140,75 @@ func yesNo(b bool) string {
 		return "yes"
 	}
 	return "no"
+}
+
+// Confirmations of until-lock rules: config.mac next to the config file, JSON
+// {"until_lock": {"key veyq-ro": "<base64 HMAC>"}}. The HMAC key comes from the vault key
+// (vault.Unlocked.ConfigMAC), so only someone who can unlock the vault confirms a rule.
+
+type confirmationsFile struct {
+	UntilLock map[string]string `json:"until_lock"`
+}
+
+func confirmationsPath(configFile string) string { return configFile + ".mac" }
+
+// ConfirmationData is what the MAC of a rule covers.
+func ConfirmationData(ruleID string) []byte {
+	return []byte("sshvault/v1/until-lock\x00" + ruleID)
+}
+
+// LoadConfirmations reads config.mac; a missing file means no confirmations.
+func LoadConfirmations(configFile string) (map[string][]byte, error) {
+	raw, err := os.ReadFile(confirmationsPath(configFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string][]byte{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var f confirmationsFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return nil, fmt.Errorf("%s: %w", confirmationsPath(configFile), err)
+	}
+	out := make(map[string][]byte, len(f.UntilLock))
+	for id, s := range f.UntilLock {
+		mac, err := base64.StdEncoding.DecodeString(s)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %s: %w", confirmationsPath(configFile), id, err)
+		}
+		out[id] = mac
+	}
+	return out, nil
+}
+
+// WriteConfirmations replaces config.mac (mode 0600, by rename); with none it is removed.
+func WriteConfirmations(configFile string, macs map[string][]byte) error {
+	file := confirmationsPath(configFile)
+	if len(macs) == 0 {
+		if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	f := confirmationsFile{UntilLock: map[string]string{}}
+	for id, mac := range macs {
+		f.UntilLock[id] = base64.StdEncoding.EncodeToString(mac)
+	}
+	raw, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(file), ".config.mac-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(append(raw, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), file)
 }

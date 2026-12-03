@@ -27,8 +27,13 @@ func TestConfigJSONRoundTrip(t *testing.T) {
 	j := c.JSON()
 	want := ConfigJSON{
 		ApproveFor: 120, Notify: false, NotifyUnlock: true,
-		Hosts: []RuleJSON{{Patterns: []string{"github.com", "*.github.com"}, ApproveFor: 300}},
-		Keys:  []RuleJSON{{Patterns: []string{"prod", "staging-*"}, ApproveFor: 0}},
+		// Rules from before match rules: one per pattern.
+		Rules: []RuleJSON{
+			{Criteria: Criteria{Host: "github.com"}, ApproveFor: ip(300)},
+			{Criteria: Criteria{Host: "*.github.com"}, ApproveFor: ip(300)},
+			{Criteria: Criteria{Key: "prod"}, ApproveFor: ip(0)},
+			{Criteria: Criteria{Key: "staging-*"}, ApproveFor: ip(0)},
+		},
 	}
 	if !reflect.DeepEqual(j, want) {
 		t.Fatalf("JSON:\n%+v\nwant\n%+v", j, want)
@@ -50,14 +55,14 @@ func TestConfigJSONRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(again.JSON(), want) {
 		t.Fatalf("after Format/Parse:\n%+v", again.JSON())
 	}
-	if f := back.Format(); !strings.Contains(f, "approve-for 2m\n") || !strings.Contains(f, "host github.com *.github.com\n  approve-for 5m\n") {
+	if f := back.Format(); !strings.Contains(f, "approve-for 2m\n") || !strings.Contains(f, "match host *.github.com\n  approve-for 5m\n") {
 		t.Fatalf("format:\n%s", f)
 	}
 }
 
 func TestConfigJSONEmptyListsAndDefaults(t *testing.T) {
 	j := DefaultConfig().JSON()
-	if j.Hosts == nil || j.Keys == nil {
+	if j.Rules == nil {
 		t.Fatal("rules must be [] rather than null")
 	}
 	if j.ApproveFor != int(DefaultApproveFor/time.Second) || !j.Notify || !j.NotifyUnlock {
@@ -71,14 +76,13 @@ func TestConfigJSONEmptyListsAndDefaults(t *testing.T) {
 func TestConfigFromJSONValidates(t *testing.T) {
 	ok := ConfigJSON{ApproveFor: 60, Notify: true, NotifyUnlock: true}
 	for name, mod := range map[string]func(*ConfigJSON){
-		"too long":             func(j *ConfigJSON) { j.ApproveFor = 16 * 60 },
-		"negative":             func(j *ConfigJSON) { j.ApproveFor = -1 },
-		"rule too long":        func(j *ConfigJSON) { j.Hosts = []RuleJSON{{Patterns: []string{"a"}, ApproveFor: 3600}} },
-		"rule without pattern": func(j *ConfigJSON) { j.Keys = []RuleJSON{{ApproveFor: 0}} },
-		"pattern with space":   func(j *ConfigJSON) { j.Hosts = []RuleJSON{{Patterns: []string{"a b"}, ApproveFor: 0}} },
-		"pattern with hash":    func(j *ConfigJSON) { j.Keys = []RuleJSON{{Patterns: []string{"a#b"}, ApproveFor: 0}} },
-		"empty pattern":        func(j *ConfigJSON) { j.Keys = []RuleJSON{{Patterns: []string{""}, ApproveFor: 0}} },
-		"bad glob":             func(j *ConfigJSON) { j.Keys = []RuleJSON{{Patterns: []string{"[a"}, ApproveFor: 0}} },
+		"too long":              func(j *ConfigJSON) { j.ApproveFor = 16 * 60 },
+		"negative":              func(j *ConfigJSON) { j.ApproveFor = -1 },
+		"rule too long":         func(j *ConfigJSON) { j.Rules = []RuleJSON{{Criteria: Criteria{Host: "a"}, ApproveFor: ip(3600)}} },
+		"rule without criteria": func(j *ConfigJSON) { j.Rules = []RuleJSON{{ApproveFor: ip(0)}} },
+		"host with space":       func(j *ConfigJSON) { j.Rules = []RuleJSON{{Criteria: Criteria{Host: "a b"}, ApproveFor: ip(0)}} },
+		"key with hash":         func(j *ConfigJSON) { j.Rules = []RuleJSON{{Criteria: Criteria{Key: "a#b"}, ApproveFor: ip(0)}} },
+		"bad glob":              func(j *ConfigJSON) { j.Rules = []RuleJSON{{Criteria: Criteria{Key: "[a"}, ApproveFor: ip(0)}} },
 	} {
 		j := ok
 		mod(&j)
@@ -90,3 +94,5 @@ func TestConfigFromJSONValidates(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func ip(n int) *int { return &n }

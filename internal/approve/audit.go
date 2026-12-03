@@ -42,6 +42,12 @@ type LogLine struct {
 	Chain   string `json:"chain"`
 	Alg     string `json:"alg,omitempty"`
 	Error   string `json:"error,omitempty"`
+	// Paths of program and app (since 3 Dec 2026), so a rule can be made from the entry.
+	ProgramPath string `json:"program_path,omitempty"`
+	AppPath     string `json:"app_path,omitempty"`
+	// Allow (not stored; filled when read and when published to the app) is the rule that
+	// approves exactly this tool for this key and host (AllowFor).
+	Allow *Criteria `json:"allow,omitempty"`
 }
 
 func (au *Audit) Record(ev agent.Event) {
@@ -57,6 +63,9 @@ func (au *Audit) Record(ev agent.Event) {
 		App:     printable(d.Process.App),
 		Chain:   printable(d.Process.String()),
 		Alg:     ev.Alg,
+
+		ProgramPath: printable(d.Process.ProgramPath),
+		AppPath:     printable(d.Process.AppPath),
 	}
 	if len(d.HostNames) > 0 {
 		line.Host = d.HostNames[0]
@@ -67,10 +76,11 @@ func (au *Audit) Record(ev agent.Event) {
 	}
 	au.write(line)
 	if au.Publish != nil {
+		line.Allow = AllowFor(line)
 		au.Publish(line)
 	}
 
-	if ev.Err == nil && au.Notify != nil && au.Approver.CurrentConfig().Notify {
+	if ev.Err == nil && au.Notify != nil && au.Approver.decide(d, ev.Request).Notify {
 		lang := au.Approver.Lang
 		target := line.Host
 		if target == "" {
@@ -187,6 +197,7 @@ func ReadLog(file string, n int) ([]LogLine, error) {
 		if len(bytes.TrimSpace(l)) == 0 || json.Unmarshal(l, &line) != nil {
 			continue
 		}
+		line.Allow = AllowFor(line) // computed, never taken from the file
 		lines = append(lines, line)
 	}
 	if n > 0 && len(lines) > n {

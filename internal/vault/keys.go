@@ -114,6 +114,16 @@ func (k *Keys) Signer(e agent.Entry) (ssh.Signer, func(), error) {
 	return signer, release, nil
 }
 
+// ConfigMAC is Unlocked.ConfigMAC while the vault is unlocked; ok is false otherwise.
+func (k *Keys) ConfigMAC(data []byte) ([]byte, bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.u == nil {
+		return nil, false
+	}
+	return k.u.ConfigMAC(data), true
+}
+
 // Unlocked reports whether the vault key is in memory.
 func (k *Keys) Unlocked() bool {
 	k.mu.Lock()

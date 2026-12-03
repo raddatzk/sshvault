@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
 enum Area: String, CaseIterable, Identifiable {
     case keys = "Keys", hosts = "Hosts", devices = "Devices", recovery = "Recovery"
-    case activity = "Activity", settings = "Settings"
+    case activity = "Activity", approvals = "Approvals", settings = "Settings"
     var id: String { rawValue }
     /// Literal keys, so that the compiler extracts them for the translations.
     var title: LocalizedStringKey {
@@ -58,6 +58,7 @@ enum Area: String, CaseIterable, Identifiable {
         case .devices: return "Devices"
         case .recovery: return "Recovery"
         case .activity: return "Activity"
+        case .approvals: return "Approvals"
         case .settings: return "Settings"
         }
     }
@@ -68,6 +69,7 @@ enum Area: String, CaseIterable, Identifiable {
         case .devices: return "laptopcomputer.and.iphone"
         case .recovery: return "lifepreserver"
         case .activity: return "list.bullet.rectangle"
+        case .approvals: return "checkmark.shield"
         case .settings: return "gearshape"
         }
     }
@@ -94,6 +96,7 @@ struct ContentView: View {
                     case .devices: DevicesView()
                     case .recovery: RecoveryView()
                     case .activity: ActivityView()
+                    case .approvals: ApprovalsView()
                     case .settings: SettingsView()
                     }
                 }

@@ -71,19 +71,57 @@ struct VaultStatus: Codable {
     var agent: AgentState?
 }
 
+/// What a rule approves: a tool (program and app) for a key and host; nil means any.
+struct Criteria: Codable, Hashable, Identifiable {
+    var key: String?
+    var host: String?
+    var app: String?
+    var program: String?
+    var id: String { [key, host, app, program].map { $0 ?? "" }.joined(separator: "\u{0}") }
+}
+
 /// sshvault config --json; durations in seconds.
 struct Settings: Codable, Equatable {
     struct Rule: Codable, Equatable, Identifiable {
         var id = UUID()
-        var patterns: [String]
-        var approveFor: Int
-        enum CodingKeys: String, CodingKey { case patterns, approveFor }
+        var key: String?
+        var host: String?
+        var app: String?
+        var program: String?
+        /// nil: the rule does not set a duration (only notify).
+        var approveFor: Int?
+        /// Instead of approveFor: until the screen locks, once confirmed with Touch ID.
+        var untilLock: Bool?
+        /// nil: the rule does not change whether a signature notifies.
+        var notify: Bool?
+        /// Output only: config.mac has a confirmation for this until-lock rule.
+        var confirmed: Bool?
+        enum CodingKeys: String, CodingKey { case key, host, app, program, approveFor, untilLock, notify, confirmed }
+
+        init(criteria: Criteria) {
+            key = criteria.key; host = criteria.host; app = criteria.app; program = criteria.program
+        }
+
+        var criteria: Criteria { Criteria(key: key, host: host, app: app, program: program) }
+
+        static let untilLockTag = -1
+        static let unsetTag = -2
+
+        /// For the duration picker: seconds, untilLockTag or unsetTag.
+        var duration: Int {
+            get { untilLock == true ? Self.untilLockTag : approveFor ?? Self.unsetTag }
+            set {
+                untilLock = newValue == Self.untilLockTag ? true : nil
+                approveFor = newValue >= 0 ? newValue : nil
+            }
+        }
+
+        var needsConfirmation: Bool { untilLock == true && confirmed == false }
     }
     var approveFor: Int
     var notify: Bool
     var notifyUnlock: Bool
-    var hosts: [Rule]
-    var keys: [Rule]
+    var rules: [Rule]
 }
 
 struct LogLine: Codable, Hashable {
@@ -99,6 +137,10 @@ struct LogLine: Codable, Hashable {
     var chain: String
     var alg: String?
     var error: String?
+    var programPath: String?
+    var appPath: String?
+    /// The rule that approves exactly this tool for this key and host (signatures and refusals).
+    var allow: Criteria?
 }
 
 struct LogEntry: Identifiable, Hashable {
@@ -285,6 +327,29 @@ final class AppModel {
         enc.keyEncodingStrategy = .convertToSnakeCase
         guard let data = try? enc.encode(settings) else { return false }
         return await change(String(localized: "Saving settings…"), ["config", "--set-json"], stdin: data) != nil
+    }
+
+    /// Approves a tool: replaces the rule with the same criteria and puts it first. Saving an
+    /// until-lock rule asks for Touch ID (in the CLI).
+    func allow(_ criteria: Criteria, duration: Int, notify: Bool?) async -> Bool {
+        guard var s = await loadSettings() else { return false }
+        s.rules.removeAll { $0.criteria == criteria }
+        var rule = Settings.Rule(criteria: criteria)
+        rule.duration = duration
+        rule.notify = notify
+        s.rules.insert(rule, at: 0)
+        return await saveSettings(s)
+    }
+
+    func removeApproval(_ criteria: Criteria) async -> Bool {
+        guard var s = await loadSettings() else { return false }
+        s.rules.removeAll { $0.criteria == criteria }
+        return await saveSettings(s)
+    }
+
+    /// Confirms all until-lock rules with Touch ID (after editing the file by hand or a rotation).
+    func confirmUntilLock() async -> Bool {
+        await change(String(localized: "Confirming rules…"), ["config", "--confirm"]) != nil
     }
 
     // MARK: - Agent and app at login (SMAppService)

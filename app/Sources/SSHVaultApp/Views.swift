@@ -135,6 +135,7 @@ struct KeyDetail: View {
             } header: {
                 Text("Hosts")
             }
+            UsedBySection(key: key)
             Section("Public key") {
                 Text(key.publicKey).font(.system(.caption, design: .monospaced)).lineLimit(4)
                 Button("Copy Verified Public Key") { Task { await model.copyVerifiedPublicKey(key) } }
@@ -147,6 +148,63 @@ struct KeyDetail: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// The tools that used a key, from the activity, each with a button to approve it.
+struct UsedBySection: View {
+    @Environment(AppModel.self) private var model
+    let key: Key
+    @State private var allowing: Criteria?
+    @State private var rules: [Settings.Rule] = []
+
+    private struct Use: Identifiable {
+        let criteria: Criteria
+        let last: String
+        var count: Int
+        var id: String { criteria.id }
+    }
+
+    /// Newest first, one row per tool and host.
+    private var uses: [Use] {
+        var out: [Use] = []
+        for entry in model.log where entry.line.key == key.name {
+            guard let c = entry.line.allow else { continue }
+            if let i = out.firstIndex(where: { $0.criteria == c }) {
+                out[i].count += 1
+            } else {
+                out.append(Use(criteria: c, last: entry.line.time, count: 1))
+            }
+        }
+        return out
+    }
+
+    var body: some View {
+        Section {
+            if uses.isEmpty {
+                Text("Not used since the activity log was started or cleared.").foregroundStyle(.secondary)
+            }
+            ForEach(uses) { use in
+                HStack {
+                    CriteriaText(criteria: use.criteria, showKey: false)
+                    Spacer()
+                    Text("\(use.count)× · \(formatTime(use.last))").font(.caption).foregroundStyle(.secondary)
+                    if rules.contains(where: { $0.criteria == use.criteria }) {
+                        Button("Approved…") { allowing = use.criteria }
+                    } else {
+                        Button("Allow…") { allowing = use.criteria }
+                    }
+                }
+            }
+        } header: {
+            Text("Used by")
+        }
+        .sheet(item: $allowing, onDismiss: { Task { await loadRules() } }) { AllowSheet(criteria: $0) }
+        .task(id: key.id) { await loadRules() }
+    }
+
+    private func loadRules() async {
+        rules = await model.loadSettings()?.rules ?? []
     }
 }
 
@@ -254,6 +312,8 @@ struct ActivityView: View {
     @State private var search = ""
     @State private var result = "all"
     @State private var confirmingClear = false
+    @State private var selection = Set<LogEntry.ID>()
+    @State private var allowing: Criteria?
 
     private var filtered: [LogEntry] {
         model.log.filter { e in
@@ -264,7 +324,7 @@ struct ActivityView: View {
     }
 
     var body: some View {
-        Table(filtered) {
+        Table(filtered, selection: $selection) {
             TableColumn("Time") { Text(formatTime($0.line.time)) }.width(min: 120, ideal: 140)
             TableColumn("Result") { entry in
                 Label(resultTitle(entry.line.result), systemImage: resultSymbol(entry.line.result))
@@ -278,6 +338,12 @@ struct ActivityView: View {
             }
             TableColumn("Note") { Text($0.line.error ?? "").foregroundStyle(.secondary).help($0.line.error ?? "") }
         }
+        .contextMenu(forSelectionType: LogEntry.ID.self) { ids in
+            if ids.count == 1, let entry = filtered.first(where: { $0.id == ids.first }), let allow = entry.line.allow {
+                Button("Allow This Tool…") { allowing = allow }
+            }
+        }
+        .sheet(item: $allowing) { AllowSheet(criteria: $0) }
         .searchable(text: $search, placement: .toolbar, prompt: "Key, host or program")
         .toolbar {
             ToolbarItem {
@@ -311,16 +377,51 @@ struct ActivityView: View {
 
 // MARK: - Settings
 
-private let durations: [(Int, LocalizedStringKey)] = [(0, "Ask every time"), (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"),
+private let durations: [(Int, LocalizedStringResource)] = [(0, "Ask every time"), (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"),
                                                      (300, "5 minutes"), (600, "10 minutes"), (900, "15 minutes")]
 
 private struct DurationPicker: View {
     let title: LocalizedStringKey
     @Binding var seconds: Int
+    /// In a rule: also "Until the screen locks" and "Default" (the rule sets none).
+    var inRule = false
+    /// The setting a rule without a duration falls back to, shown with "Default".
+    var standard: Int?
     var body: some View {
         Picker(title, selection: $seconds) {
+            if inRule {
+                if let standard {
+                    Text("Default (\(durationText(standard)))").tag(Settings.Rule.unsetTag)
+                } else {
+                    Text("Default duration").tag(Settings.Rule.unsetTag)
+                }
+            }
             ForEach(durations, id: \.0) { Text($0.1).tag($0.0) }
-            if !durations.contains(where: { $0.0 == seconds }) { Text("\(seconds) seconds").tag(seconds) }
+            if inRule { Text("Until the screen locks").tag(Settings.Rule.untilLockTag) }
+            if seconds >= 0 && !durations.contains(where: { $0.0 == seconds }) { Text("\(seconds) seconds").tag(seconds) }
+        }
+    }
+}
+
+private func durationText(_ seconds: Int) -> String {
+    if let d = durations.first(where: { $0.0 == seconds }) { return String(localized: d.1) }
+    return String(localized: "\(seconds) seconds")
+}
+
+/// Whether a rule notifies: nil leaves it to the setting "After every signature".
+private struct NotifyPicker: View {
+    @Binding var notify: Bool?
+    /// That setting, shown with "Default".
+    var standard: Bool?
+    var body: some View {
+        Picker("Notification", selection: $notify) {
+            if let standard {
+                Text("Default (\(standard ? String(localized: "Notify") : String(localized: "Don't notify")))").tag(Bool?.none)
+            } else {
+                Text("Default notification").tag(Bool?.none)
+            }
+            Text("Notify").tag(Bool?.some(true))
+            Text("Don't notify").tag(Bool?.some(false))
         }
     }
 }
@@ -369,12 +470,7 @@ struct SettingsView: View {
                 Text("These notices disappear from Notification Center after a few seconds; exports, pairings and other changes to the vault stay. The first notification asks macOS for permission.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            RulesSection(title: "Host rules", placeholder: "github.com *.example.com", rules: s.hosts,
-                         suggestions: Array(Set(model.keys.flatMap(\.hosts))).sorted(), menuHelp: "Add a host of your keys",
-                         footer: "For matching hosts, from known_hosts. The first matching rule applies.")
-            RulesSection(title: "Key rules", placeholder: "prod staging-*", rules: s.keys,
-                         suggestions: model.keys.map(\.name).sorted(), menuHelp: "Add a key",
-                         footer: "For keys by name. If a host and a key rule match, the shorter duration applies. Patterns like staging-* work too.")
+            ApprovalsSection(rules: s.wrappedValue.rules)
             AgentSection()
         }
         .formStyle(.grouped)
@@ -384,10 +480,7 @@ struct SettingsView: View {
             }
             ToolbarItem {
                 Button("Save") {
-                    guard var e = edited else { return }
-                    // An empty rule (added but not filled in) is left out instead of failing.
-                    e.hosts.removeAll { $0.patterns.isEmpty }
-                    e.keys.removeAll { $0.patterns.isEmpty }
+                    guard let e = edited else { return }
                     Task { if await model.saveSettings(e) { await load() } }
                 }
                 .keyboardShortcut("s")
@@ -397,87 +490,190 @@ struct SettingsView: View {
     }
 }
 
-private struct RulesSection: View {
-    let title: LocalizedStringKey
-    let placeholder: String
-    @Binding var rules: [Settings.Rule]
-    let suggestions: [String]
-    let menuHelp: LocalizedStringKey
-    let footer: LocalizedStringKey
+/// Settings → Approvals: where the approved tools are (they have their own page).
+private struct ApprovalsSection: View {
+    let rules: [Settings.Rule]
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         Section {
-            ForEach($rules) { $rule in
-                RuleRow(rule: $rule, placeholder: placeholder, suggestions: suggestions, menuHelp: menuHelp) {
-                    rules.removeAll { $0.id == rule.id }
+            LabeledContent("Approved tools") {
+                HStack {
+                    Text(verbatim: "\(rules.count)")
+                    Button("Show") { model.area = .approvals }
                 }
             }
-            Button("Add Rule") { rules.append(.init(patterns: [], approveFor: 0)) }
         } header: {
-            Text(title)
+            Text("Approved tools")
         } footer: {
-            Text(footer).font(.caption).foregroundStyle(.secondary)
+            Text("Approve a tool from the Activity or from a key's “Used by” list.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }
 
-/// One rule: free text for patterns (globs allowed), plus a menu with the known keys or hosts.
-/// The text is kept as typed, so spaces and commas between patterns survive while typing.
-private struct RuleRow: View {
-    @Binding var rule: Settings.Rule
-    let placeholder: String
-    let suggestions: [String]
-    let menuHelp: LocalizedStringKey
-    let remove: () -> Void
-    @State private var text = ""
+/// All approved tools (rules from config): what each one allows, changed and removed through
+/// the same sheet that approves a tool from the activity. Changes are saved right away.
+struct ApprovalsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var settings: Settings?
+    @State private var editing: Criteria?
 
     var body: some View {
-        HStack {
-            TextField("Patterns", text: $text, prompt: Text(placeholder))
-                .labelsHidden()
-                .onChange(of: text) { _, new in
-                    rule.patterns = new.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
-                }
-            if !suggestions.isEmpty {
-                Menu {
-                    ForEach(suggestions, id: \.self) { name in
-                        Button { toggle(name) } label: {
-                            if rule.patterns.contains(name) {
-                                Label(name, systemImage: "checkmark")
-                            } else {
-                                Text(name)
+        Group {
+            if let s = settings {
+                if s.rules.isEmpty {
+                    ContentUnavailableView {
+                        Label("No approved tools yet.", systemImage: "checkmark.shield")
+                    } description: {
+                        Text("Approve a tool from the Activity or from a key's “Used by” list.")
+                    }
+                } else {
+                    List {
+                        Section {
+                            ForEach(s.rules) { rule in
+                                ApprovalRow(rule: rule, standard: s) { editing = rule.criteria }
+                                    .contextMenu {
+                                        Button("Edit…") { editing = rule.criteria }
+                                        Button("Remove Approval", role: .destructive) {
+                                            Task { if await model.removeApproval(rule.criteria) { await load() } }
+                                        }
+                                    }
                             }
+                        } footer: {
+                            Text("A rule applies when its key, host, app and program all match; if several match, the shorter duration applies. Until the screen locks is meant for keys that can only read, such as a deploy key for fetching in the background.")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                } label: {
-                    Image(systemName: "plus.circle")
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help(menuHelp)
+            } else {
+                ProgressView()
             }
-            DurationPicker(title: "", seconds: $rule.approveFor).labelsHidden().frame(width: 150)
-            Button(role: .destructive, action: remove) {
-                Image(systemName: "minus.circle")
-            }
-            .buttonStyle(.borderless)
-            .help("Remove rule")
         }
-        .onAppear { text = rule.patterns.joined(separator: " ") }
-        .onChange(of: rule.patterns) { _, new in
-            // Revert or the menu changed the patterns: show them, unless the text already says so.
-            if text.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init) != new {
-                text = new.joined(separator: " ")
+        .task { await load() }
+        .sheet(item: $editing, onDismiss: { Task { await load() } }) { AllowSheet(criteria: $0) }
+        .navigationTitle("Approvals")
+    }
+
+    private func load() async {
+        settings = await model.loadSettings()
+    }
+}
+
+private struct ApprovalRow: View {
+    let rule: Settings.Rule
+    let standard: Settings
+    let edit: () -> Void
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 12) {
+            CriteriaText(criteria: rule.criteria)
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(verbatim: duration)
+                Text(verbatim: notification).font(.caption).foregroundStyle(.secondary)
             }
+            if rule.needsConfirmation {
+                Button("Confirm…") { Task { _ = await model.confirmUntilLock() } }
+                    .help("Not confirmed with Touch ID yet: counts as 15 minutes until then.")
+            }
+            Button("Edit…", action: edit)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var duration: String {
+        switch rule.duration {
+        case Settings.Rule.untilLockTag: return String(localized: "Until the screen locks")
+        case Settings.Rule.unsetTag: return String(localized: "Default (\(durationText(standard.approveFor)))")
+        case let s: return durationText(s)
         }
     }
 
-    private func toggle(_ name: String) {
-        var p = rule.patterns
-        if let i = p.firstIndex(of: name) { p.remove(at: i) } else { p.append(name) }
-        rule.patterns = p
-        text = p.joined(separator: " ")
+    private var notification: String {
+        let text = (rule.notify ?? standard.notify) ? String(localized: "Notify") : String(localized: "Don't notify")
+        return rule.notify == nil ? String(localized: "Default (\(text))") : text
+    }
+}
+
+/// Key, host and tool of a rule in one line, the tool as in Activity (“git – Claude”).
+struct CriteriaText: View {
+    let criteria: Criteria
+    var showKey = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: tool).lineLimit(1).truncationMode(.middle).help(tool)
+            Text(verbatim: target).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+
+    private var tool: String {
+        let parts = [criteria.program, criteria.app].compactMap { $0 }.map(shortHome)
+        return parts.isEmpty ? String(localized: "any program") : parts.joined(separator: " – ")
+    }
+
+    private var target: String {
+        [showKey ? criteria.key : nil, criteria.host].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+private func shortHome(_ path: String) -> String {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+}
+
+/// Approves a tool for a key and host, from an entry of the activity.
+struct AllowSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let criteria: Criteria
+    @State private var duration = 300
+    @State private var notify: Bool?
+    @State private var existing = false
+    @State private var settings: Settings?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Allow This Tool").font(.title2.bold())
+            Form {
+                LabeledContent("Key", value: criteria.key ?? String(localized: "any key"))
+                LabeledContent("Host", value: criteria.host ?? String(localized: "any host"))
+                LabeledContent("App", value: criteria.app.map(shortHome) ?? String(localized: "any app"))
+                LabeledContent("Program", value: criteria.program.map(shortHome) ?? String(localized: "any program"))
+                DurationPicker(title: "Remember an approval for", seconds: $duration, inRule: true,
+                               standard: settings?.approveFor)
+                NotifyPicker(notify: $notify, standard: settings?.notify)
+            }
+            .formStyle(.grouped)
+            Text("Everything this app starts counts as this app, including commands of an AI agent. Until the screen locks is meant for keys that can only read; saving it asks for Touch ID.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                if existing {
+                    Button("Remove Approval", role: .destructive) {
+                        Task { if await model.removeApproval(criteria) { dismiss() } }
+                    }
+                }
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Allow") {
+                    Task { if await model.allow(criteria, duration: duration, notify: notify) { dismiss() } }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.busy != nil || (duration == Settings.Rule.unsetTag && notify == nil))
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .task {
+            settings = await model.loadSettings()
+            if let rule = settings?.rules.first(where: { $0.criteria == criteria }) {
+                existing = true
+                duration = rule.duration
+                notify = rule.notify
+            }
+        }
     }
 }
 
@@ -659,6 +855,7 @@ func resultTitle(_ result: String) -> String {
     case "device-removed": return String(localized: "Mac removed")
     case "reset": return String(localized: "reset")
     case "log-cleared": return String(localized: "log cleared")
+    case "until-lock-allowed": return String(localized: "until-lock allowed")
     default: return result
     }
 }
@@ -674,6 +871,7 @@ func resultSymbol(_ result: String) -> String {
     case "signed": return "checkmark.circle"
     case "denied": return "xmark.circle"
     case "log-cleared": return "trash"
+    case "until-lock-allowed": return "lock.open"
     default: return "square.and.arrow.up"
     }
 }

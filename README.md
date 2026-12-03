@@ -129,19 +129,41 @@ You get one dialog, *“sshvault-se” wants to unlock the SSH vault and use the
 
 - Every login shows a Touch ID dialog with program, key, user and target host. The first one after a lock also unlocks the vault ("unlock the SSH vault and …").
 - An approval is reused for 1 minute for the same key, host, remote user, program and app. Screen lock, screensaver, sleep and user switching drop all approvals and the vault key.
-- Settings in `~/Library/Application Support/sshvault/config` (local, not synced). After a change, restart the agent: `brew services restart sshvault`, or `launchctl kickstart -k gui/$(id -u)/sshvault.agent` when installed from source.
+- Settings in `~/Library/Application Support/sshvault/config` (local, not synced), or in the app under Settings. Saving with `sshvault config --set-json` or in the app reloads the agent by itself. After editing the file by hand, run `sshvault config --confirm` if it has `until-lock` rules, and restart the agent: `brew services restart sshvault`, or `launchctl kickstart -k gui/$(id -u)/sshvault.agent` when installed from source.
 
   ```
   approve-for 1m          # default, at most 15m
   notify yes              # notification after every signature
   notify-unlock yes       # notification when the vault is unlocked and locked again
-  host github.com
-    approve-for 5m
-  key prod
-    approve-for 0         # ask every time
+  match key veyq-ro host github.com app Claude program git
+    approve-for until-lock
+    notify no
   ```
 
-  If a host rule and a key rule both match, the shorter value wins.
+  - **Approving tools.** A rule approves a tool, a program in an app, for a key and host. You do not type it: in the app, right-click an entry under Activity and choose “Allow This Tool…”, or use the “Used by” list of a key. The entry already has the exact key, host, app and program.
+  - **What a rule sets.** `approve-for` (0 up to 15 minutes, or `until-lock`), `notify`, or both. A rule applies when all of its criteria match. If several apply, the shorter duration wins, and `notify yes` wins over `no`.
+  - **Names and paths.** Apps in `/Applications` and programs in system and Homebrew folders are matched by name, everything else by full path. So a `Claude.app` in `~/Downloads` is not “Claude”.
+  - **`until-lock`.** It keeps an approval until the screen locks, sleep or user switching. It only takes effect once confirmed with Touch ID: saving it in the app, or `sshvault config --confirm`. Until then it counts as 15 minutes. The confirmation is tied to the vault key, so a process that edits the file cannot grant it.
+  - **Use `until-lock` only for keys that cannot do much harm.** Everything the approved app starts counts as that app, including commands of an AI agent following instructions it found somewhere.
+  - **Older files.** `host` and `key` rules from older versions are still read, one rule per pattern, and are written back as `match` rules.
+
+#### Background fetches without dialogs
+
+The Claude desktop app and IDEs fetch every few minutes in the background, and each fetch would ask for Touch ID. Instead of approving your normal key for long, give fetches a key that can only read:
+
+1. Create a key for the repository, with an alias for github.com:
+   ```bash
+   sshvault keygen veyq-ro --hosts github.com --alias github.com=github-veyq
+   ```
+2. On GitHub, add `~/.ssh/sshvault/veyq-ro.pub` as a deploy key of that repository without write access (Settings → Deploy keys). GitHub ties a deploy key to one repository, so each repository needs its own key.
+3. Fetch through the alias, push with your normal key:
+   ```bash
+   git remote set-url origin git@github-veyq:owner/veyq.git
+   git remote set-url --push origin git@github.com:owner/veyq.git
+   ```
+4. Approve the fetch once with Touch ID. Then, in the app under Activity, right-click the entry for `veyq-ro` from Claude and choose “Allow This Tool…”, with “Until the screen locks” and no notification. Saving asks for Touch ID.
+
+After unlocking the Mac, the first fetch asks once. Fetches then run quietly until the screen locks, and pushes still ask every time.
 
 ### Managing keys
 
@@ -245,7 +267,7 @@ The paired Mac then shows a vault fingerprint; confirm on the new Mac that it is
 | `sshvault status [--json]` | vault, binding, devices, recovery, agent state |
 | `sshvault log [-n N] [--json] [--clear]` | signature log; `--clear` empties it down to one line that records the clearing |
 | `sshvault lock` | drop approvals and the vault key in the running agent |
-| `sshvault config [--json] [--set-json]` | approval settings: show, or replace with JSON from stdin |
+| `sshvault config [--json] [--set-json] [--confirm]` | approval settings: show, replace with JSON from stdin, or confirm `until-lock` rules with Touch ID |
 | `sshvault device rm NAME\|ID` | remove another Mac |
 | `sshvault rotate` / `sshvault rebind` | new vault key / confirm it on other Macs |
 | `sshvault reset` | remove this Mac's local data (device key, binding, settings) |

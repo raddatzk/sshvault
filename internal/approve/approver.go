@@ -4,6 +4,7 @@
 package approve
 
 import (
+	"crypto/hmac"
 	"log/slog"
 	"os"
 	"strings"
@@ -42,6 +43,12 @@ type Approver struct {
 	// announce the new count: nothing else happens at that moment that would.
 	OnExpire  func()
 	AfterFunc func(time.Duration, func()) // default: time.AfterFunc; replaced in tests
+	// ConfigMAC computes the MAC that confirms an until-lock rule (vault.Keys.ConfigMAC); ok is
+	// false while the vault is locked. Without it, until-lock counts as MaxApproveFor.
+	ConfigMAC func(data []byte) (mac []byte, ok bool)
+	// VerifiedName returns the key's name from the verified manifest. Before an unlock the name
+	// in the request comes from unauthenticated data: rules must not trust it.
+	VerifiedName func(fingerprint string) (name string, ok bool)
 
 	// dialog serializes approvals: one dialog at a time, concurrent requests wait and then use
 	// the cache. mu only guards the state below and is never held during a dialog, so status
@@ -130,7 +137,6 @@ func (a *Approver) Approve(req agent.Request) error {
 	a.dialog.Lock()
 	defer a.dialog.Unlock()
 	a.mu.Lock()
-	ttl := a.Config.ApproveForRequest(d.HostNames, d.HostFP, req.Comment)
 	until, cached := a.cache[key]
 	cached = cached && a.now().Before(until) && !a.degraded
 	epoch := a.epoch
@@ -153,18 +159,57 @@ func (a *Approver) Approve(req agent.Request) error {
 		a.Log.Info("not approved", "text", d.Text, "err", err)
 		return err
 	}
+	// The rules are read after the dialog: the first approval after a lock unlocks the vault in
+	// it, and only then can the key name be verified and an until-lock rule be confirmed.
+	dec := a.decide(d, req)
+	ttl := dec.ApproveFor
+	if len(dec.Unconfirmed) > 0 {
+		a.Log.Warn("until-lock not confirmed, counts as the upper limit; run sshvault config --confirm", "rules", dec.Unconfirmed, "approve_for", ttl)
+	}
 	a.mu.Lock()
 	// Not remembered if the screen was locked (or safe mode began) while the dialog was open.
 	if ttl > 0 && !a.degraded && a.epoch == epoch {
 		if a.cache == nil {
 			a.cache = map[string]time.Time{}
 		}
-		a.cache[key] = a.now().Add(ttl)
-		a.afterFunc(ttl, a.expire)
+		if ttl == UntilLock {
+			a.cache[key] = untilLock // Clear (screen lock, sleep) ends it
+		} else {
+			a.cache[key] = a.now().Add(ttl)
+			a.afterFunc(ttl, a.expire)
+		}
 	}
 	a.mu.Unlock()
-	a.Log.Info("approved", "text", d.Text, "chain", d.Process.String(), "valid_for", ttl)
+	validFor := any(ttl)
+	if ttl == UntilLock {
+		validFor = "until-lock"
+	}
+	a.Log.Info("approved", "text", d.Text, "chain", d.Process.String(), "valid_for", validFor)
 	return nil
+}
+
+// untilLock is the expiry of an until-lock approval: never, only Clear removes it.
+var untilLock = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// decide applies the rules to a request: with the verified key name, and until-lock only for
+// rules whose confirmation the unlocked vault accepts.
+func (a *Approver) decide(d Details, req agent.Request) Decision {
+	name := req.Comment
+	if a.VerifiedName != nil {
+		verified, ok := a.VerifiedName(req.Fingerprint)
+		if !ok {
+			verified = "" // not in the verified manifest: no key rule applies
+		}
+		name = verified
+	}
+	confirmed := func(id string, mac []byte) bool {
+		if a.ConfigMAC == nil {
+			return false
+		}
+		want, ok := a.ConfigMAC(ConfirmationData(id))
+		return ok && hmac.Equal(want, mac)
+	}
+	return a.CurrentConfig().Decide(Target{HostNames: d.HostNames, HostFP: d.HostFP, Key: name, Process: d.Process}, confirmed)
 }
 
 // Clear drops all approvals (screen lock, sleep).
