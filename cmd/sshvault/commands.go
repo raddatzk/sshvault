@@ -130,7 +130,7 @@ var commands = []command{
 		Examples: []string{"sshvault agent -v"}},
 	{Name: "config", Group: groupAgent,
 		Summary:  "show or replace the approval settings",
-		Details:  "Shows approve-for, notify, notify-unlock and the rules for hosts, keys, apps and programs from ~/Library/Application Support/sshvault/config. --set-json replaces them with JSON from stdin (the fields of --json, durations in seconds, at most 15 minutes, or until_lock in a rule), writes the file without comments and makes the running agent reload it. A rule with approve-for until-lock lasts until the screen locks, but only once confirmed with Touch ID: --set-json asks for new ones, --confirm for all of them (after editing the file by hand or rotating the vault key). Until then it counts as 15 minutes.",
+		Details:  "Shows approve-for, notify, notify-unlock and the approval rules from ~/Library/Application Support/sshvault/config. A rule approves a tool for a key and host (match key K host H app A program P), and the app makes them from the activity. --set-json replaces the settings with JSON from stdin (the fields of --json, durations in seconds, at most 15 minutes, or until_lock in a rule), writes the file without comments and makes the running agent reload it. A rule with approve-for until-lock lasts until the screen locks, but only once confirmed with Touch ID: --set-json asks for new ones, --confirm for all of them (after editing the file by hand or rotating the vault key). Until then it counts as 15 minutes.",
 		Examples: []string{"sshvault config", "sshvault config --json", "sshvault config --json | sshvault config --set-json", "sshvault config --confirm"}},
 	{Name: "lock", Group: groupAgent,
 		Summary:  "lock the running agent now",

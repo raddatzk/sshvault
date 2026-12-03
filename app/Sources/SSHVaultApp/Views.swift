@@ -135,6 +135,7 @@ struct KeyDetail: View {
             } header: {
                 Text("Hosts")
             }
+            UsedBySection(key: key)
             Section("Public key") {
                 Text(key.publicKey).font(.system(.caption, design: .monospaced)).lineLimit(4)
                 Button("Copy Verified Public Key") { Task { await model.copyVerifiedPublicKey(key) } }
@@ -147,6 +148,63 @@ struct KeyDetail: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// The tools that used a key, from the activity, each with a button to approve it.
+struct UsedBySection: View {
+    @Environment(AppModel.self) private var model
+    let key: Key
+    @State private var allowing: Criteria?
+    @State private var rules: [Settings.Rule] = []
+
+    private struct Use: Identifiable {
+        let criteria: Criteria
+        let last: String
+        var count: Int
+        var id: String { criteria.id }
+    }
+
+    /// Newest first, one row per tool and host.
+    private var uses: [Use] {
+        var out: [Use] = []
+        for entry in model.log where entry.line.key == key.name {
+            guard let c = entry.line.allow else { continue }
+            if let i = out.firstIndex(where: { $0.criteria == c }) {
+                out[i].count += 1
+            } else {
+                out.append(Use(criteria: c, last: entry.line.time, count: 1))
+            }
+        }
+        return out
+    }
+
+    var body: some View {
+        Section {
+            if uses.isEmpty {
+                Text("Not used since the activity log was started or cleared.").foregroundStyle(.secondary)
+            }
+            ForEach(uses) { use in
+                HStack {
+                    CriteriaText(criteria: use.criteria, showKey: false)
+                    Spacer()
+                    Text("\(use.count)× · \(formatTime(use.last))").font(.caption).foregroundStyle(.secondary)
+                    if rules.contains(where: { $0.criteria == use.criteria }) {
+                        Button("Approved…") { allowing = use.criteria }
+                    } else {
+                        Button("Allow…") { allowing = use.criteria }
+                    }
+                }
+            }
+        } header: {
+            Text("Used by")
+        }
+        .sheet(item: $allowing, onDismiss: { Task { await loadRules() } }) { AllowSheet(criteria: $0) }
+        .task(id: key.id) { await loadRules() }
+    }
+
+    private func loadRules() async {
+        rules = await model.loadSettings()?.rules ?? []
     }
 }
 
@@ -254,6 +312,8 @@ struct ActivityView: View {
     @State private var search = ""
     @State private var result = "all"
     @State private var confirmingClear = false
+    @State private var selection = Set<LogEntry.ID>()
+    @State private var allowing: Criteria?
 
     private var filtered: [LogEntry] {
         model.log.filter { e in
@@ -264,7 +324,7 @@ struct ActivityView: View {
     }
 
     var body: some View {
-        Table(filtered) {
+        Table(filtered, selection: $selection) {
             TableColumn("Time") { Text(formatTime($0.line.time)) }.width(min: 120, ideal: 140)
             TableColumn("Result") { entry in
                 Label(resultTitle(entry.line.result), systemImage: resultSymbol(entry.line.result))
@@ -278,6 +338,12 @@ struct ActivityView: View {
             }
             TableColumn("Note") { Text($0.line.error ?? "").foregroundStyle(.secondary).help($0.line.error ?? "") }
         }
+        .contextMenu(forSelectionType: LogEntry.ID.self) { ids in
+            if ids.count == 1, let entry = filtered.first(where: { $0.id == ids.first }), let allow = entry.line.allow {
+                Button("Allow This Tool…") { allowing = allow }
+            }
+        }
+        .sheet(item: $allowing) { AllowSheet(criteria: $0) }
         .searchable(text: $search, placement: .toolbar, prompt: "Key, host or program")
         .toolbar {
             ToolbarItem {
@@ -362,20 +428,12 @@ struct SettingsView: View {
         if let s = await model.loadSettings() { saved = s; edited = s }
     }
 
-    /// Names from the activity for the menus: only bare names (apps in Applications, programs in
-    /// system folders); others show as a path and need the full path in a rule.
-    static func names(_ all: [String]) -> [String] {
-        Array(Set(all.filter { !$0.isEmpty && !$0.hasPrefix("/") && !$0.hasPrefix("~") && $0 != "unknown program" })).sorted()
-    }
-
     @ViewBuilder
     private func form(_ s: Binding<Settings>) -> some View {
         Form {
             Section {
                 DurationPicker(title: "Remember an approval for", seconds: s.approveFor)
                 Text("Applies per program, host and key. A screen lock or sleep drops all approvals.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("A rule can remember an approval until the screen locks. Saving such a rule asks for Touch ID. Meant for keys that can only read, such as a deploy key for fetching in the background.")
                     .font(.caption).foregroundStyle(.secondary)
             } header: { Text("Approvals") }
             Section {
@@ -393,20 +451,7 @@ struct SettingsView: View {
                 Text("These notices disappear from Notification Center after a few seconds; exports, pairings and other changes to the vault stay. The first notification asks macOS for permission.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            RulesSection(title: "Host rules", placeholder: "github.com *.example.com", rules: s.hosts,
-                         suggestions: Array(Set(model.keys.flatMap(\.hosts))).sorted(), menuHelp: "Add a host of your keys",
-                         footer: "For matching hosts, from known_hosts. The first matching rule applies.")
-            RulesSection(title: "Key rules", placeholder: "prod staging-*", rules: s.keys,
-                         suggestions: model.keys.map(\.name).sorted(), menuHelp: "Add a key",
-                         footer: "For keys by name. Patterns like staging-* work too. If rules of several kinds match, the shorter duration applies, and notifying wins over not notifying.")
-            RulesSection(title: "App rules", placeholder: "Claude, IntelliJ IDEA", rules: s.apps,
-                         suggestions: Self.names(model.log.compactMap(\.line.app)), menuHelp: "Add an app from the activity",
-                         footer: "For the app a request comes from: by name for apps in Applications, otherwise by full path. Separate several with commas.",
-                         separators: [","])
-            RulesSection(title: "Program rules", placeholder: "git, scp", rules: s.programs,
-                         suggestions: Self.names(model.log.map(\.line.program)), menuHelp: "Add a program from the activity",
-                         footer: "For the program that started ssh, such as git: by name for programs in system and Homebrew folders, otherwise by full path.",
-                         separators: [","])
+            ApprovalsSection(rules: s.rules)
             AgentSection()
         }
         .formStyle(.grouped)
@@ -416,12 +461,7 @@ struct SettingsView: View {
             }
             ToolbarItem {
                 Button("Save") {
-                    guard var e = edited else { return }
-                    // An empty rule (added but not filled in) is left out instead of failing.
-                    e.hosts.removeAll(where: \.isEmpty)
-                    e.keys.removeAll(where: \.isEmpty)
-                    e.apps.removeAll(where: \.isEmpty)
-                    e.programs.removeAll(where: \.isEmpty)
+                    guard let e = edited else { return }
                     Task { if await model.saveSettings(e) { await load() } }
                 }
                 .keyboardShortcut("s")
@@ -431,76 +471,37 @@ struct SettingsView: View {
     }
 }
 
-private struct RulesSection: View {
-    let title: LocalizedStringKey
-    let placeholder: String
+/// The approved tools. Rules are made from the activity (Activity or a key's “Used by”), not
+/// typed in: names and paths come from what really asked.
+private struct ApprovalsSection: View {
     @Binding var rules: [Settings.Rule]
-    let suggestions: [String]
-    let menuHelp: LocalizedStringKey
-    let footer: LocalizedStringKey
-    /// Between patterns; apps and programs only split at commas (names with spaces).
-    var separators: Set<Character> = [" ", ","]
 
     var body: some View {
         Section {
-            ForEach($rules) { $rule in
-                RuleRow(rule: $rule, placeholder: placeholder, suggestions: suggestions, menuHelp: menuHelp, separators: separators) {
-                    rules.removeAll { $0.id == rule.id }
-                }
+            if rules.isEmpty {
+                Text("No approved tools yet.").foregroundStyle(.secondary)
             }
-            Button("Add Rule") { rules.append(.init(patterns: [], approveFor: 0)) }
+            ForEach($rules) { $rule in
+                ApprovalRow(rule: $rule) { rules.removeAll { $0.id == rule.id } }
+            }
         } header: {
-            Text(title)
+            Text("Approved tools")
         } footer: {
-            Text(footer).font(.caption).foregroundStyle(.secondary)
+            Text("Approve a tool from the Activity or from a key's “Used by” list. A rule applies when its key, host, app and program all match; if several match, the shorter duration applies. Until the screen locks is meant for keys that can only read, such as a deploy key for fetching in the background.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }
 
-/// One rule: free text for patterns (globs allowed), plus a menu with the known keys or hosts.
-/// The text is kept as typed, so spaces and commas between patterns survive while typing.
-private struct RuleRow: View {
+private struct ApprovalRow: View {
     @Binding var rule: Settings.Rule
-    let placeholder: String
-    let suggestions: [String]
-    let menuHelp: LocalizedStringKey
-    let separators: Set<Character>
     let remove: () -> Void
     @Environment(AppModel.self) private var model
-    @State private var text = ""
-
-    private func split(_ s: String) -> [String] {
-        s.split(whereSeparator: { separators.contains($0) }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-    }
-
-    private var joiner: String { separators.contains(" ") ? " " : ", " }
 
     var body: some View {
         HStack {
-            TextField("Patterns", text: $text, prompt: Text(placeholder))
-                .labelsHidden()
-                .onChange(of: text) { _, new in
-                    rule.patterns = split(new)
-                }
-            if !suggestions.isEmpty {
-                Menu {
-                    ForEach(suggestions, id: \.self) { name in
-                        Button { toggle(name) } label: {
-                            if rule.patterns.contains(name) {
-                                Label(name, systemImage: "checkmark")
-                            } else {
-                                Text(name)
-                            }
-                        }
-                    }
-                } label: {
-                    Image(systemName: "plus.circle")
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help(menuHelp)
-            }
+            CriteriaText(criteria: rule.criteria)
+            Spacer()
             if rule.needsConfirmation {
                 Button("Confirm…") { Task { _ = await model.confirmUntilLock() } }
                     .help("Not confirmed with Touch ID yet: counts as 15 minutes until then.")
@@ -513,20 +514,83 @@ private struct RuleRow: View {
             .buttonStyle(.borderless)
             .help("Remove rule")
         }
-        .onAppear { text = rule.patterns.joined(separator: joiner) }
-        .onChange(of: rule.patterns) { _, new in
-            // Revert or the menu changed the patterns: show them, unless the text already says so.
-            if split(text) != new {
-                text = new.joined(separator: joiner)
-            }
+    }
+}
+
+/// Key, host and tool of a rule in one line, the tool as in Activity (“git – Claude”).
+struct CriteriaText: View {
+    let criteria: Criteria
+    var showKey = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: tool).lineLimit(1).truncationMode(.middle).help(tool)
+            Text(verbatim: target).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
     }
 
-    private func toggle(_ name: String) {
-        var p = rule.patterns
-        if let i = p.firstIndex(of: name) { p.remove(at: i) } else { p.append(name) }
-        rule.patterns = p
-        text = p.joined(separator: " ")
+    private var tool: String {
+        let parts = [criteria.program, criteria.app].compactMap { $0 }.map(shortHome)
+        return parts.isEmpty ? String(localized: "any program") : parts.joined(separator: " – ")
+    }
+
+    private var target: String {
+        [showKey ? criteria.key : nil, criteria.host].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+private func shortHome(_ path: String) -> String {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+}
+
+/// Approves a tool for a key and host, from an entry of the activity.
+struct AllowSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let criteria: Criteria
+    @State private var duration = 300
+    @State private var notify: Bool?
+    @State private var existing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Allow This Tool").font(.title2.bold())
+            Form {
+                LabeledContent("Key", value: criteria.key ?? String(localized: "any key"))
+                LabeledContent("Host", value: criteria.host ?? String(localized: "any host"))
+                LabeledContent("App", value: criteria.app.map(shortHome) ?? String(localized: "any app"))
+                LabeledContent("Program", value: criteria.program.map(shortHome) ?? String(localized: "any program"))
+                DurationPicker(title: "Remember an approval for", seconds: $duration, inRule: true)
+                NotifyPicker(notify: $notify)
+            }
+            .formStyle(.grouped)
+            Text("Everything this app starts counts as this app, including commands of an AI agent. Until the screen locks is meant for keys that can only read; saving it asks for Touch ID.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                if existing {
+                    Button("Remove Approval", role: .destructive) {
+                        Task { if await model.removeApproval(criteria) { dismiss() } }
+                    }
+                }
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Allow") {
+                    Task { if await model.allow(criteria, duration: duration, notify: notify) { dismiss() } }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.busy != nil || (duration == Settings.Rule.unsetTag && notify == nil))
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .task {
+            if let rule = await model.loadSettings()?.rules.first(where: { $0.criteria == criteria }) {
+                existing = true
+                duration = rule.duration
+                notify = rule.notify
+            }
+        }
     }
 }
 

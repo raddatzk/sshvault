@@ -12,7 +12,8 @@ import (
 	"sshvault/internal/agent"
 )
 
-// Approval rules for keys, hosts, apps and programs (DESIGN.md, "Approval rules").
+// Approval rules (DESIGN.md, "Approval rules"): a tool approved for a key and host, made from
+// an entry of the activity.
 
 func target(key, app, program string) Target {
 	return Target{
@@ -25,164 +26,169 @@ func target(key, app, program string) Target {
 	}
 }
 
-const claude = "/Applications/Claude.app/Contents/MacOS/Claude"
+const (
+	claude = "/Applications/Claude.app/Contents/MacOS/Claude"
+	git    = "/opt/homebrew/bin/git"
+	other  = "/Applications/Other.app/Contents/MacOS/o"
+)
 
-func TestRulesForAppsAndPrograms(t *testing.T) {
+func TestMatchRules(t *testing.T) {
 	c, err := ParseConfig(strings.NewReader(`
 approve-for 1m
-app Claude
-  approve-for 5m
-app "IntelliJ IDEA" /Users/*/Apps/Tool.app
-  approve-for 0
-program git
-  approve-for 2m
-program /Users/x/bin/sync
+match key veyq-ro host github.com app Claude program git
   approve-for 10m
+match app "IntelliJ IDEA" program git
+  approve-for 5m
+match program /Users/x/bin/sync
+  approve-for 0
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
 	home, _ := os.UserHomeDir()
+	intellij := "/Applications/IntelliJ IDEA.app/Contents/MacOS/idea"
 	cases := []struct {
-		name         string
-		app, program string
-		want         time.Duration
+		name              string
+		key, app, program string
+		host              string
+		want              time.Duration
 	}{
-		{"app by name", claude, "/usr/bin/scp", 5 * time.Minute},
-		{"app and program: shorter wins", claude, "/opt/homebrew/bin/git", 2 * time.Minute},
-		{"name with a space", "/Applications/IntelliJ IDEA.app/Contents/MacOS/idea", "/usr/bin/scp", 0},
-		{"app by path", "/Users/x/Apps/Tool.app/Contents/MacOS/tool", "/usr/bin/scp", 0},
-		{"a name does not match outside /Applications", home + "/Downloads/Claude.app/Contents/MacOS/Claude", "/usr/bin/scp", time.Minute},
-		{"program by path", "/Applications/Other.app/Contents/MacOS/o", "/Users/x/bin/sync", 10 * time.Minute},
-		{"a name does not match outside system folders", "/Applications/Other.app/Contents/MacOS/o", home + "/bin/git", time.Minute},
-		{"nothing matches", "/Applications/Other.app/Contents/MacOS/o", "/usr/bin/scp", time.Minute},
+		{"all criteria", "veyq-ro", claude, git, "github.com", 10 * time.Minute},
+		{"another key", "github", claude, git, "github.com", time.Minute},
+		{"another host", "veyq-ro", claude, git, "gitlab.com", time.Minute},
+		{"another app", "veyq-ro", other, git, "github.com", time.Minute},
+		{"another program", "veyq-ro", claude, "/usr/bin/scp", "github.com", time.Minute},
+		{"a Claude.app outside /Applications", "veyq-ro", home + "/Downloads/Claude.app/Contents/MacOS/Claude", git, "github.com", time.Minute},
+		{"a git outside system folders", "veyq-ro", claude, home + "/bin/git", "github.com", time.Minute},
+		{"app name with a space, any key", "prod", intellij, git, "github.com", 5 * time.Minute},
+		{"program by path", "prod", other, "/Users/x/bin/sync", "github.com", 0},
 	}
 	for _, tc := range cases {
-		if got := c.Decide(target("work", tc.app, tc.program), nil).ApproveFor; got != tc.want {
+		tg := target(tc.key, tc.app, tc.program)
+		tg.HostNames = []string{tc.host}
+		if got := c.Decide(tg, nil).ApproveFor; got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
 
+func TestOverlappingRulesTakeTheStricterValue(t *testing.T) {
+	c, err := ParseConfig(strings.NewReader(`
+notify yes
+match key veyq-ro app Claude
+  approve-for 10m
+  notify no
+match host github.com
+  approve-for 2m
+match key veyq-ro
+  notify yes
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := c.Decide(target("veyq-ro", claude, git), nil)
+	if dec.ApproveFor != 2*time.Minute || !dec.Notify {
+		t.Fatalf("%+v: want the shorter duration and notify yes", dec)
+	}
+	tg := target("veyq-ro", claude, git)
+	tg.HostNames = []string{"gitlab.com"}
+	c.rules = c.rules[:1]
+	if dec := c.Decide(tg, nil); dec.ApproveFor != 10*time.Minute || dec.Notify {
+		t.Fatalf("one rule: %+v", dec)
+	}
+}
+
+func TestLegacyHostAndKeyRules(t *testing.T) {
+	c, err := ParseConfig(strings.NewReader(`
+host github.com *.example.com
+  approve-for 5m
+key prod
+  approve-for 0
+  notify no
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := c.Format()
+	for _, want := range []string{"match host github.com\n  approve-for 5m\n", "match host *.example.com\n  approve-for 5m\n", "match key prod\n  approve-for 0\n  notify no\n"} {
+		if !strings.Contains(f, want) {
+			t.Errorf("format lacks %q:\n%s", want, f)
+		}
+	}
+	if strings.Contains(f, "\nhost ") || strings.Contains(f, "\nkey ") {
+		t.Errorf("old syntax written back:\n%s", f)
+	}
+}
+
 func TestUntilLockNeedsConfirmation(t *testing.T) {
 	c, err := ParseConfig(strings.NewReader(`
-key veyq-ro
+match key veyq-ro app Claude
   approve-for until-lock
-host gitlab.com
+match host gitlab.com
   approve-for 1m
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	tg := target("veyq-ro", claude, "/opt/homebrew/bin/git")
+	const id = "match key veyq-ro app Claude"
+	tg := target("veyq-ro", claude, git)
 	dec := c.Decide(tg, nil)
-	if dec.ApproveFor != MaxApproveFor || !reflect.DeepEqual(dec.Unconfirmed, []string{"key veyq-ro"}) {
+	if dec.ApproveFor != MaxApproveFor || !reflect.DeepEqual(dec.Unconfirmed, []string{id}) {
 		t.Fatalf("unconfirmed: %+v", dec)
 	}
-	var asked []string
-	confirmed := func(id string, mac []byte) bool {
-		asked = append(asked, id+"="+string(mac))
-		return string(mac) == "ok"
-	}
+	confirmed := func(got string, mac []byte) bool { return got == id && string(mac) == "ok" }
 	if dec := c.Decide(tg, confirmed); dec.ApproveFor != MaxApproveFor {
 		t.Fatalf("without a stored confirmation: %+v", dec)
 	}
-	c.Confirmations = map[string][]byte{"key veyq-ro": []byte("ok")}
+	c.Confirmations = map[string][]byte{id: []byte("ok")}
 	if dec := c.Decide(tg, confirmed); dec.ApproveFor != UntilLock || dec.Unconfirmed != nil {
-		t.Fatalf("confirmed: %+v (asked %v)", dec, asked)
+		t.Fatalf("confirmed: %+v", dec)
 	}
-	c.Confirmations["key veyq-ro"] = []byte("forged")
+	c.Confirmations[id] = []byte("forged")
 	if dec := c.Decide(tg, confirmed); dec.ApproveFor != MaxApproveFor {
 		t.Fatalf("wrong MAC: %+v", dec)
 	}
-	// until-lock is the longest value: a shorter rule that matches as well wins.
-	c.Confirmations["key veyq-ro"] = []byte("ok")
+	c.Confirmations[id] = []byte("ok")
 	tg.HostNames = []string{"gitlab.com"}
 	if dec := c.Decide(tg, confirmed); dec.ApproveFor != time.Minute {
-		t.Fatalf("with a shorter host rule: %+v", dec)
+		t.Fatalf("with a shorter rule that matches as well: %+v", dec)
 	}
-}
-
-func TestNotifyPerRule(t *testing.T) {
-	c, err := ParseConfig(strings.NewReader(`
-notify yes
-key veyq-ro
-  notify no
-key github
-  approve-for 5m
-app Claude
-  notify no
-host github.com
-  notify yes
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	quietTarget := target("veyq-ro", "/Applications/Other.app/Contents/MacOS/o", "/opt/homebrew/bin/git")
-	quietTarget.HostNames = []string{"gitlab.com"}
-	if c.Decide(quietTarget, nil).Notify {
-		t.Error("key rule notify no")
-	}
-	if !c.Decide(target("veyq-ro", claude, "/opt/homebrew/bin/git"), nil).Notify {
-		t.Error("notify yes from the host rule wins over no")
-	}
-	other := target("github", "/Applications/Other.app/Contents/MacOS/o", "/opt/homebrew/bin/git")
-	other.HostNames = []string{"gitlab.com"}
-	if dec := c.Decide(other, nil); !dec.Notify || dec.ApproveFor != 5*time.Minute {
-		t.Errorf("a rule without notify keeps the default: %+v", dec)
-	}
-	c.Notify = false
-	if c.Decide(target("x", claude, "/usr/bin/scp"), nil).Notify != true {
-		t.Error("host rule notify yes over the default no")
+	if got := c.UntilLockRules(); !reflect.DeepEqual(got, []string{id}) {
+		t.Errorf("UntilLockRules: %v", got)
 	}
 }
 
 func TestRuleSyntax(t *testing.T) {
-	text := `approve-for 2m
+	c, err := ParseConfig(strings.NewReader(`approve-for 2m
 notify no
-notify-unlock yes
 
-host github.com
-  approve-for 5m
-
-key veyq-ro
+match program git app "IntelliJ IDEA" key veyq-ro host SHA256:abc
   approve-for until-lock
   notify no
-
-app "IntelliJ IDEA" Claude
-  notify yes
-
-program git
-  approve-for 0
-`
-	c, err := ParseConfig(strings.NewReader(text))
+`))
 	if err != nil {
 		t.Fatal(err)
 	}
+	want := "\nmatch key veyq-ro host SHA256:abc app \"IntelliJ IDEA\" program git\n  approve-for until-lock\n  notify no\n"
+	if !strings.Contains(c.Format(), want) {
+		t.Fatalf("format (fixed order of criteria):\n%s", c.Format())
+	}
 	again, err := ParseConfig(strings.NewReader(c.Format()))
-	if err != nil {
-		t.Fatalf("%v in\n%s", err, c.Format())
-	}
-	if !reflect.DeepEqual(c.JSON(), again.JSON()) {
-		t.Fatalf("Format/Parse changed the rules:\n%s", c.Format())
-	}
-	for _, want := range []string{"key veyq-ro\n  approve-for until-lock\n  notify no\n", "app \"IntelliJ IDEA\" Claude\n  notify yes\n", "program git\n  approve-for 0\n"} {
-		if !strings.Contains(c.Format(), want) {
-			t.Errorf("format lacks %q:\n%s", want, c.Format())
-		}
-	}
-	if got := c.UntilLockRules(); !reflect.DeepEqual(got, []string{"key veyq-ro"}) {
-		t.Errorf("UntilLockRules: %v", got)
+	if err != nil || !reflect.DeepEqual(c.JSON(), again.JSON()) {
+		t.Fatalf("Format/Parse: %v\n%s", err, c.Format())
 	}
 
 	for name, bad := range map[string]string{
-		"until-lock globally":       "approve-for until-lock",
-		"notify-unlock in a rule":   "key a\n notify-unlock no",
-		"rule without settings":     "app Claude",
-		"unterminated quote":        "app \"IntelliJ IDEA\n approve-for 0",
-		"space in a host pattern":   "host \"a b\"\n approve-for 0",
-		"notify needs yes or no":    "key a\n notify maybe",
-		"program without a pattern": "program\n approve-for 0",
+		"until-lock globally":     "approve-for until-lock",
+		"notify-unlock in a rule": "match key a\n notify-unlock no",
+		"rule without settings":   "match app Claude",
+		"match without criteria":  "match\n approve-for 0",
+		"odd number of words":     "match key\n approve-for 0",
+		"unknown criterion":       "match user git\n approve-for 0",
+		"criterion twice":         "match key a key b\n approve-for 0",
+		"unterminated quote":      "match app \"IntelliJ IDEA\n approve-for 0",
+		"space in a host":         "match host \"a b\"\n approve-for 0",
+		"app and program kinds":   "app Claude\n approve-for 0",
 	} {
 		if _, err := ParseConfig(strings.NewReader(bad)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -192,52 +198,96 @@ program git
 
 func TestRulesJSON(t *testing.T) {
 	c, err := ParseConfig(strings.NewReader(`
-key veyq-ro
+match key veyq-ro app Claude
   approve-for until-lock
   notify no
-app "IntelliJ IDEA"
+match app "IntelliJ IDEA"
   approve-for 5m
-program git
-  notify yes
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Confirmations = map[string][]byte{"key veyq-ro": []byte("mac")}
+	c.Confirmations = map[string][]byte{"match key veyq-ro app Claude": []byte("mac")}
 	raw, _ := json.Marshal(c.JSON())
-	for _, want := range []string{
-		`"keys":[{"patterns":["veyq-ro"],"until_lock":true,"notify":false,"confirmed":true}]`,
-		`"apps":[{"patterns":["IntelliJ IDEA"],"approve_for":300}]`,
-		`"programs":[{"patterns":["git"],"notify":true}]`,
-		`"hosts":[]`,
-	} {
-		if !strings.Contains(string(raw), want) {
-			t.Errorf("JSON lacks %s:\n%s", want, raw)
-		}
+	want := `"rules":[{"key":"veyq-ro","app":"Claude","until_lock":true,"notify":false,"confirmed":true},{"app":"IntelliJ IDEA","approve_for":300}]`
+	if !strings.Contains(string(raw), want) {
+		t.Fatalf("JSON:\n%s\nwant %s", raw, want)
 	}
-	// The app sends "confirmed" back; it is ignored as input.
 	var j ConfigJSON
 	if err := json.Unmarshal(raw, &j); err != nil {
 		t.Fatal(err)
 	}
-	back, err := ConfigFromJSON(j)
-	if err != nil {
-		t.Fatal(err)
+	back, err := ConfigFromJSON(j) // "confirmed" comes back from the app and is ignored
+	if err != nil || back.Format() != c.Format() {
+		t.Fatalf("round trip: %v\n%s", err, back.Format())
 	}
-	if back.Format() != c.Format() {
-		t.Fatalf("round trip:\n%s\nwant\n%s", back.Format(), c.Format())
-	}
-
-	five, yes := 300, true
+	five := 300
 	for name, r := range map[string]RuleJSON{
-		"until-lock and a duration": {Patterns: []string{"a"}, ApproveFor: &five, UntilLock: true},
-		"neither":                   {Patterns: []string{"a"}},
-		"newline in a pattern":      {Patterns: []string{"a\nb"}, Notify: &yes},
-		"quote in a pattern":        {Patterns: []string{`a"b`}, Notify: &yes},
+		"until-lock and a duration": {Criteria: Criteria{Key: "a"}, ApproveFor: &five, UntilLock: true},
+		"no setting":                {Criteria: Criteria{Key: "a"}},
+		"no criteria":               {ApproveFor: &five},
+		"quote in an app":           {Criteria: Criteria{App: `a"b`}, ApproveFor: &five},
 	} {
-		if _, err := ConfigFromJSON(ConfigJSON{ApproveFor: 60, Apps: []RuleJSON{r}}); err == nil {
+		if _, err := ConfigFromJSON(ConfigJSON{ApproveFor: 60, Rules: []RuleJSON{r}}); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// A log entry proposes the rule for exactly its key, host, app and program.
+func TestAllowFor(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	cases := []struct {
+		name string
+		line LogLine
+		want *Criteria
+	}{
+		{"names where the dialog shows names",
+			LogLine{Result: "signed", Key: "veyq-ro", Host: "github.com", ProgramPath: git, AppPath: "/Applications/Claude.app"},
+			&Criteria{Key: "veyq-ro", Host: "github.com", App: "Claude", Program: "git"}},
+		{"paths elsewhere",
+			LogLine{Result: "denied", Key: "veyq-ro", HostFP: "SHA256:abc", ProgramPath: home + "/bin/sync", AppPath: home + "/Library/Claude/claude.app"},
+			&Criteria{Key: "veyq-ro", Host: "SHA256:abc", App: home + "/Library/Claude/claude.app", Program: home + "/bin/sync"}},
+		{"entries from before the paths",
+			LogLine{Result: "signed", Key: "veyq-ro", Host: "github.com", Program: "~/bin/sync", App: "Claude"},
+			&Criteria{Key: "veyq-ro", Host: "github.com", App: "Claude", Program: home + "/bin/sync"}},
+		{"without an app", LogLine{Result: "signed", Key: "k", Program: "launchd-helper", ProgramPath: "/usr/local/bin/launchd-helper"},
+			&Criteria{Key: "k", Program: "launchd-helper"}},
+		{"not a signature", LogLine{Result: "exported", Key: "k", Program: "zsh"}, nil},
+		{"no key", LogLine{Result: "signed", Program: "git"}, nil},
+	}
+	for _, tc := range cases {
+		if got := AllowFor(tc.line); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+
+	// The proposed rule matches the request it came from, and only that tool.
+	f := newFixture(t, "")
+	logFile := filepath.Join(t.TempDir(), "sign.log")
+	var published LogLine
+	au := &Audit{Approver: f.a, File: logFile, Publish: func(l LogLine) { published = l }, Log: quiet}
+	au.Record(agent.Event{Request: f.req("veyq-ro"), Alg: "ssh-ed25519"})
+	lines, err := ReadLog(logFile, 0)
+	if err != nil || len(lines) != 1 || lines[0].Allow == nil || !reflect.DeepEqual(published.Allow, lines[0].Allow) {
+		t.Fatalf("log: %+v, published %+v, %v", lines, published, err)
+	}
+	if raw, _ := os.ReadFile(logFile); strings.Contains(string(raw), `"allow"`) {
+		t.Fatal(`"allow" must not be stored`)
+	}
+	cr := *lines[0].Allow
+	if cr != (Criteria{Key: "veyq-ro", Host: "github.com", App: "iTerm", Program: "git"}) {
+		t.Fatalf("criteria: %+v", cr)
+	}
+	cfg := &Config{ApproveFor: time.Minute, rules: []rule{{Criteria: cr, approveFor: 10 * time.Minute, hasApprove: true}}}
+	d := f.a.Describe(f.req("veyq-ro"))
+	tg := Target{HostNames: d.HostNames, HostFP: d.HostFP, Key: "veyq-ro", Process: d.Process}
+	if got := cfg.Decide(tg, nil).ApproveFor; got != 10*time.Minute {
+		t.Fatalf("the rule does not match its own request: %v", got)
+	}
+	tg.Key = "github"
+	if got := cfg.Decide(tg, nil).ApproveFor; got != time.Minute {
+		t.Fatalf("the rule matches another key: %v", got)
 	}
 }
 
@@ -246,7 +296,7 @@ func TestConfirmationsFile(t *testing.T) {
 	if m, err := LoadConfirmations(file); err != nil || len(m) != 0 {
 		t.Fatalf("missing file: %v %v", m, err)
 	}
-	want := map[string][]byte{"key veyq-ro": {1, 2, 3}, `app "IntelliJ IDEA"`: {4}}
+	want := map[string][]byte{"match key veyq-ro": {1, 2, 3}, `match app "IntelliJ IDEA"`: {4}}
 	if err := WriteConfirmations(file, want); err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +311,13 @@ func TestConfirmationsFile(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(c.Confirmations, want) {
 		t.Fatalf("LoadConfig: %+v %v", c, err)
 	}
-	if string(ConfirmationData("key a")) == string(ConfirmationData("key b")) {
+	if err := WriteConfirmations(file, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file + ".mac"); !os.IsNotExist(err) {
+		t.Fatal("config.mac stays without confirmations")
+	}
+	if string(ConfirmationData("match key a")) == string(ConfirmationData("match key b")) {
 		t.Fatal("confirmation data must depend on the rule")
 	}
 }
@@ -269,14 +325,14 @@ func TestConfirmationsFile(t *testing.T) {
 // The approver: an until-lock approval outlasts the 15 minutes but not a lock, only once
 // confirmed, and only for the verified key name.
 func TestUntilLockApprovals(t *testing.T) {
-	f := newFixture(t, "key veyq-ro\n  approve-for until-lock\n")
-	f.a.Config.Confirmations = map[string][]byte{"key veyq-ro": []byte("mac")}
-	unlocked := true
+	const id = "match key veyq-ro"
+	f := newFixture(t, "match key veyq-ro\n  approve-for until-lock\n")
+	f.a.Config.Confirmations = map[string][]byte{id: []byte("mac")}
 	f.a.ConfigMAC = func(data []byte) ([]byte, bool) {
-		if string(data) != string(ConfirmationData("key veyq-ro")) {
-			return []byte("other"), unlocked
+		if string(data) != string(ConfirmationData(id)) {
+			return []byte("other"), true
 		}
-		return []byte("mac"), unlocked
+		return []byte("mac"), true
 	}
 
 	if err := f.a.Approve(f.req("veyq-ro")); err != nil {
@@ -294,7 +350,7 @@ func TestUntilLockApprovals(t *testing.T) {
 
 	// Without a valid confirmation it counts as 15 minutes.
 	f.a.Clear()
-	f.a.Config.Confirmations = map[string][]byte{"key veyq-ro": []byte("forged")}
+	f.a.Config.Confirmations = map[string][]byte{id: []byte("forged")}
 	f.a.Approve(f.req("veyq-ro"))
 	f.clock.advance(16 * time.Minute)
 	f.a.Approve(f.req("veyq-ro"))
@@ -305,7 +361,7 @@ func TestUntilLockApprovals(t *testing.T) {
 	// The name before unlocking comes from unauthenticated data: the rule applies to the
 	// verified name, never to the one in the request.
 	f.a.Clear()
-	f.a.Config.Confirmations = map[string][]byte{"key veyq-ro": []byte("mac")}
+	f.a.Config.Confirmations = map[string][]byte{id: []byte("mac")}
 	f.a.VerifiedName = func(fp string) (string, bool) { return "github", true }
 	f.a.Approve(f.req("veyq-ro"))
 	f.clock.advance(2 * time.Minute)
@@ -316,7 +372,7 @@ func TestUntilLockApprovals(t *testing.T) {
 }
 
 func TestAuditNotifyPerRule(t *testing.T) {
-	f := newFixture(t, "key veyq-ro\n  notify no\n")
+	f := newFixture(t, "match key veyq-ro\n  notify no\n")
 	var notes int
 	au := &Audit{Approver: f.a, File: filepath.Join(t.TempDir(), "sign.log"), Notify: func(string, string) { notes++ }, Log: quiet}
 	au.Record(agent.Event{Request: f.req("veyq-ro"), Alg: "ssh-ed25519"})

@@ -133,7 +133,7 @@ Decided 2 Dec 2026: every approval and unlock accepts **Touch ID or the Mac pass
 - Socket at `~/Library/Application Support/sshvault/agent.sock`, folder `0700`, socket `0600`. Unix socket paths are limited to 103 bytes on macOS; the agent checks this up front. An orphaned socket is replaced, a running agent is not.
 - In `~/.ssh/config`: `Host *` → `IdentityAgent` pointing to this socket (or per host through the generated `~/.ssh/sshvault/config`). `SSH_AUTH_SOCK` is not touched.
 - sshvault never touches `SSH_AUTH_SOCK`, so tools that rely on it (e.g. commit signing through the macOS agent) keep working. Some programs set `SSH_AUTH_SOCK` themselves, so a signing setup should not depend on its value.
-- Approval duration in `~/Library/Application Support/sshvault/config`, deliberately local and not in iCloud. Default is 1 minute, upper limit 15 minutes. Rules per host (name pattern from known_hosts or `SHA256:` fingerprint), key, app and program, with `until-lock` for confirmed rules (see "Approval rules for background tools"). `notify yes|no` toggles the notification after each signature, globally or per rule, `notify-unlock yes|no` (default yes) the one when the agent unlocks the vault and when a lock closes it again. The latter only covers the agent's own unlocks; a process unwrapping the vault key on its own is not seen. An error in the file prevents startup.
+- Approval duration in `~/Library/Application Support/sshvault/config`, deliberately local and not in iCloud. Default is 1 minute, upper limit 15 minutes. Rules approve a tool for a key and host (criteria key, host, app, program; made from the activity), with `until-lock` for confirmed rules (see "Approval rules for background tools"). `notify yes|no` toggles the notification after each signature, globally or per rule, `notify-unlock yes|no` (default yes) the one when the agent unlocks the vault and when a lock closes it again. The latter only covers the agent's own unlocks; a process unwrapping the vault key on its own is not seen. An error in the file prevents startup.
 - Locking: `sshvault-se watch` reports screen lock, screen saver, sleep, sleeping displays and user switching. The agent then discards all approvals and the vault key. If the watcher is not running, safe mode applies until it is restarted (every 5 s): no approvals in the cache, and the vault key is discarded after every signature. Forged lock notifications from a local process can only cause additional locking.
 
 ## M6: App, Developer ID and cask (planned)
@@ -275,7 +275,11 @@ Limits: the alias only selects; enforcement comes from `hosts` and the dialog. C
 - **The cap turns them into dialogs.** Approvals last at most 15 minutes, so each fetch is a Touch ID dialog nobody expects. Such dialogs teach people to approve without reading, which is the main risk from the threat model.
 - **How 1Password avoids it.** 1Password remembers an approval per application, including its subprocesses, until it locks. That one grant then also covers pushes, commit signatures and logins to other hosts.
 
-**Approach.** The config gets general rules for keys, hosts and requesting apps. Each rule can set how long an approval lasts, up to "until the screen locks", and whether a signature shows a notification. sshvault does not decide what is safe to approve for long; the user does, per key, host or app.
+**Approach.** Rules approve a tool, a program in an app, for a key and host. Each rule can set how long an approval lasts, up to "until the screen locks", and whether a signature shows a notification. sshvault does not decide what is safe to approve for long; the user does, per tool and key.
+
+**Rules come from the activity, not from typing.** `sign.log` records for every request the key, host, program and app, with their paths since 3 Dec 2026 (`program_path`, `app_path`). The user approves an entry from there: in the app, “Allow This Tool…” on an entry under Activity, or the “Used by” list of a key, which groups the activity by tool and host. `AllowFor` (Go) turns an entry into the rule's criteria. `sshvault log --json` and the agent's events carry them as `allow`, computed when read, never stored.
+- **Why.** Names and paths typed by hand are error-prone: a typo matches nothing, and a pattern that is too broad matches too much. A rule from an entry names exactly what asked.
+- **Manual rules are gone from the app.** The first version had free-text rules per host, key, app and program, decided on 3 Dec 2026 and replaced the same day. The file can still be edited by hand.
 
 Making such a decision sensible is the user's part, and the README gives a recipe. Agents and background tools get narrow credentials of their own, as usually advised for coding agents:
 
@@ -283,7 +287,7 @@ Making such a decision sensible is the user's part, and the README gives a recip
 - **Fetch through that key's alias**, push with the normal key:
   - `git remote set-url origin git@github-veyq:owner/veyq.git`
   - `git remote set-url --push origin git@github.com:owner/veyq.git`
-- **A rule for that key** with `approve-for until-lock`.
+- **Approve the fetch** from the activity with `approve-for until-lock`.
 
 Everything stays SSH.
 
@@ -293,44 +297,34 @@ Everything stays SSH.
 approve-for 1m
 notify yes
 
-key veyq-ro
+match key veyq-ro host github.com app Claude program git
   approve-for until-lock
   notify no
-
-app /Applications/Claude.app
-  approve-for 5m
-
-program git
-  approve-for 2m
-
-host *.prod.example.com
-  approve-for 0
 ```
 
-- **Rule kinds.** `host` and `key` stay as they are. New are `app` and `program`:
-  - `app` matches the app in the parent chain, the first `.app`.
-  - `program` matches the program, the first link above ssh that is not a shell.
+- **Criteria.** `key`, `host`, `app` and `program`, each at most once, in any order; at least one. A rule applies when all of its criteria match.
+  - `host`: a name from known_hosts or a `SHA256:` fingerprint (an entry for an unknown host proposes the fingerprint). An unknown host matches no host criterion.
+  - `app` matches the app in the parent chain (the first `.app`), `program` the program (the first link above ssh that is not a shell).
+  - An entry without an app proposes no app criterion, so that rule matches the program in any app.
 - **How names match.** They match like the dialog names them:
   - A bare name (`Claude`, `git`) matches only apps in `/Applications` or `/System/Applications`, and programs in the system and Homebrew folders.
-  - Anything elsewhere matches only by its full path.
+  - Anything elsewhere matches only by its full path, and `AllowFor` proposes the full path for it.
   - So a `Claude.app` in `~/Downloads` does not match `app Claude`.
 - **Settings in a rule.** `approve-for` (0 up to 15 minutes, or `until-lock`) and `notify yes|no`. Until now `notify` was global only.
-- **Several matching rules.** Within one kind, the first matching rule that sets a value applies, per setting (a rule with only `notify` does not stop the next rule's `approve-for`). Across kinds, the stricter value of each setting wins: the shorter `approve-for` (`until-lock` is the longest), and `notify yes` over `no`.
-  - A long rule therefore only takes effect where no shorter rule matches as well. In the example above, `veyq-ro` fetched by git under Claude gets only 2 minutes, because the `app` and `program` rules match as well. For the recipe, the key rule stands alone.
-  - The defaults at the top apply only to settings no matching rule sets.
-  - `until-lock` only in rules, not as the default.
-- **Syntax.** Patterns are globs. App names may contain spaces: `app "IntelliJ IDEA"` in the file, and in JSON, patterns of other kinds may not. A rule needs `approve-for` or `notify`.
+- **Several matching rules.** The stricter value of each setting wins: the shorter `approve-for` (`until-lock` is the longest), and `notify yes` over `no`. The defaults at the top apply only to settings no matching rule sets. `until-lock` only in rules, not as the default.
+- **Syntax.** Patterns are globs. App names and paths may contain spaces (`app "IntelliJ IDEA"`), the other criteria may not. A rule needs `approve-for` or `notify`. The app saves a new rule first and replaces one with the same criteria.
+- **Older files.** `host` and `key` rules with several patterns are still read, one `match` rule per pattern with the same settings. The next write stores them as `match` rules. Their meaning is unchanged: before, the shorter value won as well.
 - **What stays unchanged.** The cache key stays SSH key + host key + user + program + app. Screen lock, sleep and user switching drop every approval, `until-lock` included, and safe mode still disables caching.
-- **Key rules use the verified name.** Before the first unlock the key's name comes from the unauthenticated list in iCloud. The approver reads the rules after the dialog and takes the name from the verified manifest (`VerifiedName`). Otherwise a name swapped in iCloud could give the personal key the rule of the deploy key, and the cache would keep that approval under the key's fingerprint.
+- **Key criteria use the verified name.** Before the first unlock the key's name comes from the unauthenticated list in iCloud. The approver reads the rules after the dialog and takes the name from the verified manifest (`VerifiedName`). Otherwise a name swapped in iCloud could give the personal key the rule of the deploy key, and the cache would keep that approval under the key's fingerprint.
 - **Result for the recipe.** One dialog per app after each unlock of the Mac: the first background fetch. After that, the fetches run quietly until the screen locks.
 
 **Long rules need Touch ID.**
 
 - **The danger.** The config file is local and writable by every process of the user. If a rule in it could grant `until-lock`, such a process could write `app * approve-for until-lock` and restart the agent.
 - **Confirmation.** So `until-lock` only takes effect once confirmed, and confirming needs the unlocked vault:
-  - `sshvault config --set-json` (Settings in the app) unlocks the vault when it saves new `until-lock` rules. One dialog names them all: `allow approvals until the screen locks for key veyq-ro`. If the dialog is cancelled, nothing is written.
+  - `sshvault config --set-json` (Settings in the app) unlocks the vault when it saves new `until-lock` rules. One dialog names them all: `allow approvals until the screen locks for key veyq-ro host github.com app Claude program git`. If the dialog is cancelled, nothing is written.
   - `sshvault config --confirm` confirms all `until-lock` rules again, after editing the file by hand or a rotation. It writes only `config.mac` and leaves the file and its comments alone. The app shows "Confirm…" next to a rule without a confirmation.
-  - `config.mac` next to the config holds one HMAC-SHA256 per rule, keyed by its canonical text (`{"until_lock": {"key veyq-ro": "<base64>"}}`). The MAC covers `sshvault/v1/until-lock`, a NUL and the rule text. Its key comes from the vault key by HKDF (`crypto/hkdf`, salt = vault ID, info `sshvault/v1/config-mac`), next to the other derived keys.
+  - `config.mac` next to the config holds one HMAC-SHA256 per rule, keyed by its canonical text (`{"until_lock": {"match key veyq-ro host github.com": "<base64>"}}`). The MAC covers `sshvault/v1/until-lock`, a NUL and the rule text. Its key comes from the vault key by HKDF (`crypto/hkdf`, salt = vault ID, info `sshvault/v1/config-mac`), next to the other derived keys.
   - Confirmations of rules that are gone are dropped when saving. `--json` reports `confirmed` per `until-lock` rule, which only says that an entry exists: whether it is valid only the vault key can tell.
   - The change goes to `sign.log` (`until-lock-allowed`, with the rules), and a notification for it stays.
 - **Unconfirmed rules.** A hand-edited `until-lock` rule without a valid MAC counts as 15 minutes, and the agent logs a warning.
@@ -341,11 +335,12 @@ host *.prod.example.com
 **Threat model.**
 
 - **Accepted risk.** A confirmed `until-lock` rule lets every process of the user that runs under the same program and app sign with that key, for that host, without a dialog until the screen locks. This includes an agent following injected instructions.
-- **How wide that is depends on the rule.** A read-only deploy key exposes one repository. `app Claude` with the personal key exposes everything that key can do, which is how 1Password behaves by default.
+- **How wide that is depends on the rule.** A read-only deploy key exposes one repository. A rule for Claude with the personal key exposes everything that key can do from Claude, which is about how 1Password behaves by default.
 - **What protects it.** The confirmation dialog names the rule. The README recommends read-only keys and warns against long rules for keys that can write.
 
 **Considered and dropped.**
 
+- **Free-text rules per host, key, app and program** (the first version): error-prone, and their combination by the shorter value could not say "this tool for this key".
 - **A read-only flag in the vault entry, required for `until-lock`.** It was the first draft. It is safer by default, but less general, and sshvault could not check the flag anyway.
 - **Sliding windows** (an approval renews on each use): no clear end, and a lock does the same job better.
 - **Telling fetches from pushes by `git-upload-pack` vs `git-receive-pack` on ssh's command line:** the signature authenticates the whole connection, so whoever gets it can then run either command.

@@ -15,8 +15,9 @@ import (
 // Editing the configuration from the app (M6.2): JSON in and out, written back in canonical form.
 // Durations are whole seconds.
 
+// RuleJSON is a rule: its criteria and what it sets.
 type RuleJSON struct {
-	Patterns []string `json:"patterns"`
+	Criteria
 	// ApproveFor in seconds; nil if the rule does not set it (only notify).
 	ApproveFor *int `json:"approve_for,omitempty"`
 	// UntilLock instead of ApproveFor: until the screen locks.
@@ -31,39 +32,32 @@ type ConfigJSON struct {
 	ApproveFor   int        `json:"approve_for"`
 	Notify       bool       `json:"notify"`
 	NotifyUnlock bool       `json:"notify_unlock"`
-	Hosts        []RuleJSON `json:"hosts"`
-	Keys         []RuleJSON `json:"keys"`
-	Apps         []RuleJSON `json:"apps"`
-	Programs     []RuleJSON `json:"programs"`
+	Rules        []RuleJSON `json:"rules"`
 }
 
 func (c *Config) JSON() ConfigJSON {
-	return ConfigJSON{
+	j := ConfigJSON{
 		ApproveFor: int(c.ApproveFor / time.Second), Notify: c.Notify, NotifyUnlock: c.NotifyUnlock,
-		Hosts: c.rulesJSON(c.hosts), Keys: c.rulesJSON(c.keys), Apps: c.rulesJSON(c.apps), Programs: c.rulesJSON(c.programs),
+		Rules: make([]RuleJSON, 0, len(c.rules)),
 	}
-}
-
-func (c *Config) rulesJSON(rs []rule) []RuleJSON {
-	out := make([]RuleJSON, 0, len(rs))
-	for _, r := range rs {
-		j := RuleJSON{Patterns: append([]string(nil), r.patterns...)}
+	for _, r := range c.rules {
+		rj := RuleJSON{Criteria: r.Criteria}
 		switch {
 		case r.hasApprove && r.approveFor == UntilLock:
-			j.UntilLock = true
+			rj.UntilLock = true
 			_, ok := c.Confirmations[r.id()]
-			j.Confirmed = &ok
+			rj.Confirmed = &ok
 		case r.hasApprove:
 			s := int(r.approveFor / time.Second)
-			j.ApproveFor = &s
+			rj.ApproveFor = &s
 		}
 		if r.hasNotify {
 			n := r.notify
-			j.Notify = &n
+			rj.Notify = &n
 		}
-		out = append(out, j)
+		j.Rules = append(j.Rules, rj)
 	}
-	return out
+	return j
 }
 
 // ConfigFromJSON validates like ParseConfig does for the file.
@@ -73,39 +67,30 @@ func ConfigFromJSON(j ConfigJSON) (*Config, error) {
 		return nil, fmt.Errorf("approve-for: %w", err)
 	}
 	c := &Config{ApproveFor: d, Notify: j.Notify, NotifyUnlock: j.NotifyUnlock}
-	for i, rules := range [][]RuleJSON{j.Hosts, j.Keys, j.Apps, j.Programs} {
-		kind := ruleKinds[i]
-		for _, rj := range rules {
-			if len(rj.Patterns) == 0 {
-				return nil, fmt.Errorf("%s rule without pattern", kind)
-			}
-			r := rule{kind: kind}
-			for _, p := range rj.Patterns {
-				p, err := checkPattern(kind, p)
-				if err != nil {
-					return nil, err
-				}
-				r.patterns = append(r.patterns, p)
-			}
-			switch {
-			case rj.UntilLock && rj.ApproveFor != nil:
-				return nil, fmt.Errorf("%s: either approve_for or until_lock", r.id())
-			case rj.UntilLock:
-				r.approveFor, r.hasApprove = UntilLock, true
-			case rj.ApproveFor != nil:
-				if r.approveFor, err = seconds(*rj.ApproveFor); err != nil {
-					return nil, fmt.Errorf("%s: %w", r.id(), err)
-				}
-				r.hasApprove = true
-			}
-			if rj.Notify != nil {
-				r.notify, r.hasNotify = *rj.Notify, true
-			}
-			if !r.hasApprove && !r.hasNotify {
-				return nil, fmt.Errorf("%s: no approve_for, until_lock or notify", r.id())
-			}
-			*c.rules(kind) = append(*c.rules(kind), r)
+	for _, rj := range j.Rules {
+		cr, err := rj.Criteria.validate()
+		if err != nil {
+			return nil, err
 		}
+		r := rule{Criteria: cr}
+		switch {
+		case rj.UntilLock && rj.ApproveFor != nil:
+			return nil, fmt.Errorf("%s: either approve_for or until_lock", r.id())
+		case rj.UntilLock:
+			r.approveFor, r.hasApprove = UntilLock, true
+		case rj.ApproveFor != nil:
+			if r.approveFor, err = seconds(*rj.ApproveFor); err != nil {
+				return nil, fmt.Errorf("%s: %w", r.id(), err)
+			}
+			r.hasApprove = true
+		}
+		if rj.Notify != nil {
+			r.notify, r.hasNotify = *rj.Notify, true
+		}
+		if !r.hasApprove && !r.hasNotify {
+			return nil, fmt.Errorf("%s: no approve_for, until_lock or notify", r.id())
+		}
+		c.rules = append(c.rules, r)
 	}
 	return c, nil
 }
@@ -125,15 +110,13 @@ func (c *Config) Format() string {
 	fmt.Fprintf(&b, "approve-for %s\n", formatDuration(c.ApproveFor))
 	fmt.Fprintf(&b, "notify %s\n", yesNo(c.Notify))
 	fmt.Fprintf(&b, "notify-unlock %s\n", yesNo(c.NotifyUnlock))
-	for _, kind := range ruleKinds {
-		for _, r := range *c.rules(kind) {
-			fmt.Fprintf(&b, "\n%s\n", r.id())
-			if r.hasApprove {
-				fmt.Fprintf(&b, "  approve-for %s\n", formatDuration(r.approveFor))
-			}
-			if r.hasNotify {
-				fmt.Fprintf(&b, "  notify %s\n", yesNo(r.notify))
-			}
+	for _, r := range c.rules {
+		fmt.Fprintf(&b, "\n%s\n", r.id())
+		if r.hasApprove {
+			fmt.Fprintf(&b, "  approve-for %s\n", formatDuration(r.approveFor))
+		}
+		if r.hasNotify {
+			fmt.Fprintf(&b, "  notify %s\n", yesNo(r.notify))
 		}
 	}
 	return b.String()

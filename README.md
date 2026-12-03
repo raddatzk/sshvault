@@ -129,29 +129,23 @@ You get one dialog, *“sshvault-se” wants to unlock the SSH vault and use the
 
 - Every login shows a Touch ID dialog with program, key, user and target host. The first one after a lock also unlocks the vault ("unlock the SSH vault and …").
 - An approval is reused for 1 minute for the same key, host, remote user, program and app. Screen lock, screensaver, sleep and user switching drop all approvals and the vault key.
-- Settings in `~/Library/Application Support/sshvault/config` (local, not synced), or in the app under Settings. After editing the file, run `sshvault config --confirm` if it has `until-lock` rules, and restart the agent: `brew services restart sshvault`, or `launchctl kickstart -k gui/$(id -u)/sshvault.agent` when installed from source. Saving with `sshvault config --set-json` or in the app reloads it by itself.
+- Settings in `~/Library/Application Support/sshvault/config` (local, not synced), or in the app under Settings. Saving with `sshvault config --set-json` or in the app reloads the agent by itself. After editing the file by hand, run `sshvault config --confirm` if it has `until-lock` rules, and restart the agent: `brew services restart sshvault`, or `launchctl kickstart -k gui/$(id -u)/sshvault.agent` when installed from source.
 
   ```
   approve-for 1m          # default, at most 15m
   notify yes              # notification after every signature
   notify-unlock yes       # notification when the vault is unlocked and locked again
-  host github.com
-    approve-for 5m
-  key prod
-    approve-for 0         # ask every time
-  app "IntelliJ IDEA"     # by name for apps in /Applications, otherwise by full path
-    approve-for 2m
-  program git             # the program that started ssh
-    notify no
-  key veyq-ro             # a read-only deploy key, see below
+  match key veyq-ro host github.com app Claude program git
     approve-for until-lock
     notify no
   ```
 
-  - Rules exist for hosts, keys, apps and programs. Each sets `approve-for`, `notify`, or both.
-  - Within one kind the first matching rule counts. If rules of several kinds match, the shorter duration wins, and `notify yes` wins over `no`.
-  - `approve-for until-lock` keeps an approval until the screen locks, sleep or user switching. It only takes effect once you confirmed it with Touch ID: `sshvault config --confirm`, or saving the rule in the app. Until then it counts as 15 minutes. The confirmation is tied to the vault key, so a process that edits the file cannot grant it.
-  - Give `until-lock` only to keys that cannot do much harm. Every process of yours under the same program and app can then sign with that key without a dialog until the screen locks. That includes an AI agent following instructions it found somewhere.
+  - **Approving tools.** A rule approves a tool, a program in an app, for a key and host. You do not type it: in the app, right-click an entry under Activity and choose “Allow This Tool…”, or use the “Used by” list of a key. The entry already has the exact key, host, app and program.
+  - **What a rule sets.** `approve-for` (0 up to 15 minutes, or `until-lock`), `notify`, or both. A rule applies when all of its criteria match. If several apply, the shorter duration wins, and `notify yes` wins over `no`.
+  - **Names and paths.** Apps in `/Applications` and programs in system and Homebrew folders are matched by name, everything else by full path. So a `Claude.app` in `~/Downloads` is not “Claude”.
+  - **`until-lock`.** It keeps an approval until the screen locks, sleep or user switching. It only takes effect once confirmed with Touch ID: saving it in the app, or `sshvault config --confirm`. Until then it counts as 15 minutes. The confirmation is tied to the vault key, so a process that edits the file cannot grant it.
+  - **Use `until-lock` only for keys that cannot do much harm.** Everything the approved app starts counts as that app, including commands of an AI agent following instructions it found somewhere.
+  - **Older files.** `host` and `key` rules from older versions are still read, one rule per pattern, and are written back as `match` rules.
 
 #### Background fetches without dialogs
 
@@ -167,7 +161,7 @@ The Claude desktop app and IDEs fetch every few minutes in the background, and e
    git remote set-url origin git@github-veyq:owner/veyq.git
    git remote set-url --push origin git@github.com:owner/veyq.git
    ```
-4. Add the rule `key veyq-ro` with `approve-for until-lock` and `notify no`, in Settings or in the file followed by `sshvault config --confirm`.
+4. Approve the fetch once with Touch ID. Then, in the app under Activity, right-click the entry for `veyq-ro` from Claude and choose “Allow This Tool…”, with “Until the screen locks” and no notification. Saving asks for Touch ID.
 
 After unlocking the Mac, the first fetch asks once. Fetches then run quietly until the screen locks, and pushes still ask every time.
 

@@ -82,6 +82,15 @@ func cmdConfig(args []string) error {
 	return nil
 }
 
+// readable lists rules for a dialog: “key veyq-ro host github.com app Claude program git; …”.
+func readable(ids []string) string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = strings.TrimPrefix(id, "match ")
+	}
+	return strings.Join(out, "; ")
+}
+
 // unconfirmed lists the until-lock rules without an entry in config.mac. Whether an entry is
 // valid only the vault key can tell (the agent checks it).
 func unconfirmed(cfg *approve.Config) []string {
@@ -118,7 +127,7 @@ func saveConfig(e *env, cfg *approve.Config, again, writeRules bool) error {
 		if err != nil {
 			return err
 		}
-		u, err := v.Unlock(dialog(i18n.AllowUntilLock, strings.Join(missing, ", ")))
+		u, err := v.Unlock(dialog(i18n.AllowUntilLock, readable(missing)))
 		if err != nil {
 			return fmt.Errorf("sshvault config: until-lock not confirmed, nothing written: %w", err)
 		}
@@ -137,8 +146,7 @@ func saveConfig(e *env, cfg *approve.Config, again, writeRules bool) error {
 		return err
 	}
 	if len(missing) > 0 {
-		list := strings.Join(missing, ", ")
-		recordAction(e, "until-lock-allowed", list, "", note(i18n.NoteUntilLock, list))
+		recordAction(e, "until-lock-allowed", strings.Join(missing, ", "), "", note(i18n.NoteUntilLock, readable(missing)))
 	}
 	if _, err := control.Reload(e.controlSocket()); err != nil && !errors.Is(err, control.ErrNotRunning) {
 		return fmt.Errorf("sshvault config: written, but the agent did not reload it: %w", err)
