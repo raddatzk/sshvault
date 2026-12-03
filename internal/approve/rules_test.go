@@ -381,3 +381,24 @@ func TestAuditNotifyPerRule(t *testing.T) {
 		t.Fatalf("%d notifications, want only the one for github", notes)
 	}
 }
+
+func TestRuleInWords(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	for _, c := range []struct {
+		cr              Criteria
+		lang            string
+		note            bool
+		tool, key, host string
+	}{
+		{Criteria{Key: "veyq", Host: "github.com", App: "Claude", Program: "git"}, "en", false, "git (Claude)", "the key “veyq”", "github.com"},
+		{Criteria{Key: "veyq", Host: "github.com", App: "Claude", Program: "git"}, "de", false, "git (Claude)", "den Schlüssel „veyq“", "github.com"},
+		{Criteria{Program: home + "/bin/fetch"}, "en", false, "~/bin/fetch", "any key", "any host"},
+		{Criteria{Host: "github.com"}, "de", false, "jedem Programm", "jeden Schlüssel", "github.com"},
+		{Criteria{Host: "github.com"}, "de", true, "Jedes Programm", "jeden Schlüssel", "github.com"},
+	} {
+		tool, key, host := c.cr.Words(c.lang, c.note)
+		if tool != c.tool || key != c.key || host != c.host {
+			t.Errorf("%+v %s: %q %q %q", c.cr, c.lang, tool, key, host)
+		}
+	}
+}

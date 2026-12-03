@@ -218,3 +218,20 @@ func TestDescribe(t *testing.T) {
 		t.Error("an empty chain needs a name")
 	}
 }
+
+func TestRequester(t *testing.T) {
+	for _, c := range []struct {
+		d    Description
+		want string
+	}{
+		{Description{Program: "git", ProgramPath: "/usr/bin/git", App: "Claude", AppPath: "/Applications/Claude.app"}, "git, Claude"},
+		{Description{Program: "/Applications/sshvault.app/Contents/MacOS/sshvault",
+			ProgramPath: "/Applications/sshvault.app/Contents/MacOS/sshvault", App: "sshvault", AppPath: "/Applications/sshvault.app"}, "sshvault"},
+		{Description{Program: "ssh", ProgramPath: "/usr/bin/ssh"}, "ssh"},
+		{Description{Program: "zsh", ProgramPath: "/bin/zsh", App: "zsh"}, "zsh"},
+	} {
+		if got := c.d.Requester(); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.d, got, c.want)
+		}
+	}
+}

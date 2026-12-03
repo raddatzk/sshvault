@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"sshvault/internal/i18n"
 )
 
 // Config is ~/Library/Application Support/sshvault/config (local, not in iCloud: otherwise
@@ -333,6 +335,47 @@ func quotePattern(p string) string {
 }
 
 // UntilLockRules returns the IDs of the rules with approve-for until-lock.
+// UntilLockCriteria returns what the until-lock rules match, in the order of UntilLockRules.
+func (c *Config) UntilLockCriteria() []Criteria {
+	var out []Criteria
+	for _, r := range c.rules {
+		if r.hasApprove && r.approveFor == UntilLock {
+			out = append(out, r.Criteria)
+		}
+	}
+	return out
+}
+
+// ID is the rule's line in the config file (“match key veyq host github.com …”), which also
+// names its confirmation in config.mac.
+func (cr Criteria) ID() string { return cr.id() }
+
+// Words names a rule's tool, key and host for a dialog or (note) a notification:
+// “git (Claude)”, “the key “veyq””, “github.com”. Paths in the home folder are shortened to ~.
+func (cr Criteria) Words(lang string, note bool) (tool, key, host string) {
+	switch {
+	case cr.Program != "" && cr.App != "":
+		tool = shortPath(cr.Program) + " (" + shortPath(cr.App) + ")"
+	case cr.Program != "":
+		tool = shortPath(cr.Program)
+	case cr.App != "":
+		tool = shortPath(cr.App)
+	case note:
+		tool = i18n.T(lang, i18n.NoteAnyProgram)
+	default:
+		tool = i18n.T(lang, i18n.RuleAnyProgram)
+	}
+	key = i18n.T(lang, i18n.RuleAnyKey)
+	if cr.Key != "" {
+		key = i18n.T(lang, i18n.RuleTheKey, printable(cr.Key))
+	}
+	host = i18n.T(lang, i18n.RuleAnyHost)
+	if cr.Host != "" {
+		host = cr.Host
+	}
+	return tool, key, host
+}
+
 func (c *Config) UntilLockRules() []string {
 	var ids []string
 	for _, r := range c.rules {

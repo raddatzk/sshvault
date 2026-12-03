@@ -82,13 +82,19 @@ func cmdConfig(args []string) error {
 	return nil
 }
 
-// readable lists rules for a dialog: “key veyq-ro host github.com app Claude program git; …”.
-func readable(ids []string) string {
-	out := make([]string, len(ids))
-	for i, id := range ids {
-		out[i] = strings.TrimPrefix(id, "match ")
+// untilLockText describes the rules for the Touch ID dialog or (note) the notification in the
+// system language: one rule in words (“allow git (Claude) to use the key “veyq” for
+// github.com …”), several by their number.
+func untilLockText(rules []approve.Criteria, isNote bool) string {
+	one, many, text := i18n.AllowUntilLock, i18n.AllowUntilLockN, dialog
+	if isNote {
+		one, many, text = i18n.NoteUntilLock, i18n.NoteUntilLockN, note
 	}
-	return strings.Join(out, "; ")
+	if len(rules) != 1 {
+		return text(many, len(rules))
+	}
+	tool, key, host := rules[0].Words(i18n.Detect(), isNote)
+	return text(one, tool, key, host)
 }
 
 // unconfirmed lists the until-lock rules without an entry in config.mac. Whether an entry is
@@ -112,14 +118,16 @@ func saveConfig(e *env, cfg *approve.Config, again, writeRules bool) error {
 	if err != nil {
 		old = map[string][]byte{} // replaced below
 	}
-	ids := cfg.UntilLockRules()
+	rules := cfg.UntilLockCriteria()
 	macs := map[string][]byte{}
-	var missing []string
-	for _, id := range ids {
-		if mac, ok := old[id]; ok && !again {
-			macs[id] = mac
+	var missing []approve.Criteria
+	var missingIDs []string
+	for _, cr := range rules {
+		if mac, ok := old[cr.ID()]; ok && !again {
+			macs[cr.ID()] = mac
 		} else {
-			missing = append(missing, id)
+			missing = append(missing, cr)
+			missingIDs = append(missingIDs, cr.ID())
 		}
 	}
 	if len(missing) > 0 {
@@ -127,13 +135,13 @@ func saveConfig(e *env, cfg *approve.Config, again, writeRules bool) error {
 		if err != nil {
 			return err
 		}
-		u, err := v.Unlock(dialog(i18n.AllowUntilLock, readable(missing)))
+		u, err := v.Unlock(untilLockText(missing, false))
 		if err != nil {
 			return fmt.Errorf("sshvault config: until-lock not confirmed, nothing written: %w", err)
 		}
 		// All of them: after a rotation the old confirmations no longer count.
-		for _, id := range ids {
-			macs[id] = u.ConfigMAC(approve.ConfirmationData(id))
+		for _, cr := range rules {
+			macs[cr.ID()] = u.ConfigMAC(approve.ConfirmationData(cr.ID()))
 		}
 		u.Close()
 	}
@@ -146,7 +154,7 @@ func saveConfig(e *env, cfg *approve.Config, again, writeRules bool) error {
 		return err
 	}
 	if len(missing) > 0 {
-		recordAction(e, "until-lock-allowed", strings.Join(missing, ", "), "", note(i18n.NoteUntilLock, readable(missing)))
+		recordAction(e, "until-lock-allowed", strings.Join(missingIDs, ", "), "", untilLockText(missing, true))
 	}
 	if _, err := control.Reload(e.controlSocket()); err != nil && !errors.Is(err, control.ErrNotRunning) {
 		return fmt.Errorf("sshvault config: written, but the agent did not reload it: %w", err)
