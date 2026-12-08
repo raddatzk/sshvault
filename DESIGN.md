@@ -154,6 +154,7 @@ With an Apple Developer account, sshvault can become a signed and notarized app.
   | Settings | approve-for globally and per host/key, notify, notify-unlock, start at login, agent state and log |
 
   Menu bar extra: locked / unlocked / safe mode, active approvals, last signatures, "Lock now", "Open sshvault…".
+  The Dock icon shows only while a window is open or minimized (activation policy regular, otherwise accessory, 8 Dec 2026): with the window closed the app lives in the menu bar.
 - **Identity:** the Touch ID dialog and notifications show the app name and icon; notifications via `UNUserNotificationCenter` instead of `osascript`.
 - **Start at login** via `SMAppService` (login item with a LaunchAgent inside the bundle) instead of a plist written by a script.
 - **Distribution:** `brew install --cask raddatzk/tap/sshvault`, signed with Developer ID, notarized and stapled. The formula stays for source builds (CLI only) and `conflicts_with` the cask.
