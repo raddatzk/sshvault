@@ -33,11 +33,47 @@ struct SSHVaultApp: App {
     }
 }
 
+/// The Dock icon (and the app menu) is shown while sshvault has a window open or minimized, and
+/// hidden when the last one closes: the app keeps running in the menu bar, where "Open sshvault…"
+/// brings the window back.
+@MainActor
+enum DockIcon {
+    static func update() {
+        let open = NSApp.windows.contains { w in
+            !(w is NSPanel) && w.canBecomeMain && (w.isVisible || w.isMiniaturized)
+        }
+        show(open, activate: false)
+    }
+
+    /// activate: bring the app to the front with it (when the user asked for the window).
+    static func show(_ on: Bool, activate: Bool = true) {
+        let policy: NSApplication.ActivationPolicy = on ? .regular : .accessory
+        guard NSApp.activationPolicy() != policy else { return }
+        NSApp.setActivationPolicy(policy)
+        if on && activate { NSApp.activate(ignoringOtherApps: true) }
+    }
+}
+
 // Without a delegate, macOS delivers notifications of the frontmost app silently to
 // Notification Center (no banner). The app is often frontmost when it notifies.
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+        // Dock icon only while a window is open; otherwise the app lives in the menu bar.
+        let center = NotificationCenter.default
+        // Occlusion changes when a window is shown or hidden (also one opened at launch, which
+        // need not become key while the app is in the background).
+        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didBecomeKeyNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { DockIcon.update() }
+            }
+        }
+        center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { _ in
+            DispatchQueue.main.async { DockIcon.update() } // once the window is gone
+        }
+        // Launched without a window (at login with none restored): hide the icon once SwiftUI had
+        // its chance to open one.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { DockIcon.update() }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
@@ -154,6 +190,7 @@ struct MenuContent: View {
         Button("Lock now") { model.lockNow() }
             .disabled(model.agent.state == nil)
         Button("Open sshvault…") {
+            DockIcon.show(true)
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         }
