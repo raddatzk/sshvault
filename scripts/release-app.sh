@@ -18,9 +18,11 @@
 # file through SPARKLE_KEY_FILE (CI), and its public half as SPARKLE_PUBLIC_KEY in app/build.sh.
 # CI uses the API key and scripts/ci-signing.sh. This script never handles passwords.
 #
-# Result: build/sshvault-VERSION.zip (signed, notarized, stapled) and build/appcast.xml (the update
-# feed, signed with the EdDSA key). Nothing is uploaded, pushed or published; the commands for that
-# are printed at the end.
+# Result: build/sshvault-VERSION.zip (signed, notarized, stapled; for Sparkle and Homebrew),
+# build/sshvault-VERSION.dmg (the same app with a link to Applications, signed, notarized, stapled;
+# for downloading by hand, scripts/release-dmg.sh) and build/appcast.xml (the update feed, signed
+# with the EdDSA key). Nothing is uploaded, pushed or published; the commands for that are printed
+# at the end.
 set -euo pipefail
 
 REPO_DIR="${0:A:h:h}"
@@ -41,7 +43,7 @@ if [[ "${1:-}" == "--dry-run" ]]; then
   TAG="$(git -C "$REPO_DIR" describe --tags --always --dirty)"
 else
   TAG="${1:-}"
-  [[ -n "$TAG" ]] || { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+  [[ -n "$TAG" ]] || { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
   shift
 fi
 TAP_DIR="${1:-}"
@@ -77,6 +79,7 @@ say "build $TAG"
 IDENTITY="Developer ID Application" PROFILE="$PROFILE" VERSION="$TAG" "$REPO_DIR/app/build.sh" >&2
 APP="$REPO_DIR/build/sshvault.app"
 ZIP="$REPO_DIR/build/sshvault-$VERSION.zip"
+DMG="$REPO_DIR/build/sshvault-$VERSION.dmg"
 # Sparkle's tools from the SwiftPM binary artifact (app/Package.swift).
 SPARKLE_BIN="$REPO_DIR/app/.build/artifacts/sparkle/Sparkle/bin"
 [[ -x "$SPARKLE_BIN/generate_appcast" ]] || die "no $SPARKLE_BIN/generate_appcast (swift package resolve in app/)"
@@ -101,6 +104,9 @@ ditto -c -k --keepParent "$APP" "$ZIP"
 spctl -a -t exec "$APP" || die "Gatekeeper does not accept the stapled app"
 sha=$(shasum -a 256 "$ZIP" | cut -d' ' -f1)
 say "$ZIP ($sha)"
+
+say "disk image"
+NOTARY_PROFILE="$NOTARY_PROFILE" "$REPO_DIR/scripts/release-dmg.sh" "$APP" "$DMG"
 
 # The update feed: one item for this release, its enclosure the zip on the GitHub release, signed
 # with the EdDSA key; the feed itself is signed too (the app sets SURequireSignedFeed). The app
@@ -147,7 +153,7 @@ fi
 if (( ! DRY )) && [[ -z "${CI:-}" ]]; then
   cat >&2 <<EOF
 release-app: publish (in this order, the cask and the appcast point at the uploaded zip):
-  gh release create $TAG "$ZIP" "$REPO_DIR/build/appcast.xml" --title "sshvault $VERSION" --notes-from-tag   # in $REPO_DIR; or: gh release upload $TAG "$ZIP" "$REPO_DIR/build/appcast.xml" --repo $slug
+  gh release create $TAG "$DMG" "$ZIP" "$REPO_DIR/build/appcast.xml" --title "sshvault $VERSION" --notes-from-tag   # in $REPO_DIR; or: gh release upload $TAG "$DMG" "$ZIP" "$REPO_DIR/build/appcast.xml" --repo $slug
   ${TAP_DIR:+git -C $TAP_DIR push}
 EOF
 fi

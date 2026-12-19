@@ -1,0 +1,55 @@
+# Add the disk image to a release that is already out (scripts/attach-dmg.sh): the app comes from the
+# release's zip, notarized and stapled already; the image is signed, notarized, stapled and uploaded
+# to the same release. Releases since the disk image was added get it from release.yml anyway.
+#
+# Started by hand: Actions → Disk image → Run workflow, with the tag (e.g. v1.0.0).
+name: Disk image
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. v1.0.0
+        required: true
+
+permissions:
+  contents: write # gh release upload in this repository
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  disk-image:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    environment: release
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Check out sshvault
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # ci-signing.sh setup insists on all release secrets, the provisioning profile included,
+      # although the disk image needs only the identity and the notary key.
+      - name: Signing material (temporary keychain, profile, API key, Sparkle key)
+        env:
+          DEVELOPER_ID_P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          DEVELOPER_ID_PROFILE_BASE64: ${{ secrets.DEVELOPER_ID_PROFILE_BASE64 }}
+          NOTARY_API_KEY_BASE64: ${{ secrets.NOTARY_API_KEY_BASE64 }}
+          NOTARY_API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
+          NOTARY_API_ISSUER_ID: ${{ secrets.NOTARY_API_ISSUER_ID }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: scripts/ci-signing.sh setup
+
+      - name: Disk image for the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/attach-dmg.sh "$TAG"
+
+      - name: Remove signing material
+        if: always()
+        run: scripts/ci-signing.sh cleanup

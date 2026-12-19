@@ -17,7 +17,7 @@ Use **one** of the ways; each starts the agent at login, and two of them would s
 brew install --cask raddatzk/tap/sshvault
 ```
 
-Installs `sshvault.app` (signed with Developer ID and notarized) and the `sshvault` command from inside it. After the setup in [Getting started](#getting-started), open sshvault and turn on **Settings → Agent → Run the agent at login**; the app also creates `~/.ssh/sshvault.sock`. The app sets up this Mac (new vault, join from another Mac, or recovery passphrase), manages keys, hosts, devices, recovery and settings, and shows the activity; everything runs through the bundled CLI.
+Installs `sshvault.app` (signed with Developer ID and notarized) and the `sshvault` command from inside it. Without Homebrew, download `sshvault-….dmg` from the [latest release](https://github.com/raddatzk/sshvault/releases/latest), open it and drag sshvault to Applications. After the setup in [Getting started](#getting-started), open sshvault and turn on **Settings → Agent → Run the agent at login**; the app also creates `~/.ssh/sshvault.sock`. The app sets up this Mac (new vault, join from another Mac, or recovery passphrase), manages keys, hosts, devices, recovery and settings, and shows the activity; everything runs through the bundled CLI.
 
 ### With Homebrew, CLI only (formula)
 
@@ -322,7 +322,7 @@ make test-hw    # helper against the real Secure Enclave (no dialog)
 | `internal/control/` | control socket between agent and app |
 | `se/` | Swift helper `sshvault-se` |
 | `app/` | macOS app `sshvault.app` (in development, M6): keys, hosts, activity, settings |
-| `scripts/` | `install.sh`, `release.sh`, `release-app.sh`, `ci-signing.sh` |
+| `scripts/` | `install.sh`, `release.sh`, `release-app.sh`, `make-dmg.sh`, `release-dmg.sh`, `attach-dmg.sh`, `ci-signing.sh` |
 | `packaging/homebrew/` | Homebrew formula template |
 
 ### The app (in development)
@@ -340,8 +340,8 @@ Pushing a tag `v*` runs [.github/workflows/release.yml](.github/workflows/releas
 
 1. `make test`.
 2. `scripts/ci-signing.sh setup`: a temporary keychain with the Developer ID identity, the provisioning profile, the App Store Connect API key and the Sparkle key from the secrets below.
-3. `scripts/release-app.sh TAG ../homebrew-tap`: builds `sshvault.app` with Developer ID, notarizes and staples it, writes `build/sshvault-VERSION.zip` and the update feed `build/appcast.xml` (signed with the Sparkle key) and commits `Casks/sshvault.rb` in the tap.
-4. Creates the GitHub release for the tag (notes from the tag message) with the zip and `appcast.xml`, or replaces them if the release exists. Installed apps read the feed from the latest release.
+3. `scripts/release-app.sh TAG ../homebrew-tap`: builds `sshvault.app` with Developer ID, notarizes and staples it, writes `build/sshvault-VERSION.zip`, the disk image `build/sshvault-VERSION.dmg` (the stapled app next to a link to Applications, signed, notarized and stapled itself; `scripts/release-dmg.sh`, which uses `scripts/make-dmg.sh`) and the update feed `build/appcast.xml` (signed with the Sparkle key) and commits `Casks/sshvault.rb` in the tap.
+4. Creates the GitHub release for the tag (notes from the tag message) with the disk image, the zip and `appcast.xml`, or replaces them if the release exists. The disk image is for downloading by hand; Sparkle and the cask use the zip. Installed apps read the feed from the latest release.
 5. `scripts/release.sh TAG ../homebrew-tap` commits `Formula/sshvault.rb`, then the tap is pushed. The tap is pushed only after the zip is uploaded, since the cask points at it.
 6. `scripts/ci-signing.sh cleanup`, also when a step failed.
 
@@ -361,7 +361,9 @@ gh run watch --repo raddatzk/sshvault
 
 Users then install or upgrade with `brew install --cask raddatzk/tap/sshvault` (app) or `brew install raddatzk/tap/sshvault` (CLI only) and `brew upgrade`. The tap's git history is the version history of cask and formula. If a release adds new fields to the vault format, tell users to update all their Macs before using the new feature.
 
-**Dry run:** Actions → Release → Run workflow (on `main`) runs tests, build, signing, notarization and the appcast with the real secrets and keeps the zip and `appcast.xml` as a workflow artifact for seven days. It creates no release and commits nothing in the tap. Do this once after the setup below, before the first tag.
+**Dry run:** Actions → Release → Run workflow (on `main`) runs tests, build, signing, notarization and the appcast with the real secrets and keeps the disk image, the zip and `appcast.xml` as a workflow artifact for seven days. It creates no release and commits nothing in the tap. Do this once after the setup below, before the first tag.
+
+**Disk image for a release that is already out:** Actions → Disk image → Run workflow, with the tag (e.g. `v1.0.0`), runs [.github/workflows/disk-image.yml](.github/workflows/disk-image.yml): `scripts/attach-dmg.sh` takes the app from that release's zip (nothing is rebuilt), makes the disk image with `scripts/release-dmg.sh` and uploads it to the release. It uses the same `release` environment and secrets.
 
 ### One-time setup in GitHub
 
@@ -449,7 +451,7 @@ scripts/release-app.sh v0.2.0 ../homebrew-tap
 ```
 
 ```bash
-gh release create v0.2.0 build/sshvault-0.2.0.zip build/appcast.xml --title "sshvault 0.2.0" --notes-from-tag
+gh release create v0.2.0 build/sshvault-0.2.0.dmg build/sshvault-0.2.0.zip build/appcast.xml --title "sshvault 0.2.0" --notes-from-tag
 ```
 
 ```bash
