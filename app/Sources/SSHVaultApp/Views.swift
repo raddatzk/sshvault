@@ -472,6 +472,7 @@ struct SettingsView: View {
             }
             ApprovalsSection(rules: s.wrappedValue.rules)
             AgentSection()
+            UpdatesSection()
         }
         .formStyle(.grouped)
         .toolbar {
@@ -728,6 +729,38 @@ struct AgentSection: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         .onAppear { model.refreshServices() }
+    }
+}
+
+/// Settings → Updates: the app updates itself with Sparkle (Updater). Applies right away, like
+/// the agent's switches; not part of the config file.
+struct UpdatesSection: View {
+    @State private var updater = Updater.shared
+
+    var body: some View {
+        Section {
+            Toggle("Check for updates every day", isOn: $updater.checksAutomatically)
+                .disabled(!updater.isAvailable)
+            LabeledContent {
+                Button("Check Now") { updater.checkForUpdates() }
+                    .disabled(!updater.isAvailable || !updater.canCheck)
+            } label: {
+                Text(verbatim: "sshvault \(updater.version)")
+            }
+        } header: {
+            Text("Updates")
+        } footer: {
+            Group {
+                if !updater.isAvailable {
+                    Text("This build doesn’t update itself: it is a development build.")
+                } else if let last = updater.lastCheck {
+                    Text("Last checked \(last.formatted(date: .abbreviated, time: .shortened)). Updates are installed only with sshvault’s update signature. The agent restarts afterwards, and approvals start over. Installed with Homebrew? Updates come here too; brew upgrade leaves sshvault alone.")
+                } else {
+                    Text("Updates are installed only with sshvault’s update signature. The agent restarts afterwards, and approvals start over. Installed with Homebrew? Updates come here too; brew upgrade leaves sshvault alone.")
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 

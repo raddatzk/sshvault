@@ -280,3 +280,10 @@
 "A rule applies when its key, host, app and program all match; if several match, the shorter duration applies. Until the screen locks is meant for keys that can only read, such as a deploy key for fetching in the background." = "Eine Regel gilt, wenn Schlüssel, Host, App und Programm alle passen; passen mehrere, gilt die kürzere Dauer. „Bis zur Bildschirmsperre“ ist für Schlüssel gedacht, die nur lesen dürfen, etwa einen Deploy Key zum Abholen im Hintergrund.";
 "Edit…" = "Bearbeiten …";
 "Show" = "Anzeigen";
+"Check for Updates…" = "Nach Updates suchen …";
+"Check for updates every day" = "Täglich nach Updates suchen";
+"Check Now" = "Jetzt suchen";
+"Updates" = "Updates";
+"This build doesn’t update itself: it is a development build." = "Dieser Build aktualisiert sich nicht selbst: Es ist ein Entwicklungs-Build.";
+"Last checked %@. Updates are installed only with sshvault’s update signature. The agent restarts afterwards, and approvals start over. Installed with Homebrew? Updates come here too; brew upgrade leaves sshvault alone." = "Zuletzt gesucht: %@. Updates werden nur mit der Update-Signatur von sshvault installiert. Danach startet der Agent neu, und Freigaben beginnen von vorn. Mit Homebrew installiert? Updates kommen auch dann hierher; brew upgrade lässt sshvault in Ruhe.";
+"Updates are installed only with sshvault’s update signature. The agent restarts afterwards, and approvals start over. Installed with Homebrew? Updates come here too; brew upgrade leaves sshvault alone." = "Updates werden nur mit der Update-Signatur von sshvault installiert. Danach startet der Agent neu, und Freigaben beginnen von vorn. Mit Homebrew installiert? Updates kommen auch dann hierher; brew upgrade lässt sshvault in Ruhe.";

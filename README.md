@@ -43,8 +43,10 @@ This builds sshvault (see [Building](#building)), installs both programs to `~/L
 
 ### Update
 
+The app updates itself: it looks for a new version once a day (Settings → Updates, or "Check for Updates…" in the menu), asks, installs it and restarts the agent. `brew upgrade` leaves it alone for that reason; by hand:
+
 ```bash
-brew upgrade --cask sshvault                               # app; restarts the agent
+brew upgrade --cask --greedy sshvault                      # app; restarts the agent
 brew upgrade sshvault && brew services restart sshvault    # formula
 git pull && scripts/install.sh                             # from source
 ```
@@ -330,16 +332,16 @@ app/build.sh                                       # build/sshvault.app, signed 
 IDENTITY="Developer ID Application" app/build.sh   # for distribution
 ```
 
-The app bundles the CLI and the helper and does everything through them: it reads `sshvault list/status/log/config --json`, follows the agent's control socket for the live state, and runs the CLI for every change (passphrases go over a pipe with `--passphrase-stdin`). It needs an Apple Developer team; provisioning profiles go to `app/profiles/` (see the comment in `app/build.sh`). The icon is drawn by `swift app/icon/make-icon.swift`.
+The app bundles the CLI and the helper and does everything through them: it reads `sshvault list/status/log/config --json`, follows the agent's control socket for the live state, and runs the CLI for every change (passphrases go over a pipe with `--passphrase-stdin`). It needs an Apple Developer team; provisioning profiles go to `app/profiles/` (see the comment in `app/build.sh`). `IDENTITY=- NO_PROFILE=1 app/build.sh` builds ad hoc without either. Only Developer ID builds update themselves (Sparkle, see [Publishing a release](#publishing-a-release)). The icon is drawn by `swift app/icon/make-icon.swift`.
 
 ## Publishing a release
 
-Pushing a tag `v*` runs [.github/workflows/release.yml](.github/workflows/release.yml) on an Apple silicon runner (`macos-26`):
+Pushing a tag `v*` runs [.github/workflows/release.yml](.github/workflows/release.yml) on GitHub's Xcode 27 image (`xcode-27`: macOS 27 on Apple silicon; there is no `macos-27` label). The app itself still runs on macOS 14 and later.
 
 1. `make test`.
-2. `scripts/ci-signing.sh setup`: a temporary keychain with the Developer ID identity, the provisioning profile and the App Store Connect API key from the secrets below.
-3. `scripts/release-app.sh TAG ../homebrew-tap`: builds `sshvault.app` with Developer ID, notarizes and staples it, writes `build/sshvault-VERSION.zip` and commits `Casks/sshvault.rb` in the tap.
-4. Creates the GitHub release for the tag (notes from the tag message) with the zip, or replaces the zip if the release exists.
+2. `scripts/ci-signing.sh setup`: a temporary keychain with the Developer ID identity, the provisioning profile, the App Store Connect API key and the Sparkle key from the secrets below.
+3. `scripts/release-app.sh TAG ../homebrew-tap`: builds `sshvault.app` with Developer ID, notarizes and staples it, writes `build/sshvault-VERSION.zip` and the update feed `build/appcast.xml` (signed with the Sparkle key) and commits `Casks/sshvault.rb` in the tap.
+4. Creates the GitHub release for the tag (notes from the tag message) with the zip and `appcast.xml`, or replaces them if the release exists. Installed apps read the feed from the latest release.
 5. `scripts/release.sh TAG ../homebrew-tap` commits `Formula/sshvault.rb`, then the tap is pushed. The tap is pushed only after the zip is uploaded, since the cask points at it.
 6. `scripts/ci-signing.sh cleanup`, also when a step failed.
 
@@ -359,7 +361,7 @@ gh run watch --repo raddatzk/sshvault
 
 Users then install or upgrade with `brew install --cask raddatzk/tap/sshvault` (app) or `brew install raddatzk/tap/sshvault` (CLI only) and `brew upgrade`. The tap's git history is the version history of cask and formula. If a release adds new fields to the vault format, tell users to update all their Macs before using the new feature.
 
-**Dry run:** Actions → Release → Run workflow (on `main`) runs tests, build, signing and notarization with the real secrets and keeps the zip as a workflow artifact for seven days. It creates no release and commits nothing in the tap. Do this once after the setup below, before the first tag.
+**Dry run:** Actions → Release → Run workflow (on `main`) runs tests, build, signing, notarization and the appcast with the real secrets and keeps the zip and `appcast.xml` as a workflow artifact for seven days. It creates no release and commits nothing in the tap. Do this once after the setup below, before the first tag.
 
 ### One-time setup in GitHub
 
@@ -373,6 +375,7 @@ The secrets live in a GitHub environment `release`, so only the release workflow
 | `NOTARY_API_KEY_BASE64` | App Store Connect API key `AuthKey_KEYID.p8`, base64 |
 | `NOTARY_API_KEY_ID` | its key ID |
 | `NOTARY_API_ISSUER_ID` | the issuer ID of your team's keys (leave unset for an individual key) |
+| `SPARKLE_PRIVATE_KEY` | sshvault's Sparkle EdDSA private key, as `generate_keys -x` exports it |
 | `TAP_TOKEN` | token with write access to `raddatzk/homebrew-tap` |
 
 `gh secret set NAME --env release --repo raddatzk/sshvault` reads the value from stdin or asks for it, so it ends up neither in the shell history nor in a file.
@@ -411,20 +414,42 @@ gh secret set NOTARY_API_KEY_ID --env release --repo raddatzk/sshvault
 gh secret set NOTARY_API_ISSUER_ID --env release --repo raddatzk/sshvault
 ```
 
+**Sparkle key.** Every update is signed with sshvault's own EdDSA key (keychain account `sshvault`, separate from the other apps'); installed apps accept only updates signed with it. Until it exists, the app does not update itself and `release-app.sh` refuses to release. Create it once on your Mac; `generate_keys` puts the private key into the login keychain and prints the public key:
+
+```bash
+swift package resolve --package-path app   # once: fetches Sparkle and its tools
+```
+
+```bash
+app/.build/artifacts/sparkle/Sparkle/bin/generate_keys --account sshvault
+```
+
+Put the printed public key into `app/build.sh` as `SPARKLE_PUBLIC_KEY="…"` and commit it (it is public); from then on Developer ID builds update themselves. Export the private key, store it as the secret and delete the file:
+
+```bash
+app/.build/artifacts/sparkle/Sparkle/bin/generate_keys --account sshvault -x sparkle-private-key.txt
+```
+
+```bash
+gh secret set SPARKLE_PRIVATE_KEY --env release --repo raddatzk/sshvault < sparkle-private-key.txt && rm sparkle-private-key.txt
+```
+
+**Don't lose it:** the app accepts no other key and no fallback, so without it no installed copy updates itself again (users would need `brew upgrade --cask --greedy sshvault`). Keep a backup of the exported text in your password manager. `generate_keys --account sshvault -p` prints the public key again, `-f FILE` imports the private key on another Mac.
+
 **Tap token.** On github.com → Settings → Developer settings → Fine-grained personal access tokens, generate a token with resource owner `raddatzk`, repository access "Only select repositories" → `raddatzk/homebrew-tap`, permission "Contents: Read and write", and an expiry date (renew it before it expires; a release then fails at the tap checkout). Store it with `gh secret set TAP_TOKEN --env release --repo raddatzk/sshvault`.
 
 The release itself uses the workflow's own `GITHUB_TOKEN` (`contents: write`); no secret is needed for it.
 
 ### By hand
 
-The same steps work on your Mac, with the "Developer ID Application" identity in the login keychain, `app/profiles/developer-id.provisionprofile` and the notarytool profile `sshvault-notary` (`xcrun notarytool store-credentials sshvault-notary`), or an API key through `NOTARY_KEY=path/AuthKey_KEYID.p8 NOTARY_KEY_ID=… NOTARY_ISSUER=…`. With the tag pushed and checked out, a clean tree and the tap cloned next to sshvault:
+The same steps work on your Mac, with the "Developer ID Application" identity in the login keychain, `app/profiles/developer-id.provisionprofile`, the Sparkle key in the login keychain (or `SPARKLE_KEY_FILE=path`) and the notarytool profile `sshvault-notary` (`xcrun notarytool store-credentials sshvault-notary`), or an API key through `NOTARY_KEY=path/AuthKey_KEYID.p8 NOTARY_KEY_ID=… NOTARY_ISSUER=…`. With the tag pushed and checked out, a clean tree and the tap cloned next to sshvault:
 
 ```bash
 scripts/release-app.sh v0.2.0 ../homebrew-tap
 ```
 
 ```bash
-gh release create v0.2.0 build/sshvault-0.2.0.zip --title "sshvault 0.2.0" --notes-from-tag
+gh release create v0.2.0 build/sshvault-0.2.0.zip build/appcast.xml --title "sshvault 0.2.0" --notes-from-tag
 ```
 
 ```bash
@@ -435,7 +460,7 @@ scripts/release.sh v0.2.0 ../homebrew-tap
 git -C ../homebrew-tap push
 ```
 
-`release-app.sh` and `release.sh` commit in the tap but never push or upload. `scripts/release-app.sh --dry-run` runs build, signing and notarization without a tag and prints the cask.
+`release-app.sh` and `release.sh` commit in the tap but never push or upload. `scripts/release-app.sh --dry-run` runs build, signing, notarization and the appcast without a tag and prints the cask.
 
 The formula builds both programs, signs them ad hoc with hardened runtime, installs them side by side in `libexec`, and defines `brew services` for the agent. It does not touch `$HOME`; its caveats list the setup steps.
 

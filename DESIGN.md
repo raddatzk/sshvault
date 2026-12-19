@@ -151,13 +151,13 @@ With an Apple Developer account, sshvault can become a signed and notarized app.
   | Devices | paired Macs, approve a pairing request (code comparison side by side), pair this Mac, remove a device |
   | Recovery | recovery set up or not, set up and replace (passphrase shown once, typed back), rotation with the rebind instructions for other Macs |
   | Activity | `sign.log` as a table: time, result, key, host, user, program; filter by key, host, result |
-  | Settings | approve-for globally and per host/key, notify, notify-unlock, start at login, agent state and log |
+  | Settings | approve-for globally and per host/key, notify, notify-unlock, start at login, agent state and log, updates (Sparkle) |
 
   Menu bar extra: locked / unlocked / safe mode, active approvals, last signatures, "Lock now", "Open sshvault…".
   The Dock icon shows only while a window is open or minimized (activation policy regular, otherwise accessory, 8 Dec 2026): with the window closed the app lives in the menu bar.
 - **Identity:** the Touch ID dialog and notifications show the app name and icon; notifications via `UNUserNotificationCenter` instead of `osascript`.
 - **Start at login** via `SMAppService` (login item with a LaunchAgent inside the bundle) instead of a plist written by a script.
-- **Distribution:** `brew install --cask raddatzk/tap/sshvault`, signed with Developer ID, notarized and stapled. The formula stays for source builds (CLI only) and `conflicts_with` the cask.
+- **Distribution:** `brew install --cask raddatzk/tap/sshvault`, signed with Developer ID, notarized and stapled. The formula stays for source builds (CLI only) and `conflicts_with` the cask. Since 19 Dec 2026 the app updates itself with Sparkle (see "Self-updates with Sparkle").
 - **Security:** a process running as the user must no longer be able to get the vault key through a dialog with text of its choosing.
 
 Non-goals: Mac App Store (the sandbox does not fit an SSH agent socket and access to iCloud Drive outside a container), other platforms.
@@ -201,6 +201,7 @@ sshvault.app/Contents/
   Helpers/sshvault               Go CLI and agent (also linked as the `sshvault` command)
   Helpers/sshvault-se.app        Swift helper as nested app (embedded profile): Secure Enclave, Touch ID, keychain item
   Library/LaunchAgents/…plist    agent, registered via SMAppService
+  Frameworks/Sparkle.framework   self-updates (see "Self-updates with Sparkle"), re-signed with our identity
   embedded.provisionprofile      Developer ID profile with keychain-access-groups
 ```
 
@@ -223,6 +224,7 @@ macOS frames the Touch ID reason in the system language ("„sshvault“ möchte
 - Built with the Command Line Tools: SwiftPM executable targets (SwiftPM records the deployment target as SDK version; the script sets the real one with `vtool -set-build-version`, otherwise AppKit draws the old window style), a script assembles the bundle (Info.plist, icon via `iconutil`, entitlements, embedded profile) and signs inside-out with `codesign --options runtime --sign "Developer ID Application: …"`.
 - Notarization with `xcrun notarytool submit --keychain-profile sshvault-notary --wait`, then `xcrun stapler staple`. The user creates the keychain profile once (`xcrun notarytool store-credentials`); scripts never handle passwords.
 - `scripts/release.sh` grows a cask path: build, sign, notarize, staple, zip, upload the zip as a GitHub release asset, render `Casks/sshvault.rb` (url, sha256, `app`, `binary` for the CLI, `zap` for local files) and commit it in the tap.
+- Since 19 Dec 2026 the release also writes the Sparkle appcast (`build/appcast.xml`, next to the zip in the GitHub release), and the workflow runs on GitHub's `xcode-27` image (macOS 27, Apple silicon; there is no `macos-27` label). The app's minimum system stays macOS 14 (`LSMinimumSystemVersion`, `vtool`).
 
 ### Milestones
 
@@ -347,6 +349,28 @@ match key veyq-ro host github.com app Claude program git
 - **Telling fetches from pushes by `git-upload-pack` vs `git-receive-pack` on ssh's command line:** the signature authenticates the whole connection, so whoever gets it can then run either command.
 - **HTTPS for fetches:** works, but means a second kind of credential next to SSH.
 
+## Self-updates with Sparkle (19 Dec 2026)
+
+**Decision.** The app (the cask) updates itself with [Sparkle 2](https://sparkle-project.org), like the sibling app tapboard. Before, an update needed `brew upgrade --cask`, which many users never run; for a security tool, fixes that reach nobody are worth little. The formula (CLI only) and `scripts/install.sh` are unchanged.
+
+- **Dependency.** Sparkle is the app's first third-party dependency (deviation from "keep dependencies minimal", accepted for this reason). SwiftPM package from 2.11.0 (`app/Package.swift`), a binary target: `app/Package.resolved` pins the revision, and Sparkle's manifest pins the checksum of the prebuilt framework. `app/build.sh` copies `Sparkle.framework` to `Contents/Frameworks` (rpath `@executable_path/../Frameworks`, a linker setting), without headers and without the XPC services, which only sandboxed apps use. It re-signs Autoupdate, Updater.app and the framework with our identity and the hardened runtime before our own helpers and the app: library validation loads only frameworks of our team.
+- **Feed.** `https://github.com/raddatzk/sshvault/releases/latest/download/appcast.xml`, written by `generate_appcast` in `scripts/release-app.sh` with one item (`--maximum-versions 1`) and uploaded next to the zip. Checked once a day (`SUEnableAutomaticChecks`, `SUScheduledCheckInterval` 86400) unless switched off in Settings → Updates; "Check for Updates…" in the app menu and the menu bar. Sparkle asks before it installs.
+- **Key.** sshvault's own EdDSA key (keychain account `sshvault`, separate from tapboard's); the public half is `SPARKLE_PUBLIC_KEY` in `app/build.sh` and goes into `SUPublicEDKey` of Developer ID builds only. Development and ad-hoc builds, and every build while the key is empty, leave the updater off ("This build doesn't update itself"), so Sparkle never replaces `build/sshvault.app` with a release. `release-app.sh` refuses to release without the key. CI gets the private key from the secret `SPARKLE_PRIVATE_KEY` (environment `release`) as a file (`scripts/ci-signing.sh`).
+- **Strict policy.** `SUVerifyUpdateBeforeExtraction` (the archive's EdDSA signature is checked before anything is unpacked), `SURequireSignedFeed` with `SURequireFeedBundleIdentifier` (the feed is signed with the same key and names `me.raddatz.sshvault`), `SUSignedFeedFailureExpirationInterval` 0 and `SUAllowsKeyRotationBeforeExtraction` false: Sparkle's fallback that accepts an update signed by the same Developer ID team instead of the EdDSA key (meant for key rotation, by default after 20 days of failing feed signatures) is off. The EdDSA key is therefore required for every update; losing it ends self-updates (users then update with `brew upgrade --cask --greedy sshvault`).
+- **Version.** `CFBundleVersion` is the commit count (`git rev-list --count HEAD`), which Sparkle compares; it grows with every release, also from `v1.0.0-rc1` to `v1.0.0`, which share the short version.
+- **The agent after an update.** Sparkle replaces the bundle under the running agent; the new helper does not trust the old process (see M6.5). The cask's `postflight_steps` cover `brew upgrade`; for Sparkle the app restarts the agent once (`launchctl kickstart -k`) when it first starts with a new `SSHVaultVersion` and the login item is enabled, only in builds that update themselves. Approvals start over.
+- **Cask.** `auto_updates true`: `brew upgrade` skips the app unless `--greedy`, and brew's recorded version may lag behind the installed one.
+
+**What Sparkle adds to the threat model, and why it is acceptable.** A new update path inside the app: a daily HTTPS request to GitHub, and an installer (Sparkle's `Autoupdate`) that replaces `sshvault.app` and relaunches it.
+
+- *Network attacker:* HTTPS to github.com, plus EdDSA signatures over the feed and the archive, checked against the key in the installed app before unpacking. A forged feed or archive is refused, and Sparkle only offers an item whose version is newer than the installed `CFBundleVersion`.
+- *Compromised GitHub account or release:* uploading an appcast and a zip is not enough; both must be signed with the EdDSA private key, which is not on GitHub except as an environment secret.
+- *What Sparkle does not check:* the archive's EdDSA signature is what counts. Of the new bundle's code signature Sparkle only demands that it is valid, not that it is ours, and it removes the quarantine flag, so Gatekeeper's notarization check does not run on an update. Notarization stays our release pipeline's job, not a client-side check. With the EdDSA key alone (plus the ability to publish a release), an attacker could therefore ship a bundle signed by someone else. That bundle runs as the user, like the malicious process of the main risk, but it is cut off from what M6.4 protects: it is not signed by our team, so it cannot read the device key blob in the keychain, and the real helper refuses it as a caller. It could still ask for the recovery passphrase in a window of its own.
+- *Release secrets:* the environment `release` now also holds `SPARKLE_PRIVATE_KEY`, next to the Developer ID identity, the notary key and `TAP_TOKEN`. Whoever can read these secrets could already push a malicious, notarized cask to the tap; Sparkle changes how quickly it would arrive (at the next daily check, after one click), not what such an attacker can do. Restrict the environment to the tag rule `v*` and `main`, with a required reviewer.
+- *Code size:* Sparkle runs inside the app process (not the agent, not the helper). The XPC services are removed; `Autoupdate` and `Updater.app` are re-signed by us with the hardened runtime.
+
+Considered and dropped: **only `brew upgrade`** (updates rarely arrive), **Sparkle's default policy** (EdDSA *or* the same Developer ID team; the Developer ID identity is also in the login keychain for local builds and serves the sibling apps, so it should not be enough on its own), **checking the team ourselves before installing** (Sparkle has no hook between unpacking and installing; the app-level protection above covers the case).
+
 ## Threat Model
 
 The largest residual risk is a malicious process running as your own user. With the ad-hoc builds (formula, `make build`) it can intercept an approval that you are expecting anyway, and show a dialog with text of its own choosing. This works through our helper or through its own CryptoKit code with `device.key`; the Secure Enclave does not check which process is asking. If you confirm such a dialog while unlocking, it has the **vault key and thus all keys**, permanently and offline (review M4). A single signature, by contrast, is harmless.
@@ -379,7 +403,8 @@ The largest residual risk is a malicious process running as your own user. With 
 | Information Disclosure | A process of the user reuses an `until-lock` approval, or writes such a rule into the config | `until-lock` only after a Touch ID confirmation (HMAC with a key from the vault key), approvals dropped on lock, cache per key, host, program and app | Everything the key of a confirmed rule can do, until the screen locks; small for a read-only deploy key, large for a key that can write |
 | Denial of Service | iCloud does not sync, Mac gone, Secure Enclave replaced | Local copy of the vault files, pairing, recovery key, a separate emergency access for critical servers | Without a device and without the recovery passphrase the vault is lost |
 | Elevation of Privilege | A server abuses a forwarded agent connection | No forwarding in version 1, reject forwarded requests via session-bind | Clients that do not send session-bind cannot be detected this way |
-| Elevation of Privilege | Manipulated update or dependency | Few dependencies, `go.sum` pinned, build from tag, signature and notarization | Compromised Go toolchain or x/crypto |
+| Elevation of Privilege | Manipulated update or dependency | Few dependencies, `go.sum` and `app/Package.resolved` pinned, build from tag, signature and notarization | Compromised Go toolchain, x/crypto or Sparkle |
+| Elevation of Privilege | A manipulated self-update (Sparkle): forged feed or archive, a compromised release | HTTPS, EdDSA signature over feed and archive with sshvault's own key, checked before unpacking, no fallback to the Developer ID team; a bundle not signed by our team loses the keychain item and the helper (see "Self-updates with Sparkle") | Whoever has the EdDSA private key and can publish a release can install a bundle of their own choosing; Sparkle does not demand our team or notarization |
 | Elevation of Privilege | A process running as your user replaces the helper or `device.key.pub` | Every command compares the public device key with the Secure Enclave. The helper is only looked up next to `sshvault` (or via `$SSHVAULT_SE` for tests, ignored by the app's CLI), not in `PATH`. `unwrap` never writes the vault key to a file. `sshvault` and `sshvault-se` run with Hardened Runtime without `get-task-allow`. App: a modified helper loses the team signature and with it the keychain item; macOS App Management protects signed apps in /Applications from modification by other apps. | Ad-hoc builds: malicious code running as your user can use `device.key` with its own CryptoKit code (see main risk). |
 
 **Biggest lever against the main risk:** dialog with program and target host, short or disableable cache, notification after every use. A request you did not trigger then stands out immediately.
@@ -399,6 +424,7 @@ Go for agent, protocol, vault and CLI; a small Swift helper for everything that 
 
 - **Go:** `golang.org/x/crypto/ssh` and `/ssh/agent`, `/chacha20poly1305`, `/argon2`, `/hkdf`, `golang.org/x/sys/unix` for `LOCAL_PEERCRED` and `LOCAL_PEERPID`, `golang.org/x/term` for passphrase input without echo (import of encrypted OpenSSH keys). Otherwise only the standard library.
 - **Swift helper (`sshvault-se`):** creates the device key, unwraps the vault key, shows the Touch ID dialog. Talks to the agent over stdin/stdout with a small JSON protocol, or as a long-running process behind a Unix socket connection.
+- **App:** SwiftUI; Sparkle 2 for self-updates (the only third-party dependency of the app, see "Self-updates with Sparkle").
 - **Operation:** A LaunchAgent under `~/Library/LaunchAgents/` starts the agent at login. Touch ID dialogs need a user session; a LaunchDaemon would be wrong here.
 
 ### Signing & entitlements

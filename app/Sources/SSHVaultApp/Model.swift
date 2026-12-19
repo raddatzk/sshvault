@@ -196,7 +196,7 @@ final class AppModel {
     }
 
     func start() {
-        if eventsTask == nil { AgentService.reloadIfMissing() }
+        if eventsTask == nil, !AgentService.restartAfterUpdate() { AgentService.reloadIfMissing() }
         refreshServices()
         guard eventsTask == nil else { return }
         Task { await refresh() }

@@ -1,9 +1,11 @@
 # Release sshvault for a pushed tag v*: tests, Developer ID build of sshvault.app, notarization,
-# GitHub release with build/sshvault-VERSION.zip, then the cask and the formula in
-# github.com/raddatzk/homebrew-tap. Secrets and the one-time setup: README "Publishing a release".
+# GitHub release with build/sshvault-VERSION.zip and build/appcast.xml (Sparkle's update feed), then
+# the cask and the formula in github.com/raddatzk/homebrew-tap. Secrets and the one-time setup:
+# README "Publishing a release".
 #
-# Started by hand (Actions → Release → Run workflow) it is a dry run: tests, build, signing and
-# notarization with the real secrets, the zip as a workflow artifact, no release and no tap commit.
+# Started by hand (Actions → Release → Run workflow) it is a dry run: tests, build, signing,
+# notarization and the appcast with the real secrets, the zip and the feed as a workflow artifact,
+# no release and no tap commit.
 name: Release
 
 on:
@@ -20,7 +22,9 @@ concurrency:
 
 jobs:
   release:
-    runs-on: macos-26 # Apple silicon
+    # GitHub's Xcode 27 image: macOS 27 on Apple silicon. There is no "macos-27" label. The app
+    # still runs on older macOS (LSMinimumSystemVersion in app/build.sh).
+    runs-on: xcode-27
     timeout-minutes: 60
     # Holds the secrets; restrict its deployment refs to tags v* (and main for dry runs).
     environment: release
@@ -35,7 +39,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           path: sshvault
-          fetch-depth: 0 # git describe, tag checks in the release scripts
+          fetch-depth: 0 # git describe, tag checks, the commit count (CFBundleVersion, which Sparkle compares)
           persist-credentials: false
 
       - name: Fetch annotated tags
@@ -64,7 +68,7 @@ jobs:
           git -C ../homebrew-tap config user.name "github-actions[bot]"
           git -C ../homebrew-tap config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Signing material (temporary keychain, profile, API key)
+      - name: Signing material (temporary keychain, profile, API key, Sparkle key)
         env:
           DEVELOPER_ID_P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
           DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
@@ -72,9 +76,10 @@ jobs:
           NOTARY_API_KEY_BASE64: ${{ secrets.NOTARY_API_KEY_BASE64 }}
           NOTARY_API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
           NOTARY_API_ISSUER_ID: ${{ secrets.NOTARY_API_ISSUER_ID }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: scripts/ci-signing.sh setup
 
-      - name: Build, sign, notarize and staple the app; cask
+      - name: Build, sign, notarize and staple the app; appcast and cask
         run: |
           if [[ "$PUBLISH" == true ]]; then
             scripts/release-app.sh "$TAG" ../homebrew-tap
@@ -82,15 +87,17 @@ jobs:
             scripts/release-app.sh --dry-run
           fi
 
-      - name: Keep the dry run's zip
+      - name: Keep the dry run's zip and feed
         if: env.PUBLISH != 'true'
         uses: actions/upload-artifact@v5
         with:
           name: sshvault-app
-          path: sshvault/build/sshvault-*.zip
+          path: |
+            sshvault/build/sshvault-*.zip
+            sshvault/build/appcast.xml
           retention-days: 7
 
-      # The cask points at the zip in the release: upload it before the tap is pushed.
+      # The cask and the appcast point at the zip in the release: upload it before the tap is pushed.
       - name: GitHub release
         if: env.PUBLISH == 'true'
         env:
@@ -98,11 +105,11 @@ jobs:
         run: |
           zip="build/sshvault-${TAG#v}.zip"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$zip" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$TAG" "$zip" build/appcast.xml --clobber --repo "$GITHUB_REPOSITORY"
           else
             # --notes-from-tag reads the tag from this checkout and refuses --repo; gh takes the
             # repository from the origin remote here.
-            gh release create "$TAG" "$zip" --verify-tag --title "sshvault ${TAG#v}" --notes-from-tag
+            gh release create "$TAG" "$zip" build/appcast.xml --verify-tag --title "sshvault ${TAG#v}" --notes-from-tag
           fi
 
       - name: Formula
