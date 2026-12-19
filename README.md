@@ -323,6 +323,7 @@ make test-hw    # helper against the real Secure Enclave (no dialog)
 | `se/` | Swift helper `sshvault-se` |
 | `app/` | macOS app `sshvault.app` (in development, M6): keys, hosts, activity, settings |
 | `scripts/` | `install.sh`, `release.sh`, `release-app.sh`, `make-dmg.sh`, `release-dmg.sh`, `attach-dmg.sh`, `ci-signing.sh` |
+| `packaging/dmg/` | the disk image's layout for `make-dmg.sh`: `settings.py` for [dmgbuild](https://github.com/dmgbuild/dmgbuild) (installed into the venv `build/dmgbuild` at a pinned version) and `background.swift`, the background in sshvault's colour |
 | `packaging/homebrew/` | Homebrew formula template |
 
 ### The app (in development)
