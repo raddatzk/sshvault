@@ -6,8 +6,19 @@ import PackageDescription
 let package = Package(
     name: "sshvault-app",
     platforms: [.macOS(.v14)],
+    dependencies: [
+        // Self-updates of the app (DESIGN.md, "Self-updates with Sparkle"). A binary target:
+        // SwiftPM puts Sparkle.framework next to the executable in .build/release, and its tools
+        // (generate_appcast, generate_keys) under .build/artifacts/sparkle/Sparkle/bin.
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0"),
+    ],
     targets: [
-        .executableTarget(name: "SSHVaultApp"),
+        .executableTarget(
+            name: "SSHVaultApp",
+            dependencies: [.product(name: "Sparkle", package: "Sparkle")],
+            // app/build.sh copies Sparkle.framework to Contents/Frameworks.
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
+        ),
     ],
     swiftLanguageModes: [.v5]
 )

@@ -56,6 +56,21 @@ enum AgentService {
         try? reload()
     }
 
+    /// After a self-update (Sparkle) the agent still runs the replaced binary, and the new helper
+    /// no longer trusts it, so it can neither sign nor answer the control socket. The cask's
+    /// postflight restarts it after `brew upgrade`; Sparkle has no such step, so the app restarts
+    /// it once on its first launch with a new version. Only in builds that update themselves:
+    /// a development build must not restart the installed agent. Returns whether it restarted.
+    @MainActor
+    static func restartAfterUpdate() -> Bool {
+        let key = "lastLaunchedVersion"
+        let last = UserDefaults.standard.string(forKey: key)
+        UserDefaults.standard.set(bundledVersion, forKey: key)
+        guard Updater.shared.isAvailable, let last, last != bundledVersion,
+              service.status == .enabled else { return false }
+        return (try? restart()) != nil
+    }
+
     private static func reload() throws {
         try? service.unregister()
         try service.register()

@@ -10,6 +10,8 @@ cask "sshvault" do
   desc "SSH agent with an encrypted iCloud Drive vault and Touch ID approval"
   homepage "{{HOMEPAGE}}"
 
+  # The app updates itself with Sparkle; `brew upgrade` leaves it alone unless --greedy.
+  auto_updates true
   depends_on arch: :arm64
   depends_on macos: :sonoma
 

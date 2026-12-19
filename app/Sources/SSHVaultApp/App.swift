@@ -17,6 +17,7 @@ struct SSHVaultApp: App {
                 .task { model.start() }
         }
         .commands {
+            CommandGroup(after: .appInfo) { CheckForUpdatesButton() }
             CommandGroup(replacing: .newItem) {
                 Button("Generate Key…") { model.area = .keys; model.keySheet = .generate }
                     .keyboardShortcut("n")
@@ -195,6 +196,17 @@ struct MenuContent: View {
             NSApp.activate(ignoringOtherApps: true)
         }
         Divider()
+        CheckForUpdatesButton()
         Button("Quit") { NSApp.terminate(nil) }
+    }
+}
+
+/// "Check for Updates…" in the app menu and the menu bar extra (Updater, Sparkle).
+struct CheckForUpdatesButton: View {
+    @State private var updater = Updater.shared
+
+    var body: some View {
+        Button("Check for Updates…") { updater.checkForUpdates() }
+            .disabled(!updater.isAvailable || !updater.canCheck)
     }
 }

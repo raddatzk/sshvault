@@ -16,6 +16,11 @@
 #   Contents/Helpers/sshvault-se.app/Contents/MacOS/…   Swift helper (Secure Enclave, Touch ID) as a
 #                                                       nested app: only a bundle may carry a profile
 #                                                       and the keychain entitlement (M6.0)
+#   Contents/Frameworks/Sparkle.framework               self-updates (DESIGN.md, "Self-updates with
+#                                                       Sparkle"), re-signed with our identity
+#
+# Self-updates: only Developer ID builds get SUPublicEDKey (below); every other build leaves the
+# updater off, so Sparkle never replaces a development build with a release.
 set -euo pipefail
 
 REPO="${0:A:h:h}"
@@ -39,21 +44,43 @@ HELPER_APP="Contents/Helpers/sshvault-se.app"
 # take the numeric part, the full one goes to SSHVaultVersion (the app compares it with the agent).
 VERSION="${VERSION:-$(git -C "$REPO" describe --tags --always --dirty 2>/dev/null || echo dev)}"
 SHORT="$(print -r -- "${VERSION#v}" | grep -oE '^[0-9]+(\.[0-9]+){0,2}' || echo 0.0.0)"
+# CFBundleVersion: the commit count, which grows with every release (Sparkle compares it; a tag
+# like v1.0.0-rc1 and v1.0.0 would share the numeric part). Needs the full history (CI: fetch-depth 0).
+BUILDNUM="$(git -C "$REPO" rev-list --count HEAD 2>/dev/null || echo 1)"
+# Sparkle (DESIGN.md, "Self-updates with Sparkle"): the update feed and the public half of
+# sshvault's EdDSA key (keychain account "sshvault", README "Sparkle key").
+SPARKLE_FEED="https://github.com/raddatzk/sshvault/releases/latest/download/appcast.xml"
+SPARKLE_PUBLIC_KEY="ufmr6pPfwE7/n0VnTnNviApoK0+LPRBI7s+Cdw28iGY="
+ED_KEY=""
+[[ "$IDENTITY" == Developer\ ID* ]] && ED_KEY="$SPARKLE_PUBLIC_KEY"
+# The SU… keys in Info.plist below: a daily check; the archive's EdDSA signature is checked before
+# it is unpacked; the feed itself must be signed with the same key and name this bundle id; no
+# fallback to "same Developer ID team" for key rotation (SUSignedFeedFailureExpirationInterval 0,
+# SUAllowsKeyRotationBeforeExtraction false). Without the EdDSA key there are no more updates.
 
 echo "== build"
 # The app's CLI ignores $SSHVAULT_SE (enclave.AllowHelperOverride): it only uses its bundled helper.
 make -C "$REPO" build VERSION="$VERSION" GOLDFLAGS="-X sshvault/internal/enclave.AllowHelperOverride=no" >/dev/null
 swift build -c release --package-path "$REPO/app" 2>&1 | grep -E 'error|Build complete' || true
+SPARKLE_SRC="$REPO/app/.build/release/Sparkle.framework"
+[[ -d "$SPARKLE_SRC" ]] || { echo "build.sh: no $SPARKLE_SRC (swift build failed?)" >&2; exit 1; }
 
 echo "== assemble $OUT"
 rm -rf "${OUT:?}"
-mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Helpers"
+mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Helpers" "$OUT/Contents/Frameworks"
 # SwiftPM records the deployment target as the SDK version (sdk 14.0). AppKit then runs the
 # app in compatibility mode with the old window style (flat sidebar, square titlebar corner).
 # Record the SDK actually used, so the app gets the current system design.
 vtool -set-build-version macos 14.0 "$(xcrun --show-sdk-version)" -replace \
   -output "$OUT/Contents/MacOS/sshvault" "$REPO/app/.build/release/SSHVaultApp" 2>/dev/null
 /bin/cp -f "$REPO/bin/sshvault" "$OUT/Contents/Helpers/sshvault"
+# Sparkle, found through the rpath @executable_path/../Frameworks (app/Package.swift). Without the
+# headers, and without the XPC services: those are only for sandboxed apps (Sparkle's sandboxing
+# guide), and sshvault is not sandboxed, so they would be signed code nobody calls.
+ditto "$SPARKLE_SRC" "$OUT/Contents/Frameworks/Sparkle.framework"
+SPARKLE="$OUT/Contents/Frameworks/Sparkle.framework"
+/bin/rm -rf "${SPARKLE:?}"/{Headers,PrivateHeaders,Modules,XPCServices} \
+  "${SPARKLE:?}"/Versions/B/{Headers,PrivateHeaders,Modules,XPCServices}
 # Icon (app/icon/make-icon.swift) for the app and the helper app: the helper's Touch ID dialog shows it.
 mkdir -p "$OUT/Contents/Resources" "$OUT/$HELPER_APP/Contents/Resources"
 /bin/cp -f "$REPO/app/icon/AppIcon.icns" "$OUT/Contents/Resources/AppIcon.icns"
@@ -75,7 +102,7 @@ cat > "$OUT/$HELPER_APP/Contents/Info.plist" <<EOF
   <key>CFBundleExecutable</key><string>sshvault-se</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$SHORT</string>
-  <key>CFBundleVersion</key><string>$SHORT</string>
+  <key>CFBundleVersion</key><string>$BUILDNUM</string>
   <key>SSHVaultVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
@@ -94,9 +121,18 @@ cat > "$OUT/Contents/Info.plist" <<EOF
   <key>CFBundleExecutable</key><string>sshvault</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$SHORT</string>
-  <key>CFBundleVersion</key><string>$SHORT</string>
+  <key>CFBundleVersion</key><string>$BUILDNUM</string>
   <key>SSHVaultVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>SUFeedURL</key><string>$SPARKLE_FEED</string>
+  <key>SUPublicEDKey</key><string>$ED_KEY</string>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUScheduledCheckInterval</key><integer>86400</integer>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
+  <key>SURequireSignedFeed</key><true/>
+  <key>SURequireFeedBundleIdentifier</key><true/>
+  <key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
+  <key>SUAllowsKeyRotationBeforeExtraction</key><false/>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key><array><string>en</string><string>de</string></array>
   <key>NSHumanReadableCopyright</key><string>MIT License</string>
@@ -151,7 +187,12 @@ TS=--timestamp=none
 [[ "$IDENTITY" == Developer\ ID* ]] && TS=--timestamp
 
 echo "== sign with \"$IDENTITY\"${PROFILE:+ (profile ${PROFILE:t} + keychain entitlement on the helper app)}"
-# Inside out: helpers first, then the app. Hardened runtime everywhere, no get-task-allow.
+# Inside out: Sparkle's helpers and the framework, then our helpers, then the app. Hardened
+# runtime everywhere, no get-task-allow. Sparkle comes signed by its own project; library
+# validation of the hardened runtime loads only frameworks of our team, so it is re-signed.
+codesign --force --options runtime "$TS" --sign "$IDENTITY" "$SPARKLE/Versions/B/Autoupdate"
+codesign --force --options runtime "$TS" --sign "$IDENTITY" "$SPARKLE/Versions/B/Updater.app"
+codesign --force --options runtime "$TS" --sign "$IDENTITY" "$SPARKLE"
 codesign --force --options runtime "$TS" --sign "$IDENTITY" \
   --identifier "$BUNDLE_ID.sshvault" "$OUT/Contents/Helpers/sshvault"
 codesign --force --options runtime "$TS" --sign "$IDENTITY" "${ENT[@]}" "$OUT/$HELPER_APP"
