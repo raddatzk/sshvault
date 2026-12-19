@@ -1,11 +1,11 @@
 # Release sshvault for a pushed tag v*: tests, Developer ID build of sshvault.app, notarization,
-# GitHub release with build/sshvault-VERSION.zip and build/appcast.xml (Sparkle's update feed), then
-# the cask and the formula in github.com/raddatzk/homebrew-tap. Secrets and the one-time setup:
-# README "Publishing a release".
+# GitHub release with build/sshvault-VERSION.dmg (download by hand), build/sshvault-VERSION.zip
+# (Sparkle, Homebrew) and build/appcast.xml (Sparkle's update feed), then the cask and the formula
+# in github.com/raddatzk/homebrew-tap. Secrets and the one-time setup: README "Publishing a release".
 #
 # Started by hand (Actions → Release → Run workflow) it is a dry run: tests, build, signing,
-# notarization and the appcast with the real secrets, the zip and the feed as a workflow artifact,
-# no release and no tap commit.
+# notarization and the appcast with the real secrets, the disk image, the zip and the feed as a
+# workflow artifact, no release and no tap commit.
 name: Release
 
 on:
@@ -87,13 +87,14 @@ jobs:
             scripts/release-app.sh --dry-run
           fi
 
-      - name: Keep the dry run's zip and feed
+      - name: Keep the dry run's disk image, zip and feed
         if: env.PUBLISH != 'true'
         uses: actions/upload-artifact@v5
         with:
           name: sshvault-app
           path: |
             sshvault/build/sshvault-*.zip
+            sshvault/build/sshvault-*.dmg
             sshvault/build/appcast.xml
           retention-days: 7
 
@@ -104,12 +105,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           zip="build/sshvault-${TAG#v}.zip"
+          dmg="build/sshvault-${TAG#v}.dmg"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$zip" build/appcast.xml --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$TAG" "$dmg" "$zip" build/appcast.xml --clobber --repo "$GITHUB_REPOSITORY"
           else
             # --notes-from-tag reads the tag from this checkout and refuses --repo; gh takes the
             # repository from the origin remote here.
-            gh release create "$TAG" "$zip" build/appcast.xml --verify-tag --title "sshvault ${TAG#v}" --notes-from-tag
+            gh release create "$TAG" "$dmg" "$zip" build/appcast.xml --verify-tag --title "sshvault ${TAG#v}" --notes-from-tag
           fi
 
       - name: Formula
