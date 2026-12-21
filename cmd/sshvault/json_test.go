@@ -141,7 +141,9 @@ func TestDialogNamesRequesterAndCleansNames(t *testing.T) {
 	if !strings.HasPrefix(got, "remove the key “evil?name?” from the vault (requested by ") {
 		t.Fatalf("dialog: %q", got)
 	}
-	if long := dialog(i18n.RemoveKey, strings.Repeat("x", 300)); strings.Count(long, "x") != 100 {
+	// Count in the text only: the requester's path may contain an x as well.
+	long, _, _ := strings.Cut(dialog(i18n.RemoveKey, strings.Repeat("x", 300)), " (requested by ")
+	if strings.Count(long, "x") != 100 {
 		t.Fatalf("long names must be cut: %d x", strings.Count(long, "x"))
 	}
 }

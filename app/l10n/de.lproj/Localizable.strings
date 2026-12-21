@@ -287,3 +287,8 @@
 "This build doesn’t update itself: it is a development build." = "Dieser Build aktualisiert sich nicht selbst: Es ist ein Entwicklungs-Build.";
 "Last checked %@. Updates are installed only with sshvault’s update signature. The agent restarts afterwards, and approvals start over. Installed with Homebrew? Updates come here too; brew upgrade leaves sshvault alone." = "Zuletzt gesucht: %@. Updates werden nur mit der Update-Signatur von sshvault installiert. Danach startet der Agent neu, und Freigaben beginnen von vorn. Mit Homebrew installiert? Updates kommen auch dann hierher; brew upgrade lässt sshvault in Ruhe.";
 "Updates are installed only with sshvault’s update signature. The agent restarts afterwards, and approvals start over. Installed with Homebrew? Updates come here too; brew upgrade leaves sshvault alone." = "Updates werden nur mit der Update-Signatur von sshvault installiert. Danach startet der Agent neu, und Freigaben beginnen von vorn. Mit Homebrew installiert? Updates kommen auch dann hierher; brew upgrade lässt sshvault in Ruhe.";
+"Rename…" = "Umbenennen …";
+"Rename" = "Umbenennen";
+"Rename “%@”" = "„%@“ umbenennen";
+"The key, its comment and its hosts stay. Approvals on this Mac follow the new name; on other Macs they keep the old one." = "Schlüssel, Kommentar und Hosts bleiben. Freigaben auf diesem Mac folgen dem neuen Namen, auf anderen Macs behalten sie den alten.";
+"Renaming %@…" = "Benenne %@ um …";

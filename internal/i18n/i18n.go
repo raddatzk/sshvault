@@ -23,6 +23,7 @@ const (
 	VerifyVault     = "verify-vault"
 	ShowHosts       = "show-hosts"
 	ChangeHosts     = "change-hosts"
+	RenameKey       = "rename-key" // old name, new name
 	UpdateSSHConf   = "update-ssh-config"
 	ShowPubkey      = "show-pubkey"
 	ExportKey       = "export-key"
@@ -74,6 +75,7 @@ var catalog = map[string]map[string]string{
 		VerifyVault:     "verify the vault",
 		ShowHosts:       "show the hosts of the key “%s”",
 		ChangeHosts:     "change the hosts of the key “%s”",
+		RenameKey:       "rename the key “%s” to “%s”",
 		UpdateSSHConf:   "update the ssh config from the vault",
 		ShowPubkey:      "show the verified public key “%s”",
 		ExportKey:       "export the private key “%s” to a file",
@@ -123,6 +125,7 @@ var catalog = map[string]map[string]string{
 		VerifyVault:     "den Tresor prüfen",
 		ShowHosts:       "die Hosts des Schlüssels „%s“ anzeigen",
 		ChangeHosts:     "die Hosts des Schlüssels „%s“ ändern",
+		RenameKey:       "den Schlüssel „%s“ in „%s“ umbenennen",
 		UpdateSSHConf:   "die SSH-Konfiguration aus dem Tresor aktualisieren",
 		ShowPubkey:      "den geprüften öffentlichen Schlüssel „%s“ anzeigen",
 		ExportKey:       "den privaten Schlüssel „%s“ in eine Datei exportieren",

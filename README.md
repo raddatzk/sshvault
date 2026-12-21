@@ -175,11 +175,14 @@ After unlocking the Mac, the first fetch asks once. Fetches then run quietly unt
 | Import an existing key | `sshvault import PATH [--name NAME] [--hosts H,H] [--alias H=A,H=A]` (asks for its passphrase if encrypted) |
 | List keys | `sshvault list` (no Touch ID; shows type, fingerprint, hosts) |
 | Public key for `authorized_keys` | `sshvault pubkey NAME` (unlocks: prints only the verified key) |
+| Rename a key | `sshvault rename NAME NEW` (key, comment and hosts stay) |
 | Remove a key | `sshvault rm NAME` |
 | Check the whole vault | `sshvault verify` |
 | Export a private key | `sshvault export NAME --out FILE [--no-passphrase]` |
 
 **Export** writes the key in OpenSSH format to a new file (mode 0600, never stdout). A passphrase is optional and your choice; leave it empty or use `--no-passphrase` for an unencrypted file. The Touch ID dialog says when the export is unencrypted, and every export is logged and notified. Once exported, the key exists outside the vault, and SSDs, snapshots and backups may keep copies even after deleting the file. For backups, use the recovery passphrase. `sshvault import` reads an exported file back in.
+
+**Rename** changes only the name in the vault; the key, its comment (what servers see in `authorized_keys`), its hosts and aliases stay, and every Mac sees the new name. Approval rules on this Mac that name the key follow it, `until-lock` confirmations included; the config file is written anew, without comments. Other Macs keep their rules under the old name, which then match nothing: approve the tool there again from the activity, or change the name in their config file and run `sshvault config --confirm`. A rule that still names the new name, for example left over from a removed key, blocks the rename until you remove it, because it would apply to the renamed key.
 
 ### Hosts and aliases
 
@@ -263,7 +266,7 @@ The paired Mac then shows a vault fingerprint; confirm on the new Mac that it is
 | `sshvault pair` / `sshvault pair approve [ID]` | join an existing vault / approve a new Mac |
 | `sshvault recovery setup [--replace]` | create the recovery passphrase |
 | `sshvault recover` | join with the recovery passphrase |
-| `sshvault keygen`, `import`, `pubkey`, `export`, `rm`, `list`, `verify` | manage keys (see [Managing keys](#managing-keys)) |
+| `sshvault keygen`, `import`, `pubkey`, `export`, `rename`, `rm`, `list`, `verify` | manage keys (see [Managing keys](#managing-keys)) |
 | `sshvault hosts NAME …` | hosts and aliases of a key |
 | `sshvault ssh-config` | regenerate `~/.ssh/sshvault/config` |
 | `sshvault status [--json]` | vault, binding, devices, recovery, agent state |
