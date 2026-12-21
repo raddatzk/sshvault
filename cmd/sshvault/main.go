@@ -45,6 +45,7 @@ func commandFuncs() map[string]func([]string) error {
 		"pubkey":            cmdPubkey,
 		"list":              cmdList,
 		"rm":                cmdRemove,
+		"rename":            cmdRename,
 		"verify":            cmdVerify,
 		"agent":             cmdAgent,
 		"version":           cmdVersion,

@@ -132,14 +132,54 @@ func (u *Unlocked) GenerateWithMeta(typ, name, comment string, meta Meta) (Info,
 	return u.importEntry(key, name, comment, meta)
 }
 
-// SetMeta replaces the hosts and alias of an entry. The entry is re-encrypted under a new ID
-// and written before the manifest, like a rotation: an interruption never leaves a broken
-// entry behind (rewriting in place would, between file and manifest).
+// SetMeta replaces the hosts and aliases of an entry (rewritten like Rename).
 func (u *Unlocked) SetMeta(nameOrID string, meta Meta) (Info, error) {
 	meta, err := meta.normalize()
 	if err != nil {
 		return Info{}, err
 	}
+	return u.rewrite(nameOrID, func(m Manifest, e *entryFile) error {
+		if err := u.checkAliasFree(m, meta.Aliases, e.ID); err != nil {
+			return err
+		}
+		e.Hosts, e.Aliases = meta.Hosts, meta.Aliases
+		return nil
+	})
+}
+
+// Rename gives an entry a new name; key, comment, hosts and aliases stay. The name only lives
+// in the entry file (not in the encrypted key, not in the AAD), so this is a rewrite like
+// SetMeta. Approval rules that name the key are the caller's business (they are local).
+func (u *Unlocked) Rename(nameOrID, newName string) (Info, error) {
+	newName, err := checkName(newName)
+	if err != nil {
+		return Info{}, err
+	}
+	return u.rewrite(nameOrID, func(m Manifest, e *entryFile) error {
+		if e.Name == newName {
+			return fmt.Errorf("sshvault: the key is already called %q", newName)
+		}
+		for id, hash := range m.Entries {
+			if id == e.ID {
+				continue
+			}
+			other, err := u.v.readEntry(id, hash)
+			if err != nil {
+				continue // like find: a broken entry's name is not trustworthy
+			}
+			if other.Name == newName {
+				return fmt.Errorf("%w: %s", ErrDuplicate, newName)
+			}
+		}
+		e.Name = newName
+		return nil
+	})
+}
+
+// rewrite changes an entry's metadata with edit and stores it re-encrypted under a new ID,
+// written before the manifest, like a rotation: an interruption never leaves a broken entry
+// behind (rewriting in place would, between file and manifest).
+func (u *Unlocked) rewrite(nameOrID string, edit func(Manifest, *entryFile) error) (Info, error) {
 	old, info, err := u.find(nameOrID)
 	if err != nil {
 		return Info{}, err
@@ -148,7 +188,8 @@ func (u *Unlocked) SetMeta(nameOrID string, meta Meta) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	if err := u.checkAliasFree(m, meta.Aliases, old.ID); err != nil {
+	e := old
+	if err := edit(m, &e); err != nil {
 		return Info{}, err
 	}
 	plaintext, _, err := u.decryptPlain(old)
@@ -156,9 +197,7 @@ func (u *Unlocked) SetMeta(nameOrID string, meta Meta) (Info, error) {
 		return Info{}, err
 	}
 	defer clear(plaintext)
-	e := old
 	e.ID = newID()
-	e.Hosts, e.Aliases = meta.Hosts, meta.Aliases
 	e.Nonce, e.Ciphertext, err = seal(u.keys.entry, entryAAD(u.vaultID, e.ID, e.Format, info.PublicKey), plaintext)
 	if err != nil {
 		return Info{}, err

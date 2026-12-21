@@ -281,6 +281,36 @@ struct EditHostsSheet: View {
     }
 }
 
+// MARK: - Rename
+
+struct RenameSheet: View {
+    let key: Key
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+
+    private var newName: String { name.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Rename “\(key.name)”").font(.title2.weight(.semibold))
+            Form { TextField("Name", text: $name) }.formStyle(.grouped)
+            Text("The key, its comment and its hosts stay. Approvals on this Mac follow the new name; on other Macs they keep the old one.")
+                .font(.caption).foregroundStyle(.secondary)
+            SheetButtons(action: "Rename", enabled: !newName.isEmpty && newName != key.name) {
+                Task {
+                    if await model.rename(name: key.name, to: newName) {
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+        .onAppear { name = key.name }
+    }
+}
+
 func copy(_ s: String) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(s, forType: .string)

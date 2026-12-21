@@ -301,6 +301,10 @@ final class AppModel {
         await change(String(localized: "Removing \(name)…"), ["rm", "--", name])
     }
 
+    func rename(name: String, to newName: String) async -> Bool {
+        await change(String(localized: "Renaming \(name)…"), ["rename", "--", name, newName]) != nil
+    }
+
     func setHosts(name: String, hosts: [HostEntry]) async -> Bool {
         // --hosts replaces the list, --no-alias drops the old aliases, --alias sets the new ones.
         var args = ["hosts", "--hosts", hosts.hostNames.joined(separator: ","), "--no-alias"]

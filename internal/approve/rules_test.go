@@ -402,3 +402,76 @@ func TestRuleInWords(t *testing.T) {
 		}
 	}
 }
+
+// Renaming a key renames the key criterion of the rules that name it, and nothing else.
+func TestRenameKey(t *testing.T) {
+	parse := func(s string) *Config {
+		t.Helper()
+		c, err := ParseConfig(strings.NewReader(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	const file = `
+approve-for 1m
+match key veyq-ro host github.com app Claude program git
+  approve-for until-lock
+  notify no
+match key veyq-ro
+  approve-for 5m
+match key veyq-* host github.com
+  approve-for 2m
+match key other app Claude
+  notify no
+`
+	c := parse(file)
+	renamed, err := c.RenameKey("veyq-ro", "veyq-deploy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"match key veyq-ro host github.com app Claude program git": "match key veyq-deploy host github.com app Claude program git",
+		"match key veyq-ro": "match key veyq-deploy",
+	}
+	if !reflect.DeepEqual(renamed, want) {
+		t.Fatalf("renamed: %v", renamed)
+	}
+	if got := c.UntilLockRules(); !reflect.DeepEqual(got, []string{"match key veyq-deploy host github.com app Claude program git"}) {
+		t.Fatalf("until-lock: %v", got)
+	}
+	// Settings and order stay; patterns and other keys are left alone.
+	if !strings.Contains(c.Format(), "match key veyq-deploy host github.com app Claude program git\n  approve-for until-lock\n  notify no\n\nmatch key veyq-deploy\n  approve-for 5m\n\nmatch key veyq-* host github.com") {
+		t.Fatalf("format:\n%s", c.Format())
+	}
+
+	// No rule names the key: nothing changes, any name is fine.
+	c = parse(file)
+	if renamed, err := c.RenameKey("github", "my key*"); err != nil || len(renamed) != 0 {
+		t.Fatalf("no rules: %v %v", renamed, err)
+	}
+	if c.Format() != parse(file).Format() {
+		t.Error("config changed without a matching rule")
+	}
+
+	// A name that cannot stand in a rule literally (space, glob) would change its meaning.
+	for _, bad := range []string{"veyq deploy", "veyq-*", "veyq?", "veyq[1]", `a\b`, `a"b`, "a#b"} {
+		c = parse(file)
+		if _, err := c.RenameKey("veyq-ro", bad); err == nil {
+			t.Errorf("%q: no error", bad)
+		}
+		if c.Format() != parse(file).Format() {
+			t.Errorf("%q: config changed despite the error", bad)
+		}
+	}
+
+	// A rule left over for the new name (a removed key) would apply to the renamed key.
+	c = parse(file)
+	if _, err := c.RenameKey("veyq-ro", "other"); err == nil || !strings.Contains(err.Error(), "match key other app Claude") {
+		t.Errorf("left-over rule: %v", err)
+	}
+	c = parse(file)
+	if _, err := c.RenameKey("github", "other"); err == nil {
+		t.Error("left-over rule without rules for the old name: no error")
+	}
+}

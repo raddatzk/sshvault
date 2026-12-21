@@ -473,9 +473,9 @@ func (u *Unlocked) importEntry(key crypto.PrivateKey, name, comment string, meta
 	if err != nil {
 		return Info{}, err
 	}
-	name = strings.TrimSpace(name)
-	if name == "" || printable(name) != name {
-		return Info{}, errors.New("sshvault: name is missing or contains control characters")
+	name, err = checkName(name)
+	if err != nil {
+		return Info{}, err
 	}
 	comment = printable(comment)
 	signer, _, err := newSigner(key)
@@ -543,6 +543,15 @@ func (u *Unlocked) importEntry(key crypto.PrivateKey, name, comment string, meta
 		return Info{}, err
 	}
 	return e.info()
+}
+
+// checkName trims a key name and refuses an empty one or one with control characters.
+func checkName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || printable(name) != name {
+		return "", errors.New("sshvault: name is missing or contains control characters")
+	}
+	return name, nil
 }
 
 // Remove removes an entry by name or ID.

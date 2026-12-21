@@ -95,6 +95,38 @@ func ConfigFromJSON(j ConfigJSON) (*Config, error) {
 	return c, nil
 }
 
+// RenameKey follows a renamed key (sshvault rename): rules whose key criterion is exactly
+// oldName get newName, everything else stays. It returns the changed rules, old ID → new ID,
+// so that config.mac can carry their confirmations over. Nothing changes on an error:
+//   - a rule already names newName literally, left over from a removed key: it would apply to
+//     the renamed key from now on;
+//   - rules need rewriting and newName cannot stand in a rule literally (space, quote, #, or a
+//     glob character, which would turn the rule into a pattern).
+func (c *Config) RenameKey(oldName, newName string) (map[string]string, error) {
+	var hit []int
+	for i, r := range c.rules {
+		switch r.Key {
+		case newName:
+			return nil, fmt.Errorf("the rule %q already names the key %q (left over from a removed key?): remove it first", r.id(), newName)
+		case oldName:
+			hit = append(hit, i)
+		}
+	}
+	if len(hit) == 0 {
+		return map[string]string{}, nil
+	}
+	if _, err := checkPattern("key", newName); err != nil || strings.ContainsAny(newName, `*?[]\`) {
+		return nil, fmt.Errorf("rules name the key %q, and %q cannot stand in a rule (no spaces, quotes, # or * ? [ ] \\)", oldName, newName)
+	}
+	renamed := map[string]string{}
+	for _, i := range hit {
+		before := c.rules[i].id()
+		c.rules[i].Key = newName
+		renamed[before] = c.rules[i].id()
+	}
+	return renamed, nil
+}
+
 func seconds(n int) (time.Duration, error) {
 	d := time.Duration(n) * time.Second
 	if n < 0 || d > MaxApproveFor {

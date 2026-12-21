@@ -6,13 +6,14 @@ import SwiftUI
 // a CLI command (Model.change), so the app never does more than the CLI.
 
 enum KeySheet: Identifiable {
-    case generate, importKey, export(Key), hosts(Key)
+    case generate, importKey, export(Key), hosts(Key), rename(Key)
     var id: String {
         switch self {
         case .generate: return "generate"
         case .importKey: return "import"
         case .export(let k): return "export-" + k.id
         case .hosts(let k): return "hosts-" + k.id
+        case .rename(let k): return "rename-" + k.id
         }
     }
 }
@@ -25,6 +26,7 @@ struct KeySheetView: View {
         case .importKey: ImportSheet()
         case .export(let k): ExportSheet(key: k)
         case .hosts(let k): EditHostsSheet(key: k)
+        case .rename(let k): RenameSheet(key: k)
         }
     }
 }
@@ -97,6 +99,7 @@ struct KeysView: View {
 
     @ViewBuilder
     private func keyActions(_ key: Key) -> some View {
+        Button("Rename…") { model.keySheet = .rename(key) }
         Button("Edit Hosts…") { model.keySheet = .hosts(key) }
         Button("Copy Verified Public Key") { Task { await model.copyVerifiedPublicKey(key) } }
         Button("Export…") { model.keySheet = .export(key) }
@@ -143,6 +146,7 @@ struct KeyDetail: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
+                Button("Rename…") { sheet = .rename(key) }
                 Button("Export…") { sheet = .export(key) }
                 Button("Remove from Vault…", role: .destructive) { removing = key }
             }
