@@ -60,11 +60,14 @@ private struct MenuBarIcon: View {
 /// brings the window back.
 @MainActor
 enum DockIcon {
+    /// Set while Sparkle shows a modal alert (Updater): the Dock icon then stays without a window.
+    static var modalAlert = false
+
     static func update() {
         let open = NSApp.windows.contains { w in
             !(w is NSPanel) && w.canBecomeMain && (w.isVisible || w.isMiniaturized)
         }
-        show(open, activate: false)
+        show(open || modalAlert, activate: false)
     }
 
     /// activate: bring the app to the front with it (when the user asked for the window).
