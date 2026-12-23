@@ -11,7 +11,7 @@
 # without entitlements (the keychain access group is then not available).
 #
 # Layout:
-#   Contents/MacOS/sshvault                             SwiftUI app (main window, menu bar extra)
+#   Contents/MacOS/sshvault                             SwiftUI app (main window, menu bar popover)
 #   Contents/Helpers/sshvault                           Go CLI and agent
 #   Contents/Helpers/sshvault-se.app/Contents/MacOS/…   Swift helper (Secure Enclave, Touch ID) as a
 #                                                       nested app: only a bundle may carry a profile
@@ -68,10 +68,10 @@ SPARKLE_SRC="$REPO/app/.build/release/Sparkle.framework"
 echo "== assemble $OUT"
 rm -rf "${OUT:?}"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Helpers" "$OUT/Contents/Frameworks"
-# SwiftPM records the deployment target as the SDK version (sdk 14.0). AppKit then runs the
+# SwiftPM records the deployment target as the SDK version (sdk 26.0). AppKit then runs the
 # app in compatibility mode with the old window style (flat sidebar, square titlebar corner).
 # Record the SDK actually used, so the app gets the current system design.
-vtool -set-build-version macos 14.0 "$(xcrun --show-sdk-version)" -replace \
+vtool -set-build-version macos 26.0 "$(xcrun --show-sdk-version)" -replace \
   -output "$OUT/Contents/MacOS/sshvault" "$REPO/app/.build/release/SSHVaultApp" 2>/dev/null
 /bin/cp -f "$REPO/bin/sshvault" "$OUT/Contents/Helpers/sshvault"
 # Sparkle, found through the rpath @executable_path/../Frameworks (app/Package.swift). Without the
@@ -123,7 +123,7 @@ cat > "$OUT/Contents/Info.plist" <<EOF
   <key>CFBundleShortVersionString</key><string>$SHORT</string>
   <key>CFBundleVersion</key><string>$BUILDNUM</string>
   <key>SSHVaultVersion</key><string>$VERSION</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>SUFeedURL</key><string>$SPARKLE_FEED</string>
   <key>SUPublicEDKey</key><string>$ED_KEY</string>
   <key>SUEnableAutomaticChecks</key><true/>
@@ -141,7 +141,7 @@ cat > "$OUT/Contents/Info.plist" <<EOF
 EOF
 
 # The agent as a LaunchAgent inside the bundle; the app registers it with SMAppService
-# ("Run the agent at login"). Paths in the bundle cannot be per user, hence --log with ~/.
+# (the switch in the menu bar popover). Paths in the bundle cannot be per user, hence --log with ~/.
 mkdir -p "$OUT/Contents/Library/LaunchAgents"
 cat > "$OUT/Contents/Library/LaunchAgents/$BUNDLE_ID.agent.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
