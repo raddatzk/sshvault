@@ -21,7 +21,7 @@ import (
 //
 //	approve-for 1m          # default
 //	notify yes
-//	notify-unlock yes
+//	notify-unlock no        # default
 //
 //	match key veyq-ro host github.com app Claude program git
 //	  approve-for until-lock
@@ -40,7 +40,7 @@ type Config struct {
 	ApproveFor time.Duration
 	Notify     bool
 	// NotifyUnlock shows a notification when the agent unlocks the vault and when a screen
-	// lock closes it again (notify-unlock, default yes).
+	// lock closes it again (notify-unlock, default no).
 	NotifyUnlock bool
 	rules        []rule
 	// Confirmations from config.mac: rule ID → HMAC with a key from the vault key. Only the
@@ -72,7 +72,7 @@ const (
 )
 
 func DefaultConfig() *Config {
-	return &Config{ApproveFor: DefaultApproveFor, Notify: true, NotifyUnlock: true}
+	return &Config{ApproveFor: DefaultApproveFor, Notify: true}
 }
 
 // LoadConfig reads the file and its confirmations (file.mac); if the file is missing, the
@@ -398,6 +398,7 @@ type Target struct {
 type Decision struct {
 	ApproveFor time.Duration // UntilLock possible
 	Notify     bool
+	Ruled      bool // a matching rule sets ApproveFor
 	// Unconfirmed lists until-lock rules that matched without a valid confirmation; they
 	// counted as MaxApproveFor.
 	Unconfirmed []string
@@ -424,7 +425,7 @@ func (c *Config) Decide(t Target, confirmed func(id string, mac []byte) bool) De
 			if !approveSet || d < dec.ApproveFor {
 				dec.ApproveFor = d
 			}
-			approveSet = true
+			approveSet, dec.Ruled = true, true
 		}
 		if r.hasNotify {
 			if !notifySet {
@@ -436,6 +437,17 @@ func (c *Config) Decide(t Target, confirmed func(id string, mac []byte) bool) De
 		}
 	}
 	return dec
+}
+
+// durationRules are the rules that set how long t is approved.
+func (c *Config) durationRules(t Target) []Criteria {
+	out := []Criteria{}
+	for _, r := range c.rules {
+		if r.hasApprove && r.matches(t) {
+			out = append(out, r.Criteria)
+		}
+	}
+	return out
 }
 
 // ApproveForRequest is Decide for a host and key only, without confirmations.

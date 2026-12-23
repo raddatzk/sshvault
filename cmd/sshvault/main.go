@@ -387,6 +387,10 @@ func cmdAgent(args []string) error {
 	}
 	approver.OnExpire = publishState
 	audit := &approve.Audit{Approver: approver, File: filepath.Join(env.home, "sign.log"), Notify: func(title, text string) { go env.notify(title, text, true) }, Log: log,
+		Offer: newOffers(env, hub, lang, log, func(cr approve.Criteria) {
+			approver.Extend(cr)
+			publishState()
+		}).show,
 		Publish: func(l approve.LogLine) { hub.Publish(control.Event{Type: "signature", Signature: &l}) }}
 	ag := agent.New(keys, approver, log)
 	ag.HostNames = func(k ssh.PublicKey) []string { return approve.HostNames(k, approver.KnownHosts...) }

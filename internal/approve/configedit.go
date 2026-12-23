@@ -95,6 +95,37 @@ func ConfigFromJSON(j ConfigJSON) (*Config, error) {
 	return c, nil
 }
 
+// ParseAllowFor reads the duration of a rule: up to 15 minutes, or until-lock.
+func ParseAllowFor(s string) (time.Duration, error) {
+	if s == "until-lock" {
+		return UntilLock, nil
+	}
+	return parseDuration(s)
+}
+
+// Allow puts a rule for exactly these criteria first and replaces one with the same criteria,
+// whose notify setting stays (the app's "Allow This Tool" does the same with --set-json).
+func (c *Config) Allow(cr Criteria, d time.Duration) error {
+	cr, err := cr.validate()
+	if err != nil {
+		return err
+	}
+	if d != UntilLock && (d < 0 || d > MaxApproveFor) {
+		return fmt.Errorf("allowed 0 to %v, or until-lock", MaxApproveFor)
+	}
+	added := rule{Criteria: cr, approveFor: d, hasApprove: true}
+	rules := []rule{added}
+	for _, r := range c.rules {
+		if r.Criteria != cr {
+			rules = append(rules, r)
+		} else if r.hasNotify {
+			rules[0].notify, rules[0].hasNotify = r.notify, true
+		}
+	}
+	c.rules = rules
+	return nil
+}
+
 // RenameKey follows a renamed key (sshvault rename): rules whose key criterion is exactly
 // oldName get newName, everything else stays. It returns the changed rules, old ID → new ID,
 // so that config.mac can carry their confirmations over. Nothing changes on an error:

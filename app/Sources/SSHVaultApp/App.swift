@@ -28,9 +28,30 @@ struct SSHVaultApp: App {
         MenuBarExtra {
             MenuContent().environment(model)
         } label: {
-            Image(systemName: model.agent.symbol)
-                .task { model.start() }
+            MenuBarIcon().environment(model)
         }
+    }
+}
+
+/// The menu bar icon. It is always there, so it also opens the window when a notification asks for
+/// the "Allow This Tool" sheet (the sheet itself belongs to ContentView).
+private struct MenuBarIcon: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Image(systemName: model.agent.symbol)
+            .task { model.start() }
+            .onChange(of: model.allowRequest) { _, request in
+                guard request != nil else { return }
+                DockIcon.show(true)
+                if let window = NSApp.windows.first(where: { !($0 is NSPanel) && $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
+                    window.makeKeyAndOrderFront(nil)
+                } else {
+                    openWindow(id: "main")
+                }
+                NSApp.activate(ignoringOtherApps: true)
+            }
     }
 }
 
@@ -154,9 +175,10 @@ struct ContentView: View {
             } message: {
                 Text(model.actionError ?? "")
             }
+            .sheet(item: Bindable(model).allowRequest) { AllowSheet(criteria: $0) }
             .toolbar {
                 ToolbarItem {
-                    Button("Lock now", systemImage: "lock") { model.lockNow() }
+                    Button("End All Approvals", systemImage: "lock") { model.lockNow() }
                         .disabled(model.agent.state == nil)
                         .help("Drop approvals and the vault key, like a screen lock")
                 }
@@ -176,7 +198,6 @@ struct MenuContent: View {
     var body: some View {
         Text(model.agent.title)
         if let s = model.agent.state {
-            if s.approvals > 0 { Text("\(s.approvals) active approvals") }
             if s.safeMode { Text("Lock watcher not running: nothing is remembered") }
         }
         let recent = model.log.prefix(3)
@@ -188,7 +209,7 @@ struct MenuContent: View {
             }
         }
         Divider()
-        Button("Lock now") { model.lockNow() }
+        Button("End All Approvals") { model.lockNow() }
             .disabled(model.agent.state == nil)
         Button("Open sshvault…") {
             DockIcon.show(true)

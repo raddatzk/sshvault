@@ -133,7 +133,7 @@ Decided 2 Dec 2026: every approval and unlock accepts **Touch ID or the Mac pass
 - Socket at `~/Library/Application Support/sshvault/agent.sock`, folder `0700`, socket `0600`. Unix socket paths are limited to 103 bytes on macOS; the agent checks this up front. An orphaned socket is replaced, a running agent is not.
 - In `~/.ssh/config`: `Host *` → `IdentityAgent` pointing to this socket (or per host through the generated `~/.ssh/sshvault/config`). `SSH_AUTH_SOCK` is not touched.
 - sshvault never touches `SSH_AUTH_SOCK`, so tools that rely on it (e.g. commit signing through the macOS agent) keep working. Some programs set `SSH_AUTH_SOCK` themselves, so a signing setup should not depend on its value.
-- Approval duration in `~/Library/Application Support/sshvault/config`, deliberately local and not in iCloud. Default is 1 minute, upper limit 15 minutes. Rules approve a tool for a key and host (criteria key, host, app, program; made from the activity), with `until-lock` for confirmed rules (see "Approval rules for background tools"). `notify yes|no` toggles the notification after each signature, globally or per rule, `notify-unlock yes|no` (default yes) the one when the agent unlocks the vault and when a lock closes it again. The latter only covers the agent's own unlocks; a process unwrapping the vault key on its own is not seen. An error in the file prevents startup.
+- Approval duration in `~/Library/Application Support/sshvault/config`, deliberately local and not in iCloud. Default is 1 minute, upper limit 15 minutes. Rules approve a tool for a key and host (criteria key, host, app, program; made from the activity), with `until-lock` for confirmed rules (see "Approval rules for background tools"). `notify yes|no` toggles the notification after each signature, globally or per rule, `notify-unlock yes|no` (default no since 23 Dec 2026, before yes; files that set it keep their value) the one when the agent unlocks the vault and when a lock closes it again. The latter only covers the agent's own unlocks; a process unwrapping the vault key on its own is not seen. An error in the file prevents startup.
 - Locking: `sshvault-se watch` reports screen lock, screen saver, sleep, sleeping displays and user switching. The agent then discards all approvals and the vault key. If the watcher is not running, safe mode applies until it is restarted (every 5 s): no approvals in the cache, and the vault key is discarded after every signature. Forged lock notifications from a local process can only cause additional locking.
 
 ## M6: App, Developer ID and cask (planned)
@@ -153,7 +153,7 @@ With an Apple Developer account, sshvault can become a signed and notarized app.
   | Activity | `sign.log` as a table: time, result, key, host, user, program; filter by key, host, result |
   | Settings | approve-for globally and per host/key, notify, notify-unlock, start at login, agent state and log, updates (Sparkle) |
 
-  Menu bar extra: locked / unlocked / safe mode, active approvals, last signatures, "Lock now", "Open sshvault…".
+  Menu bar extra: ready / active approvals / safe mode, last signatures, "End All Approvals", "Open sshvault…".
   The Dock icon shows only while a window is open or minimized (activation policy regular, otherwise accessory, 8 Dec 2026): with the window closed the app lives in the menu bar.
 - **Identity:** the Touch ID dialog and notifications show the app name and icon; notifications via `UNUserNotificationCenter` instead of `osascript`.
 - **Start at login** via `SMAppService` (login item with a LaunchAgent inside the bundle) instead of a plist written by a script.
@@ -218,6 +218,17 @@ macOS frames the Touch ID reason in the system language ("„sshvault“ möchte
 - **Touch ID reasons and notifications:** `internal/i18n` (Go), message IDs with placeholders; the CLI and the agent pick the language once per process, `SSHVAULT_LANG` overrides it. The approver keeps an English text for the logs next to the translated dialog text.
 - **App:** `Localizable.strings` per language in the bundle; the keys are the English texts, extracted by the compiler (`app/l10n/check.sh`, part of `make test`).
 - **Stays English:** CLI output, `sign.log`, the agent log, docs, code. They are for scripts, search and bug reports.
+
+### What the app shows of the agent (23 Dec 2026)
+
+The app used to show "Locked" and "Unlocked", meaning whether the vault key is in the agent's memory. That misled: "Unlocked" sounded as if the keys were free to use, although every signature still needs an approval, and "Locked" as if sshvault were off, although the next request simply asks for Touch ID. What matters to the user is whether something can use a key right now without asking.
+
+- **Shown:** "Ready" (asks for Touch ID), the number of active approvals (open lock, green), safe mode, agent not running. Whether the vault key is in memory is only in the tooltip of the agent state and in `sshvault status`.
+- **Approvals page:** "Active now" lists the remembered approvals (key, user and host, tool, time left, default duration or a rule), below it the rules grouped by host, marked "Active" while one of these approvals falls under them, and the default for all other tools. The agent sends the list in its state (`active` on the control socket), matched against the current config. The list tells the user's other processes nothing new: `sign.log` has the same facts.
+- **Changed rules end approvals.** Until now a remembered approval kept its expiry when the config was reloaded, so an `until-lock` approval outlived its removed rule. Now `SetConfig` ends the approvals of a rule that is gone and shortens those whose duration got shorter (counted from the approval); writing the config file alone never makes an approval longer. If the rules change while a dialog is open, that approval is not remembered. Renaming a key also ends the approvals of its rules, since their text changes.
+- **"End All Approvals"** replaces "Lock now". It does the same as before (`lock` on the control socket): drops the approvals and the vault key.
+- **Unlock and lock notices are off by default** (`notify-unlock no`). Cost: one signal less for an unlock you did not trigger. The Touch ID dialog still names the unlock ("unlock the SSH vault and …"), and the notification after a signature stays on by default.
+- **Dropped: an on/off switch for the vault state.** Off would not be off, the switch would flip by itself on every screen lock and request, and switching on would cost a Touch ID dialog of its own before the one for the first signature. A real pause (refuse every request without a dialog) would be a separate feature.
 
 ### Build, signing, release
 
@@ -333,6 +344,16 @@ match key veyq-ro host github.com app Claude program git
 - **What stays unchanged.** The cache key stays SSH key + host key + user + program + app. Screen lock, sleep and user switching drop every approval, `until-lock` included, and safe mode still disables caching.
 - **Key criteria use the verified name.** Before the first unlock the key's name comes from the unauthenticated list in iCloud. The approver reads the rules after the dialog and takes the name from the verified manifest (`VerifiedName`). Otherwise a name swapped in iCloud could give the personal key the rule of the deploy key, and the cache would keep that approval under the key's fingerprint.
 - **Result for the recipe.** One dialog per app after each unlock of the Mac: the first background fetch. After that, the fetches run quietly until the screen locks.
+
+**Approving from the notification (23 Dec 2026).** The notification after a signature offers the rule for exactly this tool, key and host (`AllowFor`), unless a rule already sets how long it is approved.
+
+- **Buttons.** "From now on, remember for 15 minutes" and "… until the screen locks" save a permanent rule, like "Allow This Tool…"; "Customize…" opens that sheet in the app. A click on the notification itself approves nothing.
+- **Path.** The helper that shows the notification waits for the click and reports only the button's ID over the request channel (`notify --actions`). The agent keeps the criteria and accepts only the IDs it offered. It runs its own `sshvault config --allow DURATION`, so checks, the Touch ID dialog for `until-lock`, `sign.log` and the reload are the same as from the app.
+- **"Customize…"** goes to the app as an `allow` event on the control socket's events stream; the agent opens the app first if it does not follow the events. No URL scheme on purpose: a web page could open the sheet with its own values.
+- **A click that fails** (other than a cancelled dialog) shows a notification that stays; the reason is in the agent log.
+- **30 seconds** instead of 8, so there is time to open the options. The banner itself is on screen for only 5 of them (macOS decides, measured 23 Dec 2026), the rest it is in Notification Center; only the user can choose persistent banners. Ad-hoc builds (`osascript`) have no buttons.
+- **Counts for the login just made.** Found while trying it: with the default "always ask", nothing was remembered, so the new rule only worked from the second login on. The approver now keeps the logins of the last 5 minutes (`recent`, never used to sign, dropped like the approvals on a lock). A confirmed `until-lock` rule makes a matching one active when the config is reloaded, wherever the rule was saved, because its confirmation took a Touch ID dialog. A rule in minutes does so only through the click in the notification (`Approver.Extend`), counted from the login: any process of the user can write such a rule, and that alone must not lengthen an approval.
+- **Risk.** The 15 minute rule is one click without Touch ID, as in the sheet, and every process of the user can write such a rule into the file anyway. What is new is that the click is easy: someone who approves without reading makes the next 15 minutes quiet for that tool and key. The text names key, host and tool, and `until-lock` still shows the dialog that names the rule.
 
 **Long rules need Touch ID.**
 

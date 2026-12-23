@@ -35,8 +35,17 @@ var ErrNoNotifications = errors.New("sshvault: the helper cannot post notificati
 // Center again after that time; Notify returns as soon as it is shown (the helper keeps running
 // for the removal). The first call asks macOS for permission.
 func (h *Helper) Notify(title, text string, removeAfter time.Duration) error {
+	args, err := h.notifyArgs(title, text, removeAfter)
+	if err != nil {
+		return err
+	}
+	_, err = h.runDetached(args...)
+	return err
+}
+
+func (h *Helper) notifyArgs(title, text string, removeAfter time.Duration) ([]string, error) {
 	if !strings.Contains(h.Path, ".app/Contents/MacOS/") {
-		return ErrNoNotifications
+		return nil, ErrNoNotifications
 	}
 	args := []string{"notify", "--text", text}
 	if title != "" {
@@ -45,8 +54,60 @@ func (h *Helper) Notify(title, text string, removeAfter time.Duration) error {
 	if removeAfter > 0 {
 		args = append(args, "--remove-after", fmt.Sprintf("%.1f", removeAfter.Seconds()))
 	}
-	_, err := h.runDetached(args...)
-	return err
+	return args, nil
+}
+
+// Action is a button of a notification.
+type Action struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// NotifyActions is Notify with buttons. It returns as soon as the notification is shown; the
+// channel then gets the ID of the clicked action, or "" once the notification is gone. The
+// helper only reports the click over the request channel; what it means is decided here.
+func (h *Helper) NotifyActions(title, text string, removeAfter time.Duration, actions []Action) (<-chan string, error) {
+	args, err := h.notifyArgs(title, text, removeAfter)
+	if err != nil {
+		return nil, err
+	}
+	list, err := json.Marshal(actions)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, "--actions", string(list))
+	var stderr bytes.Buffer
+	cmd := exec.Command(h.Path)
+	cmd.Stderr = &stderr
+	ours, werr, err := startHelper(cmd, nil, args)
+	if err != nil {
+		return nil, err
+	}
+	lines := bufio.NewReader(io.LimitReader(ours, 1<<20))
+	answer, _ := lines.ReadBytes('\n')
+	if _, err := decode(answer, args[0], werr, &stderr); err != nil {
+		ours.Close()
+		go cmd.Wait()
+		return nil, err
+	}
+	click := make(chan string, 1)
+	go func() {
+		defer cmd.Wait() // reap it once it is done
+		defer ours.Close()
+		line, _ := lines.ReadBytes('\n')
+		var ev struct {
+			Action string `json:"action"`
+		}
+		_ = json.Unmarshal(line, &ev)
+		for _, a := range actions {
+			if a.ID == ev.Action {
+				click <- a.ID
+				return
+			}
+		}
+		click <- ""
+	}()
+	return click, nil
 }
 
 // Watch starts `sshvault-se watch` and delivers its events (locked, sleep, …) until the
@@ -170,41 +231,14 @@ func (h *Helper) exchange(detached bool, stdin []byte, args ...string) (*respons
 		ctx, cancel = context.WithTimeout(ctx, h.Timeout)
 		defer cancel()
 	}
-	// Neither end may leak into a child under its own number (also not into another goroutine's
-	// fork, hence ForkLock): fd 3 is a dup of theirs (dup2 clears close-on-exec there), and a
-	// second copy would keep the socket open after the helper closes fd 3 (notify answers and
-	// keeps running).
-	syscall.ForkLock.RLock()
-	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
-	if err == nil {
-		syscall.CloseOnExec(fds[0])
-		syscall.CloseOnExec(fds[1])
-	}
-	syscall.ForkLock.RUnlock()
-	if err != nil {
-		return nil, fmt.Errorf("sshvault-se: socketpair: %w", err)
-	}
-	ours := os.NewFile(uintptr(fds[0]), "sshvault-se request")
-	theirs := os.NewFile(uintptr(fds[1]), "sshvault-se channel")
-	defer ours.Close()
-
 	cmd := exec.CommandContext(ctx, h.Path)
-	cmd.ExtraFiles = []*os.File{theirs} // fd 3 in the helper
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Start(); err != nil {
-		theirs.Close()
+	ours, werr, err := startHelper(cmd, stdin, args)
+	if err != nil {
 		return nil, err
 	}
-	theirs.Close()
-
-	req, _ := json.Marshal(struct {
-		Args  []string `json:"args"`
-		Stdin string   `json:"stdin,omitempty"`
-	}{args, string(stdin)})
-	req = append(req, '\n')
-	_, werr := ours.Write(req)
-	clear(req)
+	defer ours.Close()
 	answer, _ := io.ReadAll(io.LimitReader(ours, 1<<20))
 	defer clear(answer)
 	var runErr error
@@ -219,13 +253,54 @@ func (h *Helper) exchange(detached bool, stdin []byte, args ...string) (*respons
 	if werr != nil && runErr == nil {
 		runErr = werr
 	}
+	return decode(answer, args[0], runErr, &stderr)
+}
 
+// startHelper starts the helper with one end of a socketpair as fd 3 and sends the request over
+// it. It returns our end and the error of sending, which matters only without an answer.
+func startHelper(cmd *exec.Cmd, stdin []byte, args []string) (ours *os.File, sendErr, err error) {
+	// Neither end may leak into a child under its own number (also not into another goroutine's
+	// fork, hence ForkLock): fd 3 is a dup of theirs (dup2 clears close-on-exec there), and a
+	// second copy would keep the socket open after the helper closes fd 3 (notify answers and
+	// keeps running).
+	syscall.ForkLock.RLock()
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err == nil {
+		syscall.CloseOnExec(fds[0])
+		syscall.CloseOnExec(fds[1])
+	}
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		return nil, nil, fmt.Errorf("sshvault-se: socketpair: %w", err)
+	}
+	ours = os.NewFile(uintptr(fds[0]), "sshvault-se request")
+	theirs := os.NewFile(uintptr(fds[1]), "sshvault-se channel")
+	cmd.ExtraFiles = []*os.File{theirs} // fd 3 in the helper
+	if err := cmd.Start(); err != nil {
+		theirs.Close()
+		ours.Close()
+		return nil, nil, err
+	}
+	theirs.Close()
+
+	req, _ := json.Marshal(struct {
+		Args  []string `json:"args"`
+		Stdin string   `json:"stdin,omitempty"`
+	}{args, string(stdin)})
+	req = append(req, '\n')
+	_, sendErr = ours.Write(req)
+	clear(req)
+	return ours, sendErr, nil
+}
+
+// decode reads the helper's answer to command; runErr and stderr explain a missing one.
+func decode(answer []byte, command string, runErr error, stderr *bytes.Buffer) (*response, error) {
 	var r response
 	if err := json.Unmarshal(bytes.TrimSpace(answer), &r); err != nil {
 		if runErr != nil {
-			return nil, fmt.Errorf("sshvault-se %s: %v: %s", args[0], runErr, strings.TrimSpace(stderr.String()))
+			return nil, fmt.Errorf("sshvault-se %s: %v: %s", command, runErr, strings.TrimSpace(stderr.String()))
 		}
-		return nil, fmt.Errorf("sshvault-se %s: unreadable response: %v", args[0], err)
+		return nil, fmt.Errorf("sshvault-se %s: unreadable response: %v", command, err)
 	}
 	if !r.OK && r.Denied {
 		return nil, ErrNotificationsOff
@@ -240,7 +315,7 @@ func (h *Helper) exchange(detached bool, stdin []byte, args ...string) (*respons
 			strings.Contains(r.Underlying, "-128") || strings.Contains(r.Error, "-128") {
 			return nil, fmt.Errorf("%w (%s)", ErrCanceled, r.Error)
 		}
-		return nil, fmt.Errorf("sshvault-se %s: %s", args[0], r.Error)
+		return nil, fmt.Errorf("sshvault-se %s: %s", command, r.Error)
 	}
 	return &r, nil
 }

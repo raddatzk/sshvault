@@ -7,11 +7,15 @@ import (
 
 func TestNotifyUnlockConfig(t *testing.T) {
 	c, _ := ParseConfig(strings.NewReader(""))
-	if !c.NotifyUnlock {
-		t.Fatal("notify-unlock defaults to yes")
+	if c.NotifyUnlock {
+		t.Fatal("notify-unlock defaults to no")
 	}
-	c, err := ParseConfig(strings.NewReader("notify-unlock no\nnotify yes"))
-	if err != nil || c.NotifyUnlock || !c.Notify {
+	c, err := ParseConfig(strings.NewReader("notify-unlock yes\nnotify yes"))
+	if err != nil || !c.NotifyUnlock || !c.Notify {
+		t.Fatalf("notify-unlock yes: %+v %v", c, err)
+	}
+	c, err = ParseConfig(strings.NewReader("notify-unlock no"))
+	if err != nil || c.NotifyUnlock {
 		t.Fatalf("notify-unlock no: %+v %v", c, err)
 	}
 	for _, bad := range []string{"notify-unlock maybe", "host a\n  approve-for 1m\n  notify-unlock no"} {

@@ -20,7 +20,7 @@ import (
 
 func (e *env) configFile() string { return filepath.Join(e.home, "config") }
 
-// sshvault config [--json] [--set-json] [--confirm]
+// sshvault config [--json] [--set-json] [--confirm] [--allow DURATION|until-lock]
 //
 // Shows the approval settings or replaces them with JSON from stdin (the app's Settings). The
 // file is written in canonical form and the running agent reloads it. until-lock rules need a
@@ -31,12 +31,16 @@ func cmdConfig(args []string) error {
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	setJSON := fs.Bool("set-json", false, "replace the settings with JSON read from stdin (same fields as --json)")
 	confirm := fs.Bool("confirm", false, "confirm the until-lock rules with Touch ID")
+	allow := fs.String("allow", "", "approve a tool for this `duration` (at most 15m, or until-lock): the rule's key, host, app and program as JSON from stdin")
 	if err := noArgs(fs, args); err != nil {
 		return err
 	}
 	e, err := loadEnv()
 	if err != nil {
 		return err
+	}
+	if *allow != "" {
+		return allowRule(e, *allow, os.Stdin)
 	}
 	if *setJSON {
 		dec := json.NewDecoder(io.LimitReader(os.Stdin, 64*1024))

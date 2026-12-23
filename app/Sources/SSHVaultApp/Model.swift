@@ -42,6 +42,18 @@ struct AgentState: Codable, Equatable {
     var unlocked: Bool
     var safeMode: Bool
     var approvals: Int
+    /// nil: an agent from before this list.
+    var active: [ActiveApproval]?
+}
+
+/// An approval that is remembered right now: this tool signs without asking until it ends.
+struct ActiveApproval: Codable, Hashable, Identifiable {
+    var allow: Criteria
+    var user: String?
+    var until: String?      // RFC 3339; nil with untilLock
+    var untilLock: Bool?
+    var rules: [Criteria]   // the rules that set its duration; empty: the default duration
+    var id: String { allow.id + "\u{0}" + (user ?? "") }
 }
 
 struct SSHConfigState: Codable, Equatable {
@@ -122,6 +134,29 @@ struct Settings: Codable, Equatable {
     var notify: Bool
     var notifyUnlock: Bool
     var rules: [Rule]
+
+    /// The rules by host, hosts in alphabetical order and rules for any host last. Only for
+    /// display: the order of rules has no meaning (the shorter duration wins).
+    var rulesByHost: [(host: String?, rules: [Rule])] {
+        Dictionary(grouping: rules, by: \.host)
+            .map { (host: $0.key, rules: $0.value) }
+            .sorted { a, b in
+                guard let x = a.host else { return false }
+                guard let y = b.host else { return true }
+                return x.localizedStandardCompare(y) == .orderedAscending
+            }
+    }
+
+    /// Equal apart from the rules' ids, which every load makes anew.
+    func sameContent(as other: Settings) -> Bool {
+        func plain(_ s: Settings) -> Settings {
+            var s = s
+            let id = UUID(uuid: UUID_NULL)
+            for i in s.rules.indices { s.rules[i].id = id }
+            return s
+        }
+        return plain(self) == plain(other)
+    }
 }
 
 struct LogLine: Codable, Hashable {
@@ -152,6 +187,7 @@ private struct ControlEvent: Codable {
     var type: String
     var state: AgentState?
     var signature: LogLine?
+    var allow: Criteria?
 }
 
 private let decoder: JSONDecoder = {
@@ -179,6 +215,10 @@ final class AppModel {
     var agentAtLogin: SMAppService.Status = .notRegistered
     var appAtLogin: SMAppService.Status = .notRegistered
     var keySheet: KeySheet?       // open sheet of the Keys area (also from the menu commands)
+    /// "Customize…" in a signature notification: the main window shows AllowSheet for it.
+    var allowRequest: Criteria?
+    /// Counts state events: the agent publishes one whenever approvals or the config change.
+    var stateEvents = 0
     var loading = false
 
     private var eventsTask: Task<Void, Never>?
@@ -426,8 +466,9 @@ final class AppModel {
                 let lines = try ControlSocket.events(path: Self.controlSocket)
                 for await line in lines {
                     guard let ev = try? decoder.decode(ControlEvent.self, from: Data(line.utf8)) else { continue }
-                    if let st = ev.state { agent = .running(st) }
+                    if let st = ev.state { agent = .running(st); stateEvents += 1 }
                     if let sig = ev.signature { log.insert(LogEntry(line: sig), at: 0) }
+                    if let allow = ev.allow { allowRequest = allow }
                 }
             } catch {}
             agent = .notRunning
