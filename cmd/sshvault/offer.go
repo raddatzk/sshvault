@@ -40,10 +40,12 @@ type offers struct {
 	save   func(duration string, cr approve.Criteria) error
 	open   func(cr approve.Criteria) error // the app's sheet
 	failed func()                          // tells the user that the click changed nothing
+	extend func(cr approve.Criteria)
 }
 
-func newOffers(e *env, hub *control.Hub, lang string, log *slog.Logger) *offers {
-	return &offers{env: e, lang: lang, log: log, save: saveOffer,
+// extend makes a saved rule count for the login of the notification.
+func newOffers(e *env, hub *control.Hub, lang string, log *slog.Logger, extend func(approve.Criteria)) *offers {
+	return &offers{env: e, lang: lang, log: log, save: saveOffer, extend: extend,
 		open:   func(cr approve.Criteria) error { return openAllowSheet(hub, cr) },
 		failed: func() { e.notify("sshvault", i18n.T(lang, i18n.NoteOfferFailed), false) }}
 }
@@ -70,7 +72,9 @@ func (o *offers) clicked(id string, cr approve.Criteria) {
 	var err error
 	switch id {
 	case offerMinutes, offerUntilLock:
-		err = o.save(id, cr)
+		if err = o.save(id, cr); err == nil {
+			o.extend(cr)
+		}
 	case offerCustomize:
 		err = o.open(cr)
 	default:

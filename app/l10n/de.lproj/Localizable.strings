@@ -292,3 +292,10 @@
 "Rename “%@”" = "„%@“ umbenennen";
 "The key, its comment and its hosts stay. Approvals on this Mac follow the new name; on other Macs they keep the old one." = "Schlüssel, Kommentar und Hosts bleiben. Freigaben auf diesem Mac folgen dem neuen Namen, auf anderen Macs behalten sie den alten.";
 "Renaming %@…" = "Benenne %@ um …";
+"Active now" = "Gerade aktiv";
+"Active" = "Aktiv";
+"All other tools" = "Alle anderen Werkzeuge";
+"By a rule" = "Durch eine Regel";
+"Nothing. The next login asks for Touch ID." = "Nichts. Die nächste Anmeldung fragt nach Touch ID.";
+"Rules: how long an approval is remembered" = "Regeln: wie lange eine Freigabe gemerkt wird";
+"Approved with Touch ID and remembered: these log in without asking until the time runs out or the screen locks. Removing a rule ends its approvals too." = "Mit Touch ID bestätigt und gemerkt: Diese melden sich ohne Nachfrage an, bis die Zeit abläuft oder der Bildschirm gesperrt wird. Entfernst du eine Regel, enden auch ihre Freigaben.";

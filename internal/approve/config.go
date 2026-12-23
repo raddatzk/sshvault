@@ -439,6 +439,17 @@ func (c *Config) Decide(t Target, confirmed func(id string, mac []byte) bool) De
 	return dec
 }
 
+// durationRules are the rules that set how long t is approved.
+func (c *Config) durationRules(t Target) []Criteria {
+	out := []Criteria{}
+	for _, r := range c.rules {
+		if r.hasApprove && r.matches(t) {
+			out = append(out, r.Criteria)
+		}
+	}
+	return out
+}
+
 // ApproveForRequest is Decide for a host and key only, without confirmations.
 func (c *Config) ApproveForRequest(hostNames []string, hostFP, keyName string) time.Duration {
 	return c.Decide(Target{HostNames: hostNames, HostFP: hostFP, Key: keyName}, nil).ApproveFor

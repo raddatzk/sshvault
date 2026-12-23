@@ -55,24 +55,8 @@ type LogLine struct {
 
 func (au *Audit) Record(ev agent.Event) {
 	d := au.Approver.Describe(ev.Request)
-	line := LogLine{
-		Time:    time.Now().Format(time.RFC3339),
-		Result:  "signed",
-		Key:     printable(ev.Request.Comment),
-		KeyFP:   ev.Request.Fingerprint,
-		HostFP:  d.HostFP,
-		User:    printable(ev.Request.User),
-		Program: printable(d.Process.Program),
-		App:     printable(d.Process.App),
-		Chain:   printable(d.Process.String()),
-		Alg:     ev.Alg,
-
-		ProgramPath: printable(d.Process.ProgramPath),
-		AppPath:     printable(d.Process.AppPath),
-	}
-	if len(d.HostNames) > 0 {
-		line.Host = d.HostNames[0]
-	}
+	line := logLine(d, ev.Request)
+	line.Time, line.Alg = time.Now().Format(time.RFC3339), ev.Alg
 	if ev.Err != nil {
 		line.Result = "denied"
 		line.Error = ev.Err.Error()
@@ -102,6 +86,27 @@ func (au *Audit) Record(ev agent.Event) {
 			au.Notify("sshvault", text)
 		}
 	}
+}
+
+// logLine describes a signed request; the caller adds time and algorithm.
+func logLine(d Details, req agent.Request) LogLine {
+	line := LogLine{
+		Result:  "signed",
+		Key:     printable(req.Comment),
+		KeyFP:   req.Fingerprint,
+		HostFP:  d.HostFP,
+		User:    printable(req.User),
+		Program: printable(d.Process.Program),
+		App:     printable(d.Process.App),
+		Chain:   printable(d.Process.String()),
+
+		ProgramPath: printable(d.Process.ProgramPath),
+		AppPath:     printable(d.Process.AppPath),
+	}
+	if len(d.HostNames) > 0 {
+		line.Host = d.HostNames[0]
+	}
+	return line
 }
 
 func (au *Audit) write(line LogLine) {

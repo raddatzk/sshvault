@@ -37,15 +37,19 @@ func TestAllowRule(t *testing.T) {
 
 func TestOfferClick(t *testing.T) {
 	cr := approve.Criteria{Key: "github"}
-	var saved, opened []string
+	var saved, opened, extended []string
 	o := &offers{log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		save: func(d string, c approve.Criteria) error { saved = append(saved, d+" "+c.Key); return nil },
-		open: func(c approve.Criteria) error { opened = append(opened, c.Key); return nil }}
+		save:   func(d string, c approve.Criteria) error { saved = append(saved, d+" "+c.Key); return nil },
+		extend: func(c approve.Criteria) { extended = append(extended, c.Key) },
+		open:   func(c approve.Criteria) error { opened = append(opened, c.Key); return nil }}
 	for _, id := range []string{"15m", "until-lock", "customize", "", "1h"} {
 		o.clicked(id, cr)
 	}
 	if strings.Join(saved, ",") != "15m github,until-lock github" || strings.Join(opened, ",") != "github" {
 		t.Fatalf("saved %q, opened %q", saved, opened)
+	}
+	if len(extended) != 2 {
+		t.Fatalf("extended %q, want once per saved rule", extended)
 	}
 }
 
@@ -53,7 +57,7 @@ func TestOfferClick(t *testing.T) {
 func TestOfferFailureIsShown(t *testing.T) {
 	failed := 0
 	var err error
-	o := &offers{log: slog.New(slog.NewTextHandler(io.Discard, nil)), failed: func() { failed++ },
+	o := &offers{log: slog.New(slog.NewTextHandler(io.Discard, nil)), failed: func() { failed++ }, extend: func(approve.Criteria) {},
 		save: func(string, approve.Criteria) error { return err }}
 	for _, c := range []struct {
 		err  error

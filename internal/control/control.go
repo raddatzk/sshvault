@@ -38,6 +38,8 @@ type State struct {
 	Unlocked  bool   `json:"unlocked"`  // vault key in memory
 	SafeMode  bool   `json:"safe_mode"` // lock watcher not running: nothing is remembered
 	Approvals int    `json:"approvals"` // remembered approvals that have not expired
+	// Active lists them, for the app (not a secret from the user's processes: sign.log tells as much).
+	Active []approve.ActiveApproval `json:"active"`
 }
 
 // Event is one line of the events stream.

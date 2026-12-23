@@ -517,66 +517,123 @@ private struct ApprovalsSection: View {
     }
 }
 
-/// All approved tools (rules from config): what each one allows, changed and removed through
-/// the same sheet that approves a tool from the activity. Changes are saved right away.
+/// What signs without asking right now, and the rules (from config) that say how long an approval
+/// is remembered. Rules are changed and removed through the same sheet that approves a tool from
+/// the activity. Changes are saved right away.
 struct ApprovalsView: View {
     @Environment(AppModel.self) private var model
     @State private var settings: Settings?
     @State private var editing: Criteria?
 
+    private var active: [ActiveApproval] { model.agent.state?.active ?? [] }
+
     var body: some View {
         Group {
             if let s = settings {
-                if s.rules.isEmpty {
-                    ContentUnavailableView {
-                        Label("No approved tools yet.", systemImage: "checkmark.shield")
-                    } description: {
-                        Text("Approve a tool from the Activity or from a key's “Used by” list.")
+                // A grouped Form like Settings: a List cuts its section footer to one line.
+                Form {
+                    Section {
+                        if active.isEmpty { Text("Nothing. The next login asks for Touch ID.").foregroundStyle(.secondary) }
+                        ForEach(active) { a in
+                            ActiveApprovalRow(approval: a) { editing = a.allow }
+                        }
+                    } header: {
+                        Text("Active now")
+                    } footer: {
+                        Text("Approved with Touch ID and remembered: these log in without asking until the time runs out or the screen locks. Removing a rule ends its approvals too.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                } else {
-                    // A grouped Form like Settings: a List cuts its section footer to one line.
-                    Form {
-                        Section {
-                            ForEach(s.rules) { rule in
-                                ApprovalRow(rule: rule, standard: s) { editing = rule.criteria }
-                                    .contextMenu {
-                                        Button("Edit…") { editing = rule.criteria }
-                                        Button("Remove Approval", role: .destructive) {
-                                            Task { if await model.removeApproval(rule.criteria) { await load() } }
-                                        }
-                                    }
-                            }
-                        } footer: {
+                    Section {
+                        if s.rules.isEmpty {
+                            Text("No approved tools yet.").foregroundStyle(.secondary)
+                        }
+                        LabeledContent("All other tools", value: durationText(s.approveFor))
+                    } header: {
+                        Text("Rules: how long an approval is remembered")
+                    } footer: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Approve a tool from the Activity or from a key's “Used by” list.")
                             Text("A rule applies when its key, host, app and program all match; if several match, the shorter duration applies. Until the screen locks is meant for keys that can only read, such as a deploy key for fetching in the background.")
-                                .font(.caption).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(s.rulesByHost, id: \.host) { group in
+                        Section(group.host ?? String(localized: "any host")) {
+                            ForEach(group.rules) { rule in
+                                ApprovalRow(rule: rule, standard: s, active: active.contains { $0.rules.contains(rule.criteria) }) {
+                                    editing = rule.criteria
+                                }
+                                .contextMenu {
+                                    Button("Edit…") { editing = rule.criteria }
+                                    Button("Remove Approval", role: .destructive) {
+                                        Task { if await model.removeApproval(rule.criteria) { await load() } }
+                                    }
+                                }
+                            }
                         }
                     }
-                    .formStyle(.grouped)
                 }
+                .formStyle(.grouped)
             } else {
                 ProgressView()
             }
         }
         .task { await load() }
+        // Rules also change outside this page, e.g. from a notification.
+        .onChange(of: model.stateEvents) { Task { await load() } }
         .sheet(item: $editing, onDismiss: { Task { await load() } }) { AllowSheet(criteria: $0) }
         .navigationTitle("Approvals")
     }
 
     private func load() async {
-        settings = await model.loadSettings()
+        guard let new = await model.loadSettings() else { return }
+        // Each load gives the rules new ids; replace them only if something changed.
+        if let old = settings, old.sameContent(as: new) { return }
+        settings = new
+    }
+}
+
+private struct ActiveApprovalRow: View {
+    let approval: ActiveApproval
+    let allow: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Circle().fill(.green).frame(width: 8, height: 8).accessibilityHidden(true)
+            CriteriaText(criteria: approval.allow, user: approval.user)
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                if approval.untilLock == true {
+                    Text("Until the screen locks")
+                } else if let end = approval.until.flatMap(parseTime) {
+                    Text(timerInterval: Date.now...max(end, .now), countsDown: true).monospacedDigit()
+                }
+                Text(approval.rules.isEmpty ? "Default duration" : "By a rule")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if approval.rules.isEmpty { Button("Allow…", action: allow) }
+        }
+        .padding(.vertical, 2)
     }
 }
 
 private struct ApprovalRow: View {
     let rule: Settings.Rule
     let standard: Settings
+    let active: Bool
     let edit: () -> Void
     @Environment(AppModel.self) private var model
 
     var body: some View {
         HStack(spacing: 12) {
-            CriteriaText(criteria: rule.criteria)
+            CriteriaText(criteria: rule.criteria, showHost: false) // the group's header
+            if active {
+                Text("Active").font(.caption.weight(.medium)).foregroundStyle(.green)
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(.green.opacity(0.15), in: Capsule())
+            }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
                 Text(verbatim: duration)
@@ -609,6 +666,8 @@ private struct ApprovalRow: View {
 struct CriteriaText: View {
     let criteria: Criteria
     var showKey = true
+    var showHost = true
+    var user: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -623,7 +682,7 @@ struct CriteriaText: View {
     }
 
     private var target: String {
-        [showKey ? criteria.key : nil, criteria.host].compactMap { $0 }.joined(separator: " · ")
+        [showKey ? criteria.key ?? (showHost ? nil : String(localized: "any key")) : nil, (showHost ? criteria.host : nil).map { host in user.map { "\($0)@\(host)" } ?? host }].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -920,6 +979,8 @@ func resultSymbol(_ result: String) -> String {
 }
 
 private let isoParser = ISO8601DateFormatter()
+
+func parseTime(_ s: String) -> Date? { isoParser.date(from: s) }
 
 func formatTime(_ s: String) -> String {
     guard let d = isoParser.date(from: s) else { return s }

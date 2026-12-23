@@ -30,7 +30,8 @@ func (b *agentBackend) State() control.State {
 	st := b.state
 	st.Unlocked = b.keys.Unlocked()
 	st.SafeMode = b.approver.Degraded()
-	st.Approvals = b.approver.Approvals()
+	st.Active = b.approver.Active()
+	st.Approvals = len(st.Active)
 	return st
 }
 
