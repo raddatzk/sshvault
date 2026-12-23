@@ -962,6 +962,21 @@ func resultTitle(_ result: String) -> String {
     }
 }
 
+/// A login in one short line for the menu bar extra: "key → user@host". A menu is as wide as its
+/// longest item and ignores frames, so the text itself is shortened.
+func menuText(_ l: LogLine) -> String {
+    let host = hostText(l)
+    let text = shortened("\(l.key) → \(host.isEmpty ? "?" : host)", to: 48)
+    return l.result == "signed" ? text : "\(resultTitle(l.result)): \(text)"
+}
+
+/// Cuts out the middle, so that the start and the end stay readable.
+func shortened(_ s: String, to limit: Int) -> String {
+    guard s.count > limit else { return s }
+    let half = (limit - 1) / 2
+    return s.prefix(limit - 1 - half) + "…" + s.suffix(half)
+}
+
 func hostText(_ l: LogLine) -> String {
     var host = l.host ?? l.hostFp.map { String($0.prefix(18)) + "…" } ?? ""
     if let user = l.user, !user.isEmpty, !host.isEmpty { host = "\(user)@\(host)" }

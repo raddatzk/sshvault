@@ -3,7 +3,6 @@
 
 "%@ (alias %@)" = "%@ (Alias %@)";
 "%@ already exists. Choose a new file name; sshvault never overwrites a file." = "%@ gibt es schon. Wähle einen neuen Dateinamen – sshvault überschreibt nie eine Datei.";
-"%@ → %@  %@" = "%@ → %@  %@";
 "%lld active approvals" = "%lld aktive Freigaben";
 "%lld in the vault" = "%lld im Tresor";
 "%lld seconds" = "%lld Sekunden";

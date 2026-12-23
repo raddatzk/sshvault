@@ -203,12 +203,13 @@ struct MenuContent: View {
         if let s = model.agent.state {
             if s.safeMode { Text("Lock watcher not running: nothing is remembered") }
         }
-        let recent = model.log.prefix(3)
+        // Only logins; exports, confirmed rules and the like are in the activity.
+        let recent = Array(model.log.lazy.filter { ["signed", "denied"].contains($0.line.result) }.prefix(3))
         if !recent.isEmpty {
             Divider()
             Text("Recent")
             ForEach(recent) { entry in
-                Text("\(entry.line.key) → \(hostText(entry.line).isEmpty ? "?" : hostText(entry.line))  \(formatTime(entry.line.time))")
+                Text(verbatim: "\(menuText(entry.line))  \(formatTime(entry.line.time))")
             }
         }
         Divider()
