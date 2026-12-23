@@ -21,7 +21,7 @@ import (
 //
 //	approve-for 1m          # default
 //	notify yes
-//	notify-unlock yes
+//	notify-unlock no        # default
 //
 //	match key veyq-ro host github.com app Claude program git
 //	  approve-for until-lock
@@ -40,7 +40,7 @@ type Config struct {
 	ApproveFor time.Duration
 	Notify     bool
 	// NotifyUnlock shows a notification when the agent unlocks the vault and when a screen
-	// lock closes it again (notify-unlock, default yes).
+	// lock closes it again (notify-unlock, default no).
 	NotifyUnlock bool
 	rules        []rule
 	// Confirmations from config.mac: rule ID → HMAC with a key from the vault key. Only the
@@ -72,7 +72,7 @@ const (
 )
 
 func DefaultConfig() *Config {
-	return &Config{ApproveFor: DefaultApproveFor, Notify: true, NotifyUnlock: true}
+	return &Config{ApproveFor: DefaultApproveFor, Notify: true}
 }
 
 // LoadConfig reads the file and its confirmations (file.mac); if the file is missing, the
