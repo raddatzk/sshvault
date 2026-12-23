@@ -131,7 +131,7 @@ var commands = []command{
 
 	{Name: "agent", Group: groupAgent,
 		Summary:  "run the SSH agent",
-		Details:  "Normally started at login: by the app (Settings → Run the agent at login), the LaunchAgent of scripts/install.sh, or 'brew services start sshvault'. Settings in ~/Library/Application Support/sshvault/config: approve-for, notify (after every signature), notify-unlock (when the vault is unlocked and locked again), host and key rules.",
+		Details:  "Normally started at login: by the app (the switch in the menu bar popover), the LaunchAgent of scripts/install.sh, or 'brew services start sshvault'. Settings in ~/Library/Application Support/sshvault/config: approve-for, notify (after every signature), notify-unlock (when the vault is unlocked and locked again), host and key rules.",
 		Examples: []string{"sshvault agent -v"}},
 	{Name: "config", Group: groupAgent,
 		Summary:  "show or replace the approval settings",

@@ -384,7 +384,7 @@ struct ActivityView: View {
 private let durations: [(Int, LocalizedStringResource)] = [(0, "Ask every time"), (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"),
                                                      (300, "5 minutes"), (600, "10 minutes"), (900, "15 minutes")]
 
-private struct DurationPicker: View {
+struct DurationPicker: View {
     let title: LocalizedStringKey
     @Binding var seconds: Int
     /// In a rule: also "Until the screen locks" and "Default" (the rule sets none).
@@ -426,93 +426,6 @@ private struct NotifyPicker: View {
             }
             Text("Notify").tag(Bool?.some(true))
             Text("Don't notify").tag(Bool?.some(false))
-        }
-    }
-}
-
-struct SettingsView: View {
-    @Environment(AppModel.self) private var model
-    @State private var saved: Settings?
-    @State private var edited: Settings?
-
-    var body: some View {
-        Group {
-            if let binding = Binding($edited) {
-                form(binding)
-            } else {
-                ProgressView()
-            }
-        }
-        .task { await load() }
-        .navigationTitle("Settings")
-    }
-
-    private func load() async {
-        if let s = await model.loadSettings() { saved = s; edited = s }
-    }
-
-    @ViewBuilder
-    private func form(_ s: Binding<Settings>) -> some View {
-        Form {
-            Section {
-                DurationPicker(title: "Remember an approval for", seconds: s.approveFor)
-                Text("Applies per program, host and key. A screen lock or sleep drops all approvals.")
-                    .font(.caption).foregroundStyle(.secondary)
-            } header: { Text("Approvals") }
-            Section {
-                Toggle("After every signature", isOn: s.notify)
-                Toggle("When the vault is unlocked and locked again", isOn: s.notifyUnlock)
-                HStack {
-                    Button("Send Test Notification") { Task { await model.testNotification() } }
-                    Button("Open Notification Settings") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
-                    }
-                }
-            } header: {
-                Text("Notifications")
-            } footer: {
-                Text("These notices disappear from Notification Center after a few seconds; exports, pairings and other changes to the vault stay. The first notification asks macOS for permission.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            ApprovalsSection(rules: s.wrappedValue.rules)
-            AgentSection()
-            UpdatesSection()
-        }
-        .formStyle(.grouped)
-        .toolbar {
-            ToolbarItem {
-                Button("Revert") { edited = saved }.disabled(edited == saved)
-            }
-            ToolbarItem {
-                Button("Save") {
-                    guard let e = edited else { return }
-                    Task { if await model.saveSettings(e) { await load() } }
-                }
-                .keyboardShortcut("s")
-                .disabled(edited == saved || model.busy != nil)
-            }
-        }
-    }
-}
-
-/// Settings → Approvals: where the approved tools are (they have their own page).
-private struct ApprovalsSection: View {
-    let rules: [Settings.Rule]
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Section {
-            LabeledContent("Approved tools") {
-                HStack {
-                    Text(verbatim: "\(rules.count)")
-                    Button("Show") { model.area = .approvals }
-                }
-            }
-        } header: {
-            Text("Approved tools")
-        } footer: {
-            Text("Approve a tool from the Activity or from a key's “Used by” list.")
-                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -744,59 +657,8 @@ struct AllowSheet: View {
     }
 }
 
-/// Settings → Agent: start at login, state, restart, log.
-struct AgentSection: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Section {
-            Toggle("Run the agent at login", isOn: Binding(
-                get: { model.agentAtLogin.isOn }, set: { model.setAgentAtLogin($0) }))
-            if model.agentAtLogin == .requiresApproval {
-                HStack {
-                    Text("Allow sshvault under Login Items in System Settings.").foregroundStyle(.orange)
-                    Spacer()
-                    Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
-                }
-            }
-            Toggle("Open sshvault at login (menu bar)", isOn: Binding(
-                get: { model.appAtLogin.isOn }, set: { model.setAppAtLogin($0) }))
-            if let path = model.foreignAgentPath {
-                Label("Another sshvault agent is running (\((path as NSString).abbreviatingWithTildeInPath)). Stop it before using this one: brew services stop sshvault, or scripts/install.sh uninstall.",
-                      systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange).font(.callout)
-            } else if model.agentOutdated, let st = model.agent.state {
-                HStack {
-                    Label("The running agent is \(st.version), this app \(AgentService.bundledVersion).", systemImage: "arrow.triangle.2.circlepath")
-                        .foregroundStyle(.orange)
-                    Spacer()
-                    Button("Restart Agent") { model.restartAgent() }
-                }
-            }
-            if let st = model.agent.state {
-                LabeledContent("Version", value: st.version)
-                LabeledContent("Running since", value: formatTime(st.since))
-                LabeledContent("Socket", value: (st.socket as NSString).abbreviatingWithTildeInPath)
-            }
-            HStack {
-                Button("Show Log") { NSWorkspace.shared.open(AgentService.logFile) }
-                    .disabled(!FileManager.default.fileExists(atPath: AgentService.logFile.path))
-                if model.agentAtLogin == .enabled {
-                    Button("Restart Agent") { model.restartAgent() }
-                }
-            }
-        } header: {
-            Text("Agent")
-        } footer: {
-            Text("The agent signs SSH logins with the keys in the vault. It runs in the background, also while this window is closed.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        .onAppear { model.refreshServices() }
-    }
-}
-
-/// Settings → Updates: the app updates itself with Sparkle (Updater). Applies right away, like
-/// the agent's switches; not part of the config file.
+/// Settings → General → Updates: the app updates itself with Sparkle (Updater). Not part of the
+/// config file.
 struct UpdatesSection: View {
     @State private var updater = Updater.shared
 
@@ -960,21 +822,6 @@ func resultTitle(_ result: String) -> String {
     case "until-lock-allowed": return String(localized: "until-lock allowed")
     default: return result
     }
-}
-
-/// A login in one short line for the menu bar extra: "key → user@host". A menu is as wide as its
-/// longest item and ignores frames, so the text itself is shortened.
-func menuText(_ l: LogLine) -> String {
-    let host = hostText(l)
-    let text = shortened("\(l.key) → \(host.isEmpty ? "?" : host)", to: 48)
-    return l.result == "signed" ? text : "\(resultTitle(l.result)): \(text)"
-}
-
-/// Cuts out the middle, so that the start and the end stay readable.
-func shortened(_ s: String, to limit: Int) -> String {
-    guard s.count > limit else { return s }
-    let half = (limit - 1) / 2
-    return s.prefix(limit - 1 - half) + "…" + s.suffix(half)
 }
 
 func hostText(_ l: LogLine) -> String {

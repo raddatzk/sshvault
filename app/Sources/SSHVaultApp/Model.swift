@@ -373,6 +373,14 @@ final class AppModel {
         return await change(String(localized: "Saving settings…"), ["config", "--set-json"], stdin: data) != nil
     }
 
+    /// Changes the settings on top of what the config file holds now, so that a rule added
+    /// meanwhile (from a notification, by the CLI) is not lost.
+    func updateSettings(_ edit: (inout Settings) -> Void) async -> Bool {
+        guard var s = await loadSettings() else { return false }
+        edit(&s)
+        return await saveSettings(s)
+    }
+
     /// Approves a tool: replaces the rule with the same criteria and puts it first. Saving an
     /// until-lock rule asks for Touch ID (in the CLI).
     func allow(_ criteria: Criteria, duration: Int, notify: Bool?) async -> Bool {
@@ -403,11 +411,13 @@ final class AppModel {
         appAtLogin = SMAppService.mainApp.status
     }
 
+    /// The agent's switch: registering starts it now and at every login, unregistering stops it.
     func setAgentAtLogin(_ on: Bool) {
         do {
             if on {
                 try AgentService.service.register()
                 AgentService.linkSocket()
+                agent = .connecting // until followEvents reaches it
             } else {
                 try AgentService.service.unregister()
             }

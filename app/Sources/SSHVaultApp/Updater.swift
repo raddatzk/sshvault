@@ -101,8 +101,7 @@ final class Updater {
 #if canImport(Sparkle)
 /// Brings Sparkle's modal alerts ("You're up to date!", errors) to the front. Without a window the
 /// app is a menu bar app that is not active when the answer arrives, so the alert could go
-/// unnoticed. While it is open, every item of the menu bar extra is disabled and no window can be
-/// opened. The Dock icon stays as long as the alert, as a way back to it.
+/// unnoticed. While it is open, the menu bar popover does not react and no window can be opened. The Dock icon stays as long as the alert, as a way back to it.
 @MainActor
 private final class UpdateAlerts: NSObject, @preconcurrency SPUStandardUserDriverDelegate {
     func standardUserDriverWillShowModalAlert() {

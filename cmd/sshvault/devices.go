@@ -520,7 +520,7 @@ func cmdReset(args []string) error {
 	}
 	// Fail closed (review after M6): an agent that does not answer may still be running.
 	if ag, err := agentState(e); err != nil || ag != nil {
-		return errors.New("sshvault: the agent is running or not answering; turn it off first (app: Settings → Agent, or brew services stop sshvault)")
+		return errors.New("sshvault: the agent is running or not answering; turn it off first (app: the switch in the menu bar popover, or brew services stop sshvault)")
 	}
 	// Deleting the device key cuts this Mac off for good: Touch ID first, like every other
 	// change, so that a process cannot do it silently.

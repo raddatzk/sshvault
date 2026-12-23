@@ -17,7 +17,7 @@ Use **one** of the ways; each starts the agent at login, and two of them would s
 brew install --cask raddatzk/tap/sshvault
 ```
 
-Installs `sshvault.app` (signed with Developer ID and notarized) and the `sshvault` command from inside it. Without Homebrew, download `sshvault-….dmg` from the [latest release](https://github.com/raddatzk/sshvault/releases/latest), open it and drag sshvault to Applications. After the setup in [Getting started](#getting-started), open sshvault and turn on **Settings → Agent → Run the agent at login**; the app also creates `~/.ssh/sshvault.sock`. The app sets up this Mac (new vault, join from another Mac, or recovery passphrase), manages keys, hosts, devices, recovery and settings, and shows the activity; everything runs through the bundled CLI.
+Installs `sshvault.app` (signed with Developer ID and notarized) and the `sshvault` command from inside it. Without Homebrew, download `sshvault-….dmg` from the [latest release](https://github.com/raddatzk/sshvault/releases/latest), open it and drag sshvault to Applications. After the setup in [Getting started](#getting-started), open sshvault and switch on the agent in the menu bar popover; the app also creates `~/.ssh/sshvault.sock`. The app sets up this Mac (new vault, join from another Mac, or recovery passphrase), manages keys, hosts, devices, recovery and settings, and shows the activity; everything runs through the bundled CLI.
 
 ### With Homebrew, CLI only (formula)
 
@@ -43,7 +43,7 @@ This builds sshvault (see [Building](#building)), installs both programs to `~/L
 
 ### Update
 
-The app updates itself: it looks for a new version once a day (Settings → Updates, or "Check for Updates…" in the menu), asks, installs it and restarts the agent. `brew upgrade` leaves it alone for that reason; by hand:
+The app updates itself: it looks for a new version once a day (Settings → General, or "Check for Updates…" in the menu), asks, installs it and restarts the agent. `brew upgrade` leaves it alone for that reason; by hand:
 
 ```bash
 brew upgrade --cask --greedy sshvault                      # app; restarts the agent
@@ -342,7 +342,7 @@ The app bundles the CLI and the helper and does everything through them: it read
 
 ## Publishing a release
 
-Pushing a tag `v*` runs [.github/workflows/release.yml](.github/workflows/release.yml) on GitHub's Xcode 27 image (`xcode-27`: macOS 27 on Apple silicon; there is no `macos-27` label). The app itself still runs on macOS 14 and later.
+Pushing a tag `v*` runs [.github/workflows/release.yml](.github/workflows/release.yml) on GitHub's Xcode 27 image (`xcode-27`: macOS 27 on Apple silicon; there is no `macos-27` label). The app itself runs on macOS 26 and later; the formula (CLI only) also on older versions.
 
 1. `make test`.
 2. `scripts/ci-signing.sh setup`: a temporary keychain with the Developer ID identity, the provisioning profile, the App Store Connect API key and the Sparkle key from the secrets below.

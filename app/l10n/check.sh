@@ -16,7 +16,7 @@ PLUGINS=()
 PLATFORM_PLUGINS="$(xcrun --sdk macosx --show-sdk-platform-path 2>/dev/null || true)/Developer/usr/lib/swift/host/plugins"
 [[ -d "$PLATFORM_PLUGINS" ]] && PLUGINS=(-plugin-path "$PLATFORM_PLUGINS")
 
-(cd "$WORK" && xcrun swiftc -c -wmo -swift-version 5 -target arm64-apple-macos14.0 \
+(cd "$WORK" && xcrun swiftc -c -wmo -swift-version 5 -target arm64-apple-macos26.0 \
   -sdk "$(xcrun --show-sdk-path)" "${PLUGINS[@]}" -module-name SSHVaultApp -parse-as-library \
   -emit-localized-strings -emit-localized-strings-path "$WORK" \
   "$REPO"/app/Sources/SSHVaultApp/*.swift 2>&1 | grep -E 'error' || true)
