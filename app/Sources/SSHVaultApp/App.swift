@@ -28,9 +28,30 @@ struct SSHVaultApp: App {
         MenuBarExtra {
             MenuContent().environment(model)
         } label: {
-            Image(systemName: model.agent.symbol)
-                .task { model.start() }
+            MenuBarIcon().environment(model)
         }
+    }
+}
+
+/// The menu bar icon. It is always there, so it also opens the window when a notification asks for
+/// the "Allow This Tool" sheet (the sheet itself belongs to ContentView).
+private struct MenuBarIcon: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Image(systemName: model.agent.symbol)
+            .task { model.start() }
+            .onChange(of: model.allowRequest) { _, request in
+                guard request != nil else { return }
+                DockIcon.show(true)
+                if let window = NSApp.windows.first(where: { !($0 is NSPanel) && $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
+                    window.makeKeyAndOrderFront(nil)
+                } else {
+                    openWindow(id: "main")
+                }
+                NSApp.activate(ignoringOtherApps: true)
+            }
     }
 }
 
@@ -154,6 +175,7 @@ struct ContentView: View {
             } message: {
                 Text(model.actionError ?? "")
             }
+            .sheet(item: Bindable(model).allowRequest) { AllowSheet(criteria: $0) }
             .toolbar {
                 ToolbarItem {
                     Button("Lock now", systemImage: "lock") { model.lockNow() }

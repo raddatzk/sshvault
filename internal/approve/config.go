@@ -398,6 +398,7 @@ type Target struct {
 type Decision struct {
 	ApproveFor time.Duration // UntilLock possible
 	Notify     bool
+	Ruled      bool // a matching rule sets ApproveFor
 	// Unconfirmed lists until-lock rules that matched without a valid confirmation; they
 	// counted as MaxApproveFor.
 	Unconfirmed []string
@@ -424,7 +425,7 @@ func (c *Config) Decide(t Target, confirmed func(id string, mac []byte) bool) De
 			if !approveSet || d < dec.ApproveFor {
 				dec.ApproveFor = d
 			}
-			approveSet = true
+			approveSet, dec.Ruled = true, true
 		}
 		if r.hasNotify {
 			if !notifySet {

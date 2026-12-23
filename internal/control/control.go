@@ -42,9 +42,11 @@ type State struct {
 
 // Event is one line of the events stream.
 type Event struct {
-	Type      string           `json:"type"` // "state" or "signature"
+	Type      string           `json:"type"` // "state", "signature" or "allow"
 	State     *State           `json:"state,omitempty"`
 	Signature *approve.LogLine `json:"signature,omitempty"`
+	// Allow: the user chose "Customize…" in a notification; the app opens its sheet for this rule.
+	Allow *approve.Criteria `json:"allow,omitempty"`
 }
 
 type Request struct {
@@ -256,6 +258,18 @@ func (h *Hub) Publish(ev Event) {
 		default:
 			delete(h.subs, ch)
 			close(ch)
+		}
+	}
+}
+
+// WaitForSubscriber reports whether someone (the app) follows the events, waiting up to d.
+func (h *Hub) WaitForSubscriber(d time.Duration) bool {
+	for end := time.Now().Add(d); ; time.Sleep(50 * time.Millisecond) {
+		if h.subscribers() > 0 {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
 		}
 	}
 }

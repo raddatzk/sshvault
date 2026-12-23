@@ -65,6 +65,10 @@ const (
 	RuleTheKey      = "rule-the-key"       // key of a rule: name
 	RuleAnyKey      = "rule-any-key"
 	RuleAnyHost     = "rule-any-host"
+	OfferMinutes    = "offer-minutes" // buttons of a signature notification
+	OfferUntilLock  = "offer-until-lock"
+	OfferCustomize  = "offer-customize"
+	NoteOfferFailed = "note-offer-failed" // notification
 )
 
 var catalog = map[string]map[string]string{
@@ -116,6 +120,10 @@ var catalog = map[string]map[string]string{
 		RuleTheKey:      "the key “%s”",
 		RuleAnyKey:      "any key",
 		RuleAnyHost:     "any host",
+		OfferMinutes:    "From Now On: Remember for 15 Minutes",
+		OfferUntilLock:  "From Now On: Until the Screen Locks",
+		OfferCustomize:  "Customize…",
+		NoteOfferFailed: "The approval was not saved. Try again in the app under Activity.",
 		NoteTest:        "Notifications work. This one disappears again in a few seconds.",
 	},
 	"de": {
@@ -166,6 +174,10 @@ var catalog = map[string]map[string]string{
 		RuleTheKey:      "den Schlüssel „%s“",
 		RuleAnyKey:      "jeden Schlüssel",
 		RuleAnyHost:     "jeden Host",
+		OfferMinutes:    "Künftig 15 Minuten merken",
+		OfferUntilLock:  "Künftig bis zur Bildschirmsperre merken",
+		OfferCustomize:  "Anpassen …",
+		NoteOfferFailed: "Die Freigabe wurde nicht gespeichert. Versuche es in der App unter Aktivität.",
 		NoteTest:        "Mitteilungen funktionieren. Diese verschwindet in ein paar Sekunden wieder.",
 	},
 }

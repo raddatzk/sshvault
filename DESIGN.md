@@ -334,6 +334,15 @@ match key veyq-ro host github.com app Claude program git
 - **Key criteria use the verified name.** Before the first unlock the key's name comes from the unauthenticated list in iCloud. The approver reads the rules after the dialog and takes the name from the verified manifest (`VerifiedName`). Otherwise a name swapped in iCloud could give the personal key the rule of the deploy key, and the cache would keep that approval under the key's fingerprint.
 - **Result for the recipe.** One dialog per app after each unlock of the Mac: the first background fetch. After that, the fetches run quietly until the screen locks.
 
+**Approving from the notification (23 Dec 2026).** The notification after a signature offers the rule for exactly this tool, key and host (`AllowFor`), unless a rule already sets how long it is approved.
+
+- **Buttons.** "From now on, remember for 15 minutes" and "… until the screen locks" save a permanent rule, like "Allow This Tool…"; "Customize…" opens that sheet in the app. A click on the notification itself approves nothing.
+- **Path.** The helper that shows the notification waits for the click and reports only the button's ID over the request channel (`notify --actions`). The agent keeps the criteria and accepts only the IDs it offered. It runs its own `sshvault config --allow DURATION`, so checks, the Touch ID dialog for `until-lock`, `sign.log` and the reload are the same as from the app.
+- **"Customize…"** goes to the app as an `allow` event on the control socket's events stream; the agent opens the app first if it does not follow the events. No URL scheme on purpose: a web page could open the sheet with its own values.
+- **A click that fails** (other than a cancelled dialog) shows a notification that stays; the reason is in the agent log.
+- **30 seconds** instead of 8, so there is time to open the options. The banner itself is on screen for only 5 of them (macOS decides, measured 23 Dec 2026), the rest it is in Notification Center; only the user can choose persistent banners. Ad-hoc builds (`osascript`) have no buttons.
+- **Risk.** The 15 minute rule is one click without Touch ID, as in the sheet, and every process of the user can write such a rule into the file anyway. What is new is that the click is easy: someone who approves without reading makes the next 15 minutes quiet for that tool and key. The text names key, host and tool, and `until-lock` still shows the dialog that names the rule.
+
 **Long rules need Touch ID.**
 
 - **The danger.** The config file is local and writable by every process of the user. If a rule in it could grant `until-lock`, such a process could write `app * approve-for until-lock` and restart the agent.

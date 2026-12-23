@@ -23,9 +23,12 @@ type Audit struct {
 	Approver *Approver
 	File     string                   // ~/Library/Application Support/sshvault/sign.log
 	Notify   func(title, text string) // nil = no notifications
-	Publish  func(LogLine)            // nil = none; live events for the control socket
-	Log      *slog.Logger
-	mu       sync.Mutex
+	// Offer replaces Notify for a signature that no rule covers yet: a notification that can also
+	// approve the tool from now on (the criteria of AllowFor). nil = always Notify.
+	Offer   func(title, text string, allow Criteria)
+	Publish func(LogLine) // nil = none; live events for the control socket
+	Log     *slog.Logger
+	mu      sync.Mutex
 }
 
 // LogLine is one line of sign.log (JSON lines).
@@ -80,7 +83,10 @@ func (au *Audit) Record(ev agent.Event) {
 		au.Publish(line)
 	}
 
-	if ev.Err == nil && au.Notify != nil && au.Approver.decide(d, ev.Request).Notify {
+	if ev.Err != nil || au.Notify == nil {
+		return
+	}
+	if dec := au.Approver.decide(d, ev.Request); dec.Notify {
 		lang := au.Approver.Lang
 		target := line.Host
 		if target == "" {
@@ -89,7 +95,12 @@ func (au *Audit) Record(ev agent.Event) {
 				target = shortFP(line.HostFP)
 			}
 		}
-		au.Notify("sshvault", i18n.T(lang, i18n.NoteSigned, line.Key, target, strings.TrimSuffix(line.Program+", "+line.App, ", ")))
+		text := i18n.T(lang, i18n.NoteSigned, line.Key, target, strings.TrimSuffix(line.Program+", "+line.App, ", "))
+		if allow := AllowFor(line); au.Offer != nil && allow != nil && !dec.Ruled {
+			au.Offer("sshvault", text, *allow)
+		} else {
+			au.Notify("sshvault", text)
+		}
 	}
 }
 

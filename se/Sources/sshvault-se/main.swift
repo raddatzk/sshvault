@@ -71,9 +71,12 @@ func usage(_ message: String? = nil) -> Never {
       verify-token --token B64               is the process with this audit token the sshvault app or CLI?
       download --path PATH                   ask iCloud Drive for the current version of a file
                                              (nothing outside iCloud Drive)
-      notify --text T [--title T] [--remove-after SECONDS]
+      notify --text T [--title T] [--remove-after SECONDS] [--actions JSON]
                                              show a notification as sshvault (helper inside the app
-                                             bundle only); asks macOS for permission the first time
+                                             bundle only); asks macOS for permission the first time.
+                                             --actions [{"id":…,"title":…}] adds buttons (needs
+                                             --remove-after); a click is reported as a second line
+                                             {"action":ID}
 
       --store keychain:ACCOUNT keeps the key blob in the keychain instead of the file PATH.
       A team-signed helper takes requests only over fd 3, a socket whose peer is the sshvault app
@@ -140,6 +143,34 @@ func readStdinBase64() -> Data {
 /// Run loop for notifications; synchronous, because RunLoop.run() must not run from an async context.
 func runMainLoopForever() -> Never {
     while true { RunLoop.main.run() }
+}
+
+/// notify --actions: the buttons, in order.
+func notificationActions() -> [UNNotificationAction] {
+    guard let json = options["--actions"] else { return [] }
+    struct Action: Decodable { var id: String; var title: String }
+    guard let list = try? JSONDecoder().decode([Action].self, from: Data(json.utf8)) else {
+        usage("--actions is not a JSON list of id and title")
+    }
+    return list.map { UNNotificationAction(identifier: $0.id, title: $0.title) }
+}
+
+/// Reports the click on a button of our notification and ends the helper.
+final class ClickReporter: NSObject, UNUserNotificationCenterDelegate {
+    let notification: String
+    init(notification: String) { self.notification = notification }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler done: @escaping () -> Void) {
+        defer { done() }
+        guard response.notification.request.identifier == notification else { return }
+        let action = response.actionIdentifier
+        // A click on the notification itself or closing it approves nothing.
+        if action != UNNotificationDefaultActionIdentifier, action != UNNotificationDismissActionIdentifier {
+            emit(["action": action])
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { exit(0) }
+    }
 }
 
 enum Policy: String { case presence, none }
@@ -441,6 +472,16 @@ case "notify":
         content.title = options["--title"] ?? "" // macOS shows "sshvault" above it anyway
         content.body = required("--text")
         let id = UUID().uuidString
+        // Buttons: this process waits for the click and only reports it; the agent decides what
+        // it means. macOS delivers the click to the running helper (tried 23 Dec 2026).
+        let actions = notificationActions()
+        let clicks = ClickReporter(notification: id)
+        if !actions.isEmpty {
+            center.delegate = clicks
+            center.setNotificationCategories([UNNotificationCategory(
+                identifier: "offer", actions: actions, intentIdentifiers: [])])
+            content.categoryIdentifier = "offer"
+        }
         let req = UNNotificationRequest(identifier: id, content: content, trigger: nil)
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             center.add(req) { error in
@@ -449,13 +490,14 @@ case "notify":
         }
         emit(["ok": true])
         // The caller has its answer; it does not wait for the removal.
-        if let fd = request.channel { close(fd) }
+        if actions.isEmpty, let fd = request.channel { close(fd) }
         if let s = options["--remove-after"], let seconds = Double(s), seconds > 0 {
             try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             center.removeDeliveredNotifications(withIdentifiers: [id])
             // Removal is asynchronous; give it a moment before the process ends.
             try await Task.sleep(nanoseconds: 300_000_000)
         }
+        withExtendedLifetime(clicks) {} // the center holds its delegate weakly
         exit(0)
     } catch { fail(error) }
 

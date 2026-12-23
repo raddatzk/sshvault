@@ -152,6 +152,7 @@ private struct ControlEvent: Codable {
     var type: String
     var state: AgentState?
     var signature: LogLine?
+    var allow: Criteria?
 }
 
 private let decoder: JSONDecoder = {
@@ -179,6 +180,8 @@ final class AppModel {
     var agentAtLogin: SMAppService.Status = .notRegistered
     var appAtLogin: SMAppService.Status = .notRegistered
     var keySheet: KeySheet?       // open sheet of the Keys area (also from the menu commands)
+    /// "Customize…" in a signature notification: the main window shows AllowSheet for it.
+    var allowRequest: Criteria?
     var loading = false
 
     private var eventsTask: Task<Void, Never>?
@@ -428,6 +431,7 @@ final class AppModel {
                     guard let ev = try? decoder.decode(ControlEvent.self, from: Data(line.utf8)) else { continue }
                     if let st = ev.state { agent = .running(st) }
                     if let sig = ev.signature { log.insert(LogEntry(line: sig), at: 0) }
+                    if let allow = ev.allow { allowRequest = allow }
                 }
             } catch {}
             agent = .notRunning
