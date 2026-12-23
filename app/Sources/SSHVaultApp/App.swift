@@ -178,7 +178,7 @@ struct ContentView: View {
             .sheet(item: Bindable(model).allowRequest) { AllowSheet(criteria: $0) }
             .toolbar {
                 ToolbarItem {
-                    Button("Lock now", systemImage: "lock") { model.lockNow() }
+                    Button("End All Approvals", systemImage: "lock") { model.lockNow() }
                         .disabled(model.agent.state == nil)
                         .help("Drop approvals and the vault key, like a screen lock")
                 }
@@ -198,7 +198,6 @@ struct MenuContent: View {
     var body: some View {
         Text(model.agent.title)
         if let s = model.agent.state {
-            if s.approvals > 0 { Text("\(s.approvals) active approvals") }
             if s.safeMode { Text("Lock watcher not running: nothing is remembered") }
         }
         let recent = model.log.prefix(3)
@@ -210,7 +209,7 @@ struct MenuContent: View {
             }
         }
         Divider()
-        Button("Lock now") { model.lockNow() }
+        Button("End All Approvals") { model.lockNow() }
             .disabled(model.agent.state == nil)
         Button("Open sshvault…") {
             DockIcon.show(true)

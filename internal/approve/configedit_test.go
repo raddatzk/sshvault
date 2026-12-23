@@ -11,6 +11,7 @@ import (
 const sampleConfig = `# my settings
 approve-for 2m
 notify no
+notify-unlock yes
 
 host github.com *.GitHub.com
   approve-for 5m
@@ -65,7 +66,7 @@ func TestConfigJSONEmptyListsAndDefaults(t *testing.T) {
 	if j.Rules == nil {
 		t.Fatal("rules must be [] rather than null")
 	}
-	if j.ApproveFor != int(DefaultApproveFor/time.Second) || !j.Notify || !j.NotifyUnlock {
+	if j.ApproveFor != int(DefaultApproveFor/time.Second) || !j.Notify || j.NotifyUnlock {
 		t.Fatalf("defaults: %+v", j)
 	}
 	if got := (&Config{ApproveFor: 90 * time.Second}).Format(); !strings.Contains(got, "approve-for 90s") {

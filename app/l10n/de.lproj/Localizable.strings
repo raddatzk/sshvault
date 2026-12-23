@@ -92,6 +92,9 @@
 "If you lose access to all your Macs, the keys in the vault are lost." = "Verlierst du den Zugriff auf alle deine Macs, sind die Schlüssel im Tresor verloren.";
 "Import Key" = "Schlüssel importieren";
 "Import Key…" = "Schlüssel importieren …";
+"End All Approvals" = "Alle Freigaben beenden";
+"Ready" = "Bereit";
+"Without asking again" = "Ohne erneute Nachfrage";
 "Import" = "Importieren";
 "Importing…" = "Importiere …";
 "It is removed on all Macs. Services that only know this key will no longer accept you. This cannot be undone; export the key first if you may need it." = "Er wird auf allen Macs entfernt. Dienste, die nur diesen Schlüssel kennen, lassen dich dann nicht mehr herein. Das lässt sich nicht rückgängig machen – exportiere den Schlüssel vorher, falls du ihn noch brauchen könntest.";
@@ -101,9 +104,7 @@
 "Key" = "Schlüssel";
 "Key, host or program" = "Schlüssel, Host oder Programm";
 "Keys" = "Schlüssel";
-"Lock now" = "Jetzt sperren";
 "Lock watcher not running: nothing is remembered" = "Sperrüberwachung läuft nicht: nichts wird gemerkt";
-"Locked" = "Gesperrt";
 "Looking for the agent" = "Suche den Agenten";
 "Mac approved" = "Mac freigegeben";
 "Mac removed" = "Mac entfernt";
@@ -200,7 +201,6 @@
 "Time" = "Zeit";
 "Type it back to confirm" = "Zur Bestätigung abtippen";
 "Type" = "Typ";
-"Unlocked" = "Entsperrt";
 "Until the screen locks" = "Bis zur Bildschirmsperre";
 "Use the recovery passphrase" = "Wiederherstellungs-Passphrase verwenden";
 "Vault fingerprint" = "Tresor-Fingerabdruck";

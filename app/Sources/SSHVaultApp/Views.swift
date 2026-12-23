@@ -804,20 +804,23 @@ struct AgentStatusFooter: View {
     }
 }
 
+/// What the user sees of the agent: can something use a key right now without asking? Whether the
+/// vault key is in memory does not answer that (every signature still needs an approval), so it is
+/// only in the detail text (DESIGN.md, "What the app shows of the agent").
 extension AgentLink {
     var symbol: String {
         switch self {
         case .connecting: return "ellipsis.circle"
         case .notRunning: return "lock.slash"
         case .running(let s) where s.safeMode: return "exclamationmark.lock"
-        case .running(let s): return s.unlocked ? "lock.open" : "lock"
+        case .running(let s): return s.approvals > 0 ? "lock.open" : "lock"
         }
     }
 
     var tint: Color {
         switch self {
         case .running(let s) where s.safeMode: return .orange
-        case .running(let s) where s.unlocked: return .green
+        case .running(let s) where s.approvals > 0: return .green
         case .notRunning: return .red
         default: return .secondary
         }
@@ -828,7 +831,9 @@ extension AgentLink {
         case .connecting: return String(localized: "Connecting…")
         case .notRunning: return String(localized: "Agent not running")
         case .running(let s) where s.safeMode: return String(localized: "Safe mode")
-        case .running(let s): return s.unlocked ? String(localized: "Unlocked") : String(localized: "Locked")
+        case .running(let s) where s.approvals > 0:
+            return s.approvals == 1 ? String(localized: "1 active approval") : String(localized: "\(s.approvals) active approvals")
+        case .running: return String(localized: "Ready")
         }
     }
 
@@ -838,9 +843,8 @@ extension AgentLink {
         case .connecting: return String(localized: "Looking for the agent")
         case .notRunning: return String(localized: "Nothing gets signed")
         case .running(let s) where s.safeMode: return String(localized: "Asks for every signature")
-        case .running(let s) where s.approvals > 0:
-            return s.approvals == 1 ? String(localized: "1 active approval") : String(localized: "\(s.approvals) active approvals")
-        case .running(let s): return s.unlocked ? String(localized: "Until the screen locks") : String(localized: "Asks for Touch ID")
+        case .running(let s) where s.approvals > 0: return String(localized: "Without asking again")
+        case .running: return String(localized: "Asks for Touch ID")
         }
     }
 
@@ -852,7 +856,6 @@ extension AgentLink {
             var parts = [String(localized: "Agent \(s.version), pid \(s.pid)")]
             if s.safeMode { parts.append(String(localized: "lock watcher not running: nothing is remembered")) }
             parts.append(s.unlocked ? String(localized: "vault key in memory") : String(localized: "vault key not in memory"))
-            if s.approvals > 0 { parts.append(String(localized: "\(s.approvals) active approvals")) }
             return parts.joined(separator: " · ")
         }
     }

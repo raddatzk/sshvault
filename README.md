@@ -136,7 +136,7 @@ You get one dialog, *“sshvault-se” wants to unlock the SSH vault and use the
   ```
   approve-for 1m          # default, at most 15m
   notify yes              # notification after every signature
-  notify-unlock yes       # notification when the vault is unlocked and locked again
+  notify-unlock no        # default; yes: notification when the vault is unlocked and locked again
   match key veyq-ro host github.com app Claude program git
     approve-for until-lock
     notify no
@@ -212,7 +212,7 @@ sshvault hosts prod                                           # show
 |---|---|
 | Vault, binding, devices, recovery, agent state | `sshvault status` |
 | Every signature, export and refusal | `sshvault log` (from `~/Library/Application Support/sshvault/sign.log`, JSON lines) |
-| Lock now (drop approvals and vault key) | `sshvault lock` |
+| End all approvals and drop the vault key (“End All Approvals” in the app) | `sshvault lock` |
 | Test a notification (the first one asks macOS for permission; in the app they vanish from Notification Center after a few seconds) | `sshvault test-notification` |
 | Agent output | `$(brew --prefix)/var/log/sshvault.log` (Homebrew) or `~/Library/Logs/sshvault/agent.log` (from source) |
 
