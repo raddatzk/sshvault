@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import os
@@ -31,6 +32,7 @@ final class Updater {
 
     #if canImport(Sparkle)
     @ObservationIgnored private let controller: SPUStandardUpdaterController
+    @ObservationIgnored private let alerts = UpdateAlerts() // the controller holds it weakly
     @ObservationIgnored private var observation: NSKeyValueObservation?
     #endif
 
@@ -38,7 +40,7 @@ final class Updater {
         let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? ""
         #if canImport(Sparkle)
         isAvailable = !key.isEmpty
-        controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
+        controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: alerts)
         guard isAvailable else {
             Logger(subsystem: "me.raddatz.sshvault", category: "updates")
                 .info("updates off: no SUPublicEDKey in this build")
@@ -95,3 +97,23 @@ final class Updater {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     }
 }
+
+#if canImport(Sparkle)
+/// Brings Sparkle's modal alerts ("You're up to date!", errors) to the front. Without a window the
+/// app is a menu bar app that is not active when the answer arrives, so the alert could go
+/// unnoticed. While it is open, every item of the menu bar extra is disabled and no window can be
+/// opened. The Dock icon stays as long as the alert, as a way back to it.
+@MainActor
+private final class UpdateAlerts: NSObject, @preconcurrency SPUStandardUserDriverDelegate {
+    func standardUserDriverWillShowModalAlert() {
+        DockIcon.modalAlert = true
+        DockIcon.show(true)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func standardUserDriverDidShowModalAlert() {
+        DockIcon.modalAlert = false
+        DockIcon.update()
+    }
+}
+#endif
