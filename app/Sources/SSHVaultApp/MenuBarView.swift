@@ -28,7 +28,13 @@ struct MenuBarView: View {
             if !active.isEmpty {
                 MenuBarCard {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Active approvals").font(.caption).foregroundStyle(.secondary)
+                        HStack {
+                            Text("Active approvals").font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("End All") { model.lockNow() }
+                                .controlSize(.small)
+                                .help("Drop approvals and the vault key, like a screen lock")
+                        }
                         ForEach(active.prefix(3)) { approvalRow($0) }
                         if active.count > 3 { Text("\(active.count - 3) more").font(.caption).foregroundStyle(.secondary) }
                     }
@@ -42,10 +48,6 @@ struct MenuBarView: View {
                     }
                 }
             }
-
-            MenuBarTile(title: String(localized: "End All Approvals"), symbol: "lock") { model.lockNow() }
-                .disabled(model.agent.state == nil)
-                .help("Drop approvals and the vault key, like a screen lock")
 
             MenuBarFooter(settingsLabel: String(localized: "Settings"),
                           quitLabel: String(localized: "Quit the app; the agent keeps running"),
