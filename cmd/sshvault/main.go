@@ -242,6 +242,11 @@ func cmdRemove(args []string) error {
 	if err != nil {
 		return err
 	}
+	// A broken config would stop the agent anyway; fix it before anything changes.
+	cfg, err := approve.LoadConfig(env.configFile())
+	if err != nil {
+		return err
+	}
 	u, err := v.Unlock(dialog(i18n.RemoveKey, pos[0]))
 	if err != nil {
 		return err
@@ -254,10 +259,24 @@ func cmdRemove(args []string) error {
 	if err != nil {
 		return err
 	}
+	// info.Name is empty for a damaged entry: its rules are unknown and stay.
+	rules, rulesErr := removeKeyRules(env.configFile(), cfg, info.Name)
 	if info.Name == "" {
 		info.Name = info.ID
 	}
 	fmt.Printf("removed: %s\n", info.Name)
+	if rulesErr != nil {
+		return fmt.Errorf("sshvault rm: the key is removed, but its rules in %s are not: %w", env.configFile(), rulesErr)
+	}
+	if len(rules) == 0 {
+		return nil
+	}
+	for _, id := range rules {
+		fmt.Printf("rule removed: %s\n", id)
+	}
+	if _, err := control.Reload(env.controlSocket()); err != nil && !errors.Is(err, control.ErrNotRunning) {
+		fmt.Fprintln(os.Stderr, "warning: the agent did not reload the rules:", err)
+	}
 	return nil
 }
 

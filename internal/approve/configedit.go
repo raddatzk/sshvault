@@ -158,6 +158,23 @@ func (c *Config) RenameKey(oldName, newName string) (map[string]string, error) {
 	return renamed, nil
 }
 
+// RemoveKey drops the rules whose key criterion is exactly name (sshvault rm) and returns their
+// IDs: a new key with the same name must not inherit them. Patterns stay, they were never about
+// this key alone.
+func (c *Config) RemoveKey(name string) []string {
+	var gone []string
+	kept := make([]rule, 0, len(c.rules))
+	for _, r := range c.rules {
+		if name != "" && r.Key == name {
+			gone = append(gone, r.id())
+		} else {
+			kept = append(kept, r)
+		}
+	}
+	c.rules = kept
+	return gone
+}
+
 func seconds(n int) (time.Duration, error) {
 	d := time.Duration(n) * time.Second
 	if n < 0 || d > MaxApproveFor {

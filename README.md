@@ -178,7 +178,7 @@ After unlocking the Mac, the first fetch asks once. Fetches then run quietly unt
 | List keys | `sshvault list` (no Touch ID; shows type, fingerprint, hosts) |
 | Public key for `authorized_keys` | `sshvault pubkey NAME` (unlocks: prints only the verified key) |
 | Rename a key | `sshvault rename NAME NEW` (key, comment and hosts stay) |
-| Remove a key | `sshvault rm NAME` |
+| Remove a key | `sshvault rm NAME` (its approval rules on this Mac go with it) |
 | Check the whole vault | `sshvault verify` |
 | Export a private key | `sshvault export NAME --out FILE [--no-passphrase]` |
 

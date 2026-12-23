@@ -71,7 +71,7 @@ func cmdRename(args []string) error {
 }
 
 // saveRenamedRules writes the config (canonical form, comments are lost as with
-// sshvault config --set-json) and config.mac after RenameKey.
+// sshvault config --set-json) and config.mac after RenameKey or RemoveKey (renamed nil).
 func saveRenamedRules(configFile string, cfg *approve.Config, renamed map[string]string, mac func([]byte) []byte) error {
 	old, err := approve.LoadConfirmations(configFile)
 	if err != nil {
@@ -81,6 +81,16 @@ func saveRenamedRules(configFile string, cfg *approve.Config, renamed map[string
 		return err
 	}
 	return approve.WriteConfirmations(configFile, carryConfirmations(cfg, old, renamed, mac))
+}
+
+// removeKeyRules drops the rules of a removed key from the config and their confirmations from
+// config.mac; without such rules the file stays as it is.
+func removeKeyRules(configFile string, cfg *approve.Config, name string) ([]string, error) {
+	gone := cfg.RemoveKey(name)
+	if len(gone) == 0 {
+		return nil, nil
+	}
+	return gone, saveRenamedRules(configFile, cfg, nil, nil)
 }
 
 // carryConfirmations keeps the confirmations of cfg's until-lock rules (cfg already renamed).

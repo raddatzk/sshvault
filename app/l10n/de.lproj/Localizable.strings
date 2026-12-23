@@ -96,7 +96,7 @@
 "Without asking again" = "Ohne erneute Nachfrage";
 "Import" = "Importieren";
 "Importing…" = "Importiere …";
-"It is removed on all Macs. Services that only know this key will no longer accept you. This cannot be undone; export the key first if you may need it." = "Er wird auf allen Macs entfernt. Dienste, die nur diesen Schlüssel kennen, lassen dich dann nicht mehr herein. Das lässt sich nicht rückgängig machen – exportiere den Schlüssel vorher, falls du ihn noch brauchen könntest.";
+"It is removed on all Macs, and its approvals on this Mac with it. Services that only know this key will no longer accept you. This cannot be undone; export the key first if you may need it." = "Er wird auf allen Macs entfernt, seine Freigaben auf diesem Mac ebenfalls. Dienste, die nur diesen Schlüssel kennen, lassen dich dann nicht mehr herein. Das lässt sich nicht rückgängig machen – exportiere den Schlüssel vorher, falls du ihn noch brauchen könntest.";
 "Join from another Mac" = "Über einen anderen Mac beitreten";
 "Key file" = "Schlüsseldatei";
 "Key generated" = "Schlüssel erzeugt";
