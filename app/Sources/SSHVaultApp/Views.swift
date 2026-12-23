@@ -962,28 +962,12 @@ func resultTitle(_ result: String) -> String {
     }
 }
 
-/// An entry of the activity in one short line for the menu bar extra: a login as "key → user@host",
-/// anything else by its name. A menu is as wide as its longest item and ignores frames, so the
-/// text itself is shortened (key names, hosts and the text of a rule can be long).
+/// A login in one short line for the menu bar extra: "key → user@host". A menu is as wide as its
+/// longest item and ignores frames, so the text itself is shortened.
 func menuText(_ l: LogLine) -> String {
-    let limit = 48
-    let login = l.result == "signed" || l.result == "denied"
-    if login {
-        let host = hostText(l)
-        let target = shortened("\(l.key) → \(host.isEmpty ? "?" : host)", to: limit)
-        return l.result == "signed" ? target : "\(resultTitle(l.result)): \(target)"
-    }
-    // The subject of until-lock-allowed is the rule: "match key K host H app A program P".
-    // Key and host are single words there; the tool is in the activity.
-    var subject = l.key
-    let words = l.key.components(separatedBy: " ")
-    if words.first == "match", !l.key.contains(", match ") {
-        let parts = ["key", "host"].compactMap { name in words.firstIndex(of: name).flatMap { words.indices.contains($0 + 1) ? words[$0 + 1] : nil } }
-        subject = parts.joined(separator: " → ")
-    }
-    guard !subject.isEmpty else { return resultTitle(l.result) }
-    let text = "\(resultTitle(l.result)): \(subject)"
-    return text.count <= limit ? text : text.prefix(limit - 1).trimmingCharacters(in: .whitespaces) + "…"
+    let host = hostText(l)
+    let text = shortened("\(l.key) → \(host.isEmpty ? "?" : host)", to: 48)
+    return l.result == "signed" ? text : "\(resultTitle(l.result)): \(text)"
 }
 
 /// Cuts out the middle, so that the start and the end stay readable.
