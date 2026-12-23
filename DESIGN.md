@@ -291,7 +291,8 @@ Limits: the alias only selects; enforcement comes from `hosts` and the dialog. C
 - **Refused, before anything changes:**
   - a rule already names the new name literally, for example left over from a removed key: it would apply to the renamed key from then on. Remove it first.
   - rules name the key and the new name cannot stand in a rule literally (space, quote, `#`, or `* ? [ ] \`, which would turn the rule into a pattern).
-- **Other Macs.** Rules are local, so on other Macs they keep the old name and then match nothing: those Macs ask again (fail closed). If another key later gets the old name, their rules apply to that key, as after `rm` and a new key with the same name today.
+- **Other Macs.** Rules are local, so on other Macs they keep the old name and then match nothing: those Macs ask again (fail closed). If another key later gets the old name, their rules apply to that key, as after `rm` and a new key with the same name on those Macs.
+- **`rm` removes the rules (23 Dec 2026).** Rules on this Mac whose `key` criterion is exactly the removed key go with it, `until-lock` confirmations included (`Config.RemoveKey`), and the agent ends their approvals. Before, a new key with the same name inherited them, even a confirmed `until-lock`. The key is removed first, so a failed removal costs no rules. Patterns stay. Other Macs keep their rules, since the config is local.
 - **Not logged** to `sign.log`, like `hosts`: the dialog names old and new name, and nothing is exposed.
 
 ## Approval rules for background tools (3 Dec 2026)

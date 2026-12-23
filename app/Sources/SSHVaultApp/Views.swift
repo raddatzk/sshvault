@@ -91,7 +91,7 @@ struct KeysView: View {
             get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { key in
             Button("Remove", role: .destructive) { Task { await model.remove(name: key.name) } }
         } message: { _ in
-            Text("It is removed on all Macs. Services that only know this key will no longer accept you. This cannot be undone; export the key first if you may need it.")
+            Text("It is removed on all Macs, and its approvals on this Mac with it. Services that only know this key will no longer accept you. This cannot be undone; export the key first if you may need it.")
         }
         .navigationTitle("Keys")
         .navigationSubtitle(String(localized: "\(model.keys.count) in the vault"))
