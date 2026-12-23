@@ -208,7 +208,7 @@ struct MenuContent: View {
             Divider()
             Text("Recent")
             ForEach(recent) { entry in
-                Text("\(entry.line.key) → \(hostText(entry.line).isEmpty ? "?" : hostText(entry.line))  \(formatTime(entry.line.time))")
+                Text(verbatim: "\(menuText(entry.line))  \(formatTime(entry.line.time))")
             }
         }
         Divider()
