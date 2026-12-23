@@ -54,22 +54,31 @@ struct MenuBarTile: View {
     let symbol: String
     var active = false
     let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { MenuBarTileLabel(title: title, symbol: symbol, active: active) }
+            .buttonStyle(.plain)
+    }
+}
+
+/// How a tile looks, also for a tile that opens a menu.
+struct MenuBarTileLabel: View {
+    let title: String
+    let symbol: String
+    var active = false
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: symbol).font(.title3)
-                Text(verbatim: title).font(.caption)
-            }
-            .frame(maxWidth: .infinity, minHeight: 54)
-            .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-            .background(active ? AnyShapeStyle(.tint.opacity(0.15)) : AnyShapeStyle(.quaternary.opacity(0.5)),
-                        in: .rect(cornerRadius: MenuBarMetrics.cornerRadius))
-            .contentShape(Rectangle())
-            .opacity(isEnabled ? 1 : 0.45)
+        VStack(spacing: 5) {
+            Image(systemName: symbol).font(.title3)
+            Text(verbatim: title).font(.caption)
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, minHeight: 54)
+        .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+        .background(active ? AnyShapeStyle(.tint.opacity(0.15)) : AnyShapeStyle(.quaternary.opacity(0.5)),
+                    in: .rect(cornerRadius: MenuBarMetrics.cornerRadius))
+        .contentShape(Rectangle())
+        .opacity(isEnabled ? 1 : 0.45)
     }
 }
 
